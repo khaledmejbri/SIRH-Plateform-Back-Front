@@ -808,6 +808,11 @@ export type SyntheseTempsTravail = {
   nb_jours: number;
   nb_incompletes?: number;
   minutes: number;
+  regime_code?: string | null;
+  regime_libelle?: string | null;
+  minutes_normales?: number;
+  minutes_heures_sup?: number;
+  minutes_heures_100?: number;
 };
 
 export type TempsTravailReponse = {

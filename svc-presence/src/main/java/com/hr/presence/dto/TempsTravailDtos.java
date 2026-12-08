@@ -78,7 +78,26 @@ public final class TempsTravailDtos {
 			@JsonProperty("nb_incompletes") int nbIncompletes,
 			/** D-P19.g : nombre de journées en retard et cumul des minutes de retard sur le résultat filtré. */
 			@JsonProperty("retards_nombre") int retardsNombre,
-			@JsonProperty("retards_cumul_minutes") long retardsCumulMinutes) {
+			@JsonProperty("retards_cumul_minutes") long retardsCumulMinutes,
+			@JsonProperty("regime_code") String regimeCode,
+			@JsonProperty("regime_libelle") String regimeLibelle,
+			@JsonProperty("minutes_normales") long minutesNormales,
+			@JsonProperty("minutes_heures_sup") long minutesHeuresSup,
+			@JsonProperty("minutes_heures_100") long minutesHeures100) {
+
+		/** Constructeur rétro-compatible à 8 paramètres. */
+		public SyntheseCollaborateur(
+				String collaborateurId,
+				String collaborateurNom,
+				String collaborateurMatricule,
+				int nbJours,
+				long minutes,
+				int nbIncompletes,
+				int retardsNombre,
+				long retardsCumulMinutes) {
+			this(collaborateurId, collaborateurNom, collaborateurMatricule, nbJours, minutes, nbIncompletes,
+					retardsNombre, retardsCumulMinutes, null, null, minutes, 0L, 0L);
+		}
 	}
 
 	/** Réponse de la vue : page de lignes + totaux et synthèse calculés sur tout le résultat filtré (D-P17.h). */

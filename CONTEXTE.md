@@ -1,7 +1,7 @@
 # Contexte du projet SIRH RH-Évènement
 
 Mémo de reprise : à lire en début de session à la place de l'historique des conversations.
-À tenir à jour à chaque lot livré (section « Journal »). Dernière mise à jour : 24/11/2026 (workflow dynamique notifications de pointage RO + suivi équipe mobile RO `261dc74` dont `489b7f4`, kit 8090 redéployé `:wf-pointage-notif`, build Codemagic `6b05c0e1ae047975b3851074` vert + APK `recette/RH-Connect-261dc74.apk` ; skill `/start-multi-agent` `3cb2e49` + `6d51209` ; export Excel « Pointage MM-YYYY » 49 colonnes sur Temps de travail `d533429` ; fin de la Phase 1 du moteur de workflow : lots parallèles W7b `703d561`, W8 `11be031` + `ffe8732`, W6 `3939485`, kit 8090 redéployé).
+À tenir à jour à chaque lot livré (section « Journal »). Dernière mise à jour : 08/12/2026 (régimes de travail hebdomadaires paramétrables, calcul hebdomadaire des HS, export Excel dynamique 27→26 et Portail Web RO `D-P29`..`D-P33` ; workflow dynamique notifications de pointage RO + suivi équipe mobile RO `261dc74` dont `489b7f4`, kit 8090 redéployé `:wf-pointage-notif`, build Codemagic `6b05c0e1ae047975b3851074` vert + APK `recette/RH-Connect-261dc74.apk` ; skill `/start-multi-agent` `3cb2e49` + `6d51209` ; export Excel « Pointage MM-YYYY » 49 colonnes sur Temps de travail `d533429`).
 
 ## 1. Le produit
 

@@ -56,7 +56,7 @@ public class HeuresSupMobileController {
 	}
 
 	@GetMapping("/sites")
-	@PreAuthorize(PresenceSecurityExpressions.MOBILE_USER)
+	@PreAuthorize(PresenceSecurityExpressions.SITES_LECTURE)
 	public List<SiteMobileResponse> sites() {
 		return fenetreService.sitesActifs();
 	}

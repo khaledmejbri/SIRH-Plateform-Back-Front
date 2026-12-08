@@ -6,10 +6,15 @@ import com.hr.presence.client.ReferentielClient.CalendrierPresence;
 import com.hr.presence.client.ReferentielClient.CongeApprouve;
 import com.hr.presence.config.ClockConfig;
 import com.hr.presence.domain.EtatJourHeuresSup;
+import com.hr.presence.domain.ModeCalculRegime;
 import com.hr.presence.dto.HeuresSupDtos.HeuresComptees;
 import com.hr.presence.dto.TempsTravailDtos.LigneTempsTravail;
+import com.hr.presence.entity.PresenceCollaborateurRegime;
 import com.hr.presence.entity.PresenceHeuresSupJour;
+import com.hr.presence.entity.PresenceRegimeTravail;
+import com.hr.presence.repository.PresenceCollaborateurRegimeRepository;
 import com.hr.presence.repository.PresenceHeuresSupJourRepository;
+import com.hr.presence.repository.PresenceRegimeTravailRepository;
 import com.hr.presence.service.TempsTravailCalcul.JourTravail;
 import com.hr.presence.service.TempsTravailService.LigneAvecJour;
 import com.hr.presence.service.TempsTravailService.LigneDetaillee;
@@ -28,6 +33,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.data.jpa.domain.Specification;
 
 import java.io.ByteArrayInputStream;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -252,25 +258,26 @@ class TempsTravailExcelServiceTest {
 				assertThat(rowCollab1.getCell(col).getNumericCellValue()).isEqualTo(0.0);
 			}
 
-			// Synthèse collab1 : JOUR TRAVAILLE = 2, TOTAL HN = 16.5, HS 175% = 2.5, HN/SEMAINE = 14.0, Absence = 194.0, JF = 1
+			// Synthèse collab1 (régime 48h, Q2=A) : JOUR TRAVAILLE = 2, TOTAL HN = 40.5 (16.5 + 16 C + 8 JF), HN/SEMAINE = 40.5, Absence = 167.5, HS = 0, JF = 1
+			assertThat(rowCollab1.getCell(40).getCellType()).isEqualTo(CellType.FORMULA);
 			assertThat(rowCollab1.getCell(40).getNumericCellValue()).isEqualTo(2.0);
-			assertThat(rowCollab1.getCell(41).getNumericCellValue()).isEqualTo(16.5);
-			assertThat(rowCollab1.getCell(42).getNumericCellValue()).isEqualTo(14.0);
-			assertThat(rowCollab1.getCell(43).getNumericCellValue()).isEqualTo(194.0);
-			assertThat(rowCollab1.getCell(44).getNumericCellValue()).isEqualTo(2.5);
+			assertThat(rowCollab1.getCell(41).getNumericCellValue()).isEqualTo(40.5);
+			assertThat(rowCollab1.getCell(42).getNumericCellValue()).isEqualTo(40.5);
+			assertThat(rowCollab1.getCell(43).getNumericCellValue()).isEqualTo(167.5);
+			assertThat(rowCollab1.getCell(44).getNumericCellValue()).isEqualTo(0.0);
 			assertThat(rowCollab1.getCell(45).getNumericCellValue()).isEqualTo(1.0);
 			assertThat(rowCollab1.getCell(47).getCellType()).isEqualTo(CellType.BLANK);
 			assertThat(rowCollab1.getCell(48).getCellType()).isEqualTo(CellType.BLANK);
 
-			// Ligne 4 : collab2 (100098) avec 0 pointage est bien présent !
+			// Ligne 4 : collab2 (100098) avec 0 pointage mais 1 JF (8h) -> TOTAL HN = 8.0, Absence = 200.0
 			Row rowCollab2 = sheet.getRow(4);
 			assertThat(rowCollab2.getCell(0).getStringCellValue()).isEqualTo("100098");
 			assertThat(rowCollab2.getCell(40).getNumericCellValue()).isEqualTo(0.0);
-			assertThat(rowCollab2.getCell(41).getNumericCellValue()).isEqualTo(0.0);
-			assertThat(rowCollab2.getCell(42).getNumericCellValue()).isEqualTo(0.0);
-			assertThat(rowCollab2.getCell(43).getNumericCellValue()).isEqualTo(208.0);
+			assertThat(rowCollab2.getCell(41).getNumericCellValue()).isEqualTo(8.0);
+			assertThat(rowCollab2.getCell(42).getNumericCellValue()).isEqualTo(8.0);
+			assertThat(rowCollab2.getCell(43).getNumericCellValue()).isEqualTo(200.0);
 
-			// Ligne 5 : collab3 (100035) avec HN/SEMAINE > 208 (25 jours x 10h = 250h, HS = 30h -> HN/SEMAINE = 220h) et neutralisation anti-formule
+			// Ligne 5 : collab3 (100035) : 25 jours x 10h = 250h sous régime 48h -> HN/SEMAINE = 200h, HS 175% = 50h, Absence = 8h
 			Row rowCollab3 = sheet.getRow(5);
 			assertThat(rowCollab3.getCell(1).getStringCellValue()).isEqualTo("'+BEN ALI");
 			assertThat(rowCollab3.getCell(2).getStringCellValue()).isEqualTo("'=Karim");
@@ -278,12 +285,256 @@ class TempsTravailExcelServiceTest {
 			assertThat(rowCollab3.getCell(4).getStringCellValue()).isEqualTo("'-CHANTIER");
 			assertThat(rowCollab3.getCell(40).getNumericCellValue()).isEqualTo(25.0);
 			assertThat(rowCollab3.getCell(41).getNumericCellValue()).isEqualTo(250.0);
-			assertThat(rowCollab3.getCell(42).getNumericCellValue()).isEqualTo(220.0);
-			assertThat(rowCollab3.getCell(43).getNumericCellValue()).isEqualTo(0.0);
-			assertThat(rowCollab3.getCell(44).getNumericCellValue()).isEqualTo(30.0);
-			assertThat(rowCollab3.getCell(47).getNumericCellValue()).isEqualTo(208.0);
-			assertThat(rowCollab3.getCell(48).getNumericCellValue()).isEqualTo(12.0);
+			assertThat(rowCollab3.getCell(42).getNumericCellValue()).isEqualTo(200.0);
+			assertThat(rowCollab3.getCell(43).getNumericCellValue()).isEqualTo(8.0);
+			assertThat(rowCollab3.getCell(44).getNumericCellValue()).isEqualTo(50.0);
+			assertThat(rowCollab3.getCell(47).getCellType()).isEqualTo(CellType.BLANK);
+			assertThat(rowCollab3.getCell(48).getCellType()).isEqualTo(CellType.BLANK);
 		}
+	}
+
+	@Test
+	void exporter_novembre2026_31jours_50colonnes_etMars2026_28jours() throws Exception {
+		PresenceRegimeTravailRepository regimeRepo = mock(PresenceRegimeTravailRepository.class);
+		PresenceCollaborateurRegimeRepository affRepo = mock(PresenceCollaborateurRegimeRepository.class);
+		CalculHebdoRegimeService calculService = new CalculHebdoRegimeService(regimeRepo, affRepo);
+		Clock clockNov = Clock.fixed(Instant.parse("2026-11-28T10:00:00Z"), ClockConfig.ZONE_TUNIS);
+		TempsTravailExcelService serviceAvecRegimes = new TempsTravailExcelService(
+				tempsTravailService, calculHeuresSupService, heuresSupJourRepository,
+				referentielClient, clockNov, calculService);
+
+		PresenceRegimeTravail r48 = regime("REGIME_48H", ModeCalculRegime.HEBDOMADAIRE, "48.00", null, "8.00", true);
+		PresenceRegimeTravail r60 = regime("REGIME_60H", ModeCalculRegime.HEBDOMADAIRE, "60.00", null, "10.00", false);
+		PresenceRegimeTravail cadre = regime("CADRE_26J", ModeCalculRegime.FORFAIT_JOURS, null, 26, "8.00", false);
+		when(regimeRepo.findAll()).thenReturn(List.of(r48, r60, cadre));
+
+		UUID c48 = UUID.randomUUID();
+		UUID c60 = UUID.randomUUID();
+		UUID cCadre = UUID.randomUUID();
+		List<UUID> ids = List.of(c48, c60, cCadre);
+
+		PresenceCollaborateurRegime aff60 = new PresenceCollaborateurRegime();
+		aff60.setId(UUID.randomUUID());
+		aff60.setCollaborateurId(c60);
+		aff60.setRegimeId(r60.getId());
+		aff60.setDateDebut(LocalDate.of(2026, 1, 1));
+
+		PresenceCollaborateurRegime affCadre = new PresenceCollaborateurRegime();
+		affCadre.setId(UUID.randomUUID());
+		affCadre.setCollaborateurId(cCadre);
+		affCadre.setRegimeId(cadre.getId());
+		affCadre.setDateDebut(LocalDate.of(2026, 1, 1));
+
+		when(affRepo.findAffectationsSurPeriode(any(), any(), any())).thenReturn(List.of(aff60, affCadre));
+		when(referentielClient.affectations(ids)).thenReturn(List.of(
+				new Affectation(c48, UUID.randomUUID(), "M1", "Ouvrier", null, null, null),
+				new Affectation(c60, UUID.randomUUID(), "M2", "Gardien", null, null, null),
+				new Affectation(cCadre, UUID.randomUUID(), "M3", "Cadre", null, null, null)));
+		when(referentielClient.calendrierPresence(any(), any(), any()))
+				.thenReturn(new CalendrierPresence(List.of("LUN", "MAR", "MER", "JEU", "VEN", "SAM"), List.of(), List.of()));
+
+		List<LigneAvecJour> lignes = new ArrayList<>();
+		for (LocalDate d = LocalDate.of(2026, 10, 27); !d.isAfter(LocalDate.of(2026, 11, 26)); d = d.plusDays(1)) {
+			if (d.getDayOfWeek() != java.time.DayOfWeek.SUNDAY) {
+				lignes.add(ligne(c48, d, 480));   // 27 * 8h = 216h
+				lignes.add(ligne(c60, d, 600));   // 27 * 10h = 270h
+				lignes.add(ligne(cCadre, d, 600)); // 27 * 10h = 270h
+			}
+		}
+		when(tempsTravailService.calculerAvecJours(any(), any(), any(), any())).thenReturn(lignes);
+
+		byte[] xlsxNov = serviceAvecRegimes.exporter("2026-11", ids, null, null, null);
+		try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsxNov))) {
+			Sheet sheet = wb.getSheet("Pointage 11-2026");
+			assertThat(sheet).isNotNull();
+			Row header = sheet.getRow(2);
+			// 50 colonnes totales (0..49) et colonne 10 (K) = "31"
+			assertThat(header.getLastCellNum()).isEqualTo((short) 50);
+			assertThat(header.getCell(10).getStringCellValue()).isEqualTo("31");
+			assertThat(header.getCell(41).getStringCellValue()).isEqualTo("JOUR TRAVAILLE");
+			assertThat(header.getCell(43).getStringCellValue()).isEqualTo("HN/SEMAINE");
+			assertThat(header.getCell(49).getStringCellValue()).isEqualTo("Heure 100%");
+
+			// c48 : 216 HN, 0 HS, 8h à 100%
+			Row row48 = sheet.getRow(3);
+			assertThat(row48.getCell(43).getCellFormula()).contains("<=40").contains("<=32");
+			assertThat(row48.getCell(43).getNumericCellValue()).isEqualTo(216.0);
+			assertThat(row48.getCell(45).getNumericCellValue()).isEqualTo(0.0);
+			assertThat(row48.getCell(48).getNumericCellValue()).isEqualTo(208.0);
+			assertThat(row48.getCell(49).getNumericCellValue()).isEqualTo(8.0);
+
+			// c60 : 270 HN, 0 HS, 62h à 100%
+			Row row60 = sheet.getRow(4);
+			assertThat(row60.getCell(43).getCellFormula()).contains("<=50").contains("<=40");
+			assertThat(row60.getCell(43).getNumericCellValue()).isEqualTo(270.0);
+			assertThat(row60.getCell(45).getNumericCellValue()).isEqualTo(0.0);
+			assertThat(row60.getCell(49).getNumericCellValue()).isEqualTo(62.0);
+
+			// cCadre : forfait 208 HN, 0 HS, AW/AX vides
+			Row rowCadre = sheet.getRow(5);
+			assertThat(rowCadre.getCell(43).getNumericCellValue()).isEqualTo(208.0);
+			assertThat(rowCadre.getCell(45).getNumericCellValue()).isEqualTo(0.0);
+			assertThat(rowCadre.getCell(48).getCellType()).isEqualTo(CellType.BLANK);
+			assertThat(rowCadre.getCell(49).getCellType()).isEqualTo(CellType.BLANK);
+		}
+
+		// Mars 2026 (M-1 = Février 28j -> 47 colonnes : 6 + 28 + 4 + 9)
+		byte[] xlsxMars = serviceAvecRegimes.exporter("2026-03", List.of(c48), null, null, null);
+		try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsxMars))) {
+			Sheet sheet = wb.getSheet("Pointage 03-2026");
+			assertThat(sheet).isNotNull();
+			assertThat(sheet.getRow(2).getLastCellNum()).isEqualTo((short) 47);
+			assertThat(sheet.getRow(3).getCell(39).getNumericCellValue()).isEqualTo(0.0);
+		}
+
+		// OBS-01 : régime HEBDOMADAIRE avec genere_heures_sup = false -> HS 175% = 0
+		PresenceRegimeTravail r40SansHs = regime("REGIME_40H_SANS_HS", ModeCalculRegime.HEBDOMADAIRE, "40.00", null, "8.00", false);
+		r40SansHs.setGenereHeuresSup(false);
+		UUID cSansHs = UUID.randomUUID();
+		PresenceCollaborateurRegime affSansHs = new PresenceCollaborateurRegime();
+		affSansHs.setId(UUID.randomUUID());
+		affSansHs.setCollaborateurId(cSansHs);
+		affSansHs.setRegimeId(r40SansHs.getId());
+		affSansHs.setDateDebut(LocalDate.of(2026, 1, 1));
+		when(regimeRepo.findAll()).thenReturn(List.of(r48, r40SansHs));
+		when(affRepo.findAffectationsSurPeriode(any(), any(), any())).thenReturn(List.of(affSansHs));
+		when(referentielClient.affectations(List.of(cSansHs))).thenReturn(List.of(
+				new Affectation(cSansHs, UUID.randomUUID(), "M4", "SansHS", null, null, null)));
+		List<LigneAvecJour> lignesSansHs = List.of(
+				ligne(cSansHs, LocalDate.of(2026, 11, 2), 600),
+				ligne(cSansHs, LocalDate.of(2026, 11, 3), 600),
+				ligne(cSansHs, LocalDate.of(2026, 11, 4), 600),
+				ligne(cSansHs, LocalDate.of(2026, 11, 5), 600),
+				ligne(cSansHs, LocalDate.of(2026, 11, 6), 600)); // 50h sur 40h mais genere_heures_sup = false
+		when(tempsTravailService.calculerAvecJours(any(), any(), any(), any())).thenReturn(lignesSansHs);
+
+		byte[] xlsxSansHs = serviceAvecRegimes.exporter("2026-11", List.of(cSansHs), null, null, null);
+		try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsxSansHs))) {
+			Row rowSansHs = wb.getSheet("Pointage 11-2026").getRow(3);
+			assertThat(rowSansHs.getCell(45).getNumericCellValue()).isEqualTo(0.0);
+		}
+	}
+
+	@Test
+	void exporter_periodeMixte_48hVersCadre26j_miSemaineEtEntreSemaines_formulesPoiExactes() throws Exception {
+		PresenceRegimeTravailRepository regimeRepo = mock(PresenceRegimeTravailRepository.class);
+		PresenceCollaborateurRegimeRepository affRepo = mock(PresenceCollaborateurRegimeRepository.class);
+		CalculHebdoRegimeService calculService = new CalculHebdoRegimeService(regimeRepo, affRepo);
+		Clock clockNov = Clock.fixed(Instant.parse("2026-11-28T10:00:00Z"), ClockConfig.ZONE_TUNIS);
+		TempsTravailExcelService serviceAvecRegimes = new TempsTravailExcelService(
+				tempsTravailService, calculHeuresSupService, heuresSupJourRepository,
+				referentielClient, clockNov, calculService);
+
+		PresenceRegimeTravail r48 = regime("REGIME_48H", ModeCalculRegime.HEBDOMADAIRE, "48.00", null, "8.00", true);
+		PresenceRegimeTravail cadre = regime("CADRE_26J", ModeCalculRegime.FORFAIT_JOURS, null, 26, "8.00", false);
+		when(regimeRepo.findAll()).thenReturn(List.of(r48, cadre));
+
+		// Promotion mi-semaine le Jeudi 12/11 (Lun-Mer en 48h, Jeu-Fin en CADRE_26J), 8h/j partout -> 27*8h = 216h
+		UUID cMixte = UUID.randomUUID();
+		PresenceCollaborateurRegime aff48 = new PresenceCollaborateurRegime();
+		aff48.setId(UUID.randomUUID());
+		aff48.setCollaborateurId(cMixte);
+		aff48.setRegimeId(r48.getId());
+		aff48.setDateDebut(LocalDate.of(2026, 1, 1));
+		aff48.setDateFin(LocalDate.of(2026, 11, 11));
+
+		PresenceCollaborateurRegime affCadre = new PresenceCollaborateurRegime();
+		affCadre.setId(UUID.randomUUID());
+		affCadre.setCollaborateurId(cMixte);
+		affCadre.setRegimeId(cadre.getId());
+		affCadre.setDateDebut(LocalDate.of(2026, 11, 12));
+
+		when(affRepo.findAffectationsSurPeriode(any(), any(), any())).thenReturn(List.of(aff48, affCadre));
+		when(referentielClient.affectations(List.of(cMixte))).thenReturn(List.of(
+				new Affectation(cMixte, UUID.randomUUID(), "M5", "Mixte", null, null, null)));
+		when(referentielClient.calendrierPresence(any(), any(), any()))
+				.thenReturn(new CalendrierPresence(List.of("LUN", "MAR", "MER", "JEU", "VEN", "SAM"), List.of(), List.of()));
+
+		List<LigneAvecJour> lignes = new ArrayList<>();
+		for (LocalDate d = LocalDate.of(2026, 10, 27); !d.isAfter(LocalDate.of(2026, 11, 26)); d = d.plusDays(1)) {
+			if (d.getDayOfWeek() != java.time.DayOfWeek.SUNDAY) {
+				lignes.add(ligne(cMixte, d, 480));
+			}
+		}
+		when(tempsTravailService.calculerAvecJours(any(), any(), any(), any())).thenReturn(lignes);
+
+		byte[] xlsx = serviceAvecRegimes.exporter("2026-11", List.of(cMixte), null, null, null);
+		try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+			Row row = wb.getSheet("Pointage 11-2026").getRow(3);
+			// S1 (40) + S2 (48) + S3 mixte (24+24=48) + S4 forfait (48) + S5 forfait (32) = 216 HN, 0 Absence, 0 HS
+			assertThat(row.getCell(43).getNumericCellValue()).isEqualTo(216.0);
+			assertThat(row.getCell(44).getNumericCellValue()).isEqualTo(0.0);
+			assertThat(row.getCell(45).getNumericCellValue()).isEqualTo(0.0);
+		}
+	}
+
+	@Test
+	void exporter_periodeMixte_genereHsTrueEtFalse_etGardeFouCongeSeul() throws Exception {
+		PresenceRegimeTravailRepository regimeRepo = mock(PresenceRegimeTravailRepository.class);
+		PresenceCollaborateurRegimeRepository affRepo = mock(PresenceCollaborateurRegimeRepository.class);
+		CalculHebdoRegimeService calculService = new CalculHebdoRegimeService(regimeRepo, affRepo);
+		Clock clockNov = Clock.fixed(Instant.parse("2026-11-28T10:00:00Z"), ClockConfig.ZONE_TUNIS);
+		TempsTravailExcelService serviceAvecRegimes = new TempsTravailExcelService(
+				tempsTravailService, calculHeuresSupService, heuresSupJourRepository,
+				referentielClient, clockNov, calculService);
+
+		PresenceRegimeTravail r48 = regime("REGIME_48H", ModeCalculRegime.HEBDOMADAIRE, "48.00", null, "8.00", true);
+		PresenceRegimeTravail r40SansHs = regime("REGIME_40H_SANS_HS", ModeCalculRegime.HEBDOMADAIRE, "40.00", null, "8.00", false);
+		r40SansHs.setGenereHeuresSup(false);
+		when(regimeRepo.findAll()).thenReturn(List.of(r48, r40SansHs));
+
+		UUID cMixte = UUID.randomUUID();
+		PresenceCollaborateurRegime aff48 = new PresenceCollaborateurRegime();
+		aff48.setId(UUID.randomUUID());
+		aff48.setCollaborateurId(cMixte);
+		aff48.setRegimeId(r48.getId());
+		aff48.setDateDebut(LocalDate.of(2026, 10, 27));
+		aff48.setDateFin(LocalDate.of(2026, 11, 8));
+
+		PresenceCollaborateurRegime affSansHs = new PresenceCollaborateurRegime();
+		affSansHs.setId(UUID.randomUUID());
+		affSansHs.setCollaborateurId(cMixte);
+		affSansHs.setRegimeId(r40SansHs.getId());
+		affSansHs.setDateDebut(LocalDate.of(2026, 11, 9));
+
+		when(affRepo.findAffectationsSurPeriode(any(), any(), any())).thenReturn(List.of(aff48, affSansHs));
+		when(referentielClient.affectations(List.of(cMixte))).thenReturn(List.of(
+				new Affectation(cMixte, UUID.randomUUID(), "M6", "MixteHS", null, null, null)));
+		when(referentielClient.calendrierPresence(any(), any(), any()))
+				.thenReturn(new CalendrierPresence(List.of("LUN", "MAR", "MER", "JEU", "VEN", "SAM"), List.of(), List.of()));
+
+		// S2 (02..07/11) : 6 * 9h = 54h -> 6h HS ; S3 (09..14/11) : 6 * 9h = 54h mais genere_heures_sup = false -> 0h HS
+		List<LigneAvecJour> lignes = new ArrayList<>();
+		for (int i = 0; i < 6; i++) {
+			lignes.add(ligne(cMixte, LocalDate.of(2026, 11, 2).plusDays(i), 540));
+			lignes.add(ligne(cMixte, LocalDate.of(2026, 11, 9).plusDays(i), 540));
+		}
+		when(tempsTravailService.calculerAvecJours(any(), any(), any(), any())).thenReturn(lignes);
+
+		byte[] xlsx = serviceAvecRegimes.exporter("2026-11", List.of(cMixte), null, null, null);
+		try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+			Row row = wb.getSheet("Pointage 11-2026").getRow(3);
+			assertThat(row.getCell(45).getNumericCellValue()).isEqualTo(6.0);
+		}
+	}
+
+	private static PresenceRegimeTravail regime(
+			String code, ModeCalculRegime mode, String hHebdo, Integer forfaitJours, String hJour, boolean defaut) {
+		PresenceRegimeTravail r = new PresenceRegimeTravail();
+		r.setId(UUID.nameUUIDFromBytes(code.getBytes()));
+		r.setCode(code);
+		r.setLibelle(code);
+		r.setModeCalcul(mode);
+		r.setHeuresHebdomadaires(hHebdo != null ? new BigDecimal(hHebdo) : null);
+		r.setForfaitJoursMensuel(forfaitJours);
+		r.setHeuresJourReference(new BigDecimal(hJour));
+		r.setPlafondMensuelHeures(new BigDecimal("208.00"));
+		r.setSeuilJourTravailleHeures(new BigDecimal("6.00"));
+		r.setJoursOuvres("LUN,MAR,MER,JEU,VEN,SAM");
+		r.setGenereHeuresSup(mode == ModeCalculRegime.HEBDOMADAIRE);
+		r.setEstDefaut(defaut);
+		r.setActif(true);
+		return r;
 	}
 
 	private static LigneAvecJour ligne(UUID collabId, LocalDate jour, int minutes) {

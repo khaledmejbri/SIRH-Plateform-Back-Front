@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Client } from '@stomp/stompjs';
 import { getToken } from '../api/auth';
+import { isRoWeb } from '../auth/jwtRoles';
 import {
   getCompteurNotifications, getNotifications, marquerNotificationLue, marquerToutesLues, type NotificationDto,
 } from '../api/detailApi';
@@ -122,6 +123,11 @@ export default function NotificationBell() {
       setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, lu: true } : x)));
       setNonLues((x) => Math.max(0, x - 1));
       try { await marquerNotificationLue(n.id); } catch { rafraichirCompteur(); }
+    }
+    if (isRoWeb(getToken())) {
+      setOuvert(false);
+      navigate('/app/equipe/temps-travail');
+      return;
     }
     const cibleWorkflow = routeNotificationWorkflow(n);
     if (cibleWorkflow) {

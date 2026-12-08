@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { clearToken, getToken } from '../api/auth';
-import { canWriteBackoffice, isDirectionOnly } from '../auth/jwtRoles';
+import { canWriteBackoffice, isDirectionOnly, isRoWeb } from '../auth/jwtRoles';
 import NotificationBell from './NotificationBell';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { DetailProvider } from '../detail/DetailProvider';
@@ -63,7 +63,6 @@ export const MENU: Menu[] = [
       { id: 'societe', to: '/app/parametres/societe', label: 'Société' },
       { id: 'fonctions', to: '/app/parametres/fonctions', label: 'Fonctions' },
       { id: 'workflows', to: '/app/parametres/workflows', label: 'Workflows' },
-      { id: 'organigramme-param', to: '/app/organigramme', label: 'Organigramme' },
     ],
   },
   { kind: 'lien', id: 'formations', to: '/app/formations', label: 'Formations', icon: IconSchool },
@@ -71,9 +70,17 @@ export const MENU: Menu[] = [
   { kind: 'lien', id: 'plaintes', to: '/app/plaintes', label: 'Plaintes', icon: IconChat, rhAdmin: true },
 ];
 
+/** Menu dédié au Portail Web RO / Responsable d'équipe (D-P33). */
+export const MENU_RO: Menu[] = [
+  { kind: 'lien', id: 'equipe-temps-travail', to: '/app/equipe/temps-travail', label: 'Temps de travail & Export', icon: IconQr },
+  { kind: 'lien', id: 'equipe-regimes', to: '/app/equipe/regimes', label: 'Régimes de mon équipe', icon: IconUsers },
+];
+
 /** Identifiant de l'entrée active d'après l'adresse (y compris sur une page de détail). */
 export function entreeActive(pathname: string, search: string): string {
   const p = pathname;
+  if (p.startsWith('/app/equipe/temps-travail')) return 'equipe-temps-travail';
+  if (p.startsWith('/app/equipe/regimes')) return 'equipe-regimes';
   if (p.startsWith('/app/pointage/sites')) return 'sites';
   if (p.startsWith('/app/pointage/manuels')) return 'manuels';
   if (p.startsWith('/app/pointage')) {
@@ -103,7 +110,7 @@ export function entreeActive(pathname: string, search: string): string {
 }
 
 function libelleEntree(id: string): string | undefined {
-  for (const m of MENU) {
+  for (const m of [...MENU, ...MENU_RO]) {
     if (m.kind === 'lien' && m.id === id) return m.label;
     if (m.kind === 'groupe') {
       const e = m.enfants.find((x) => x.id === id);
@@ -129,6 +136,7 @@ function AppShellContenu() {
   const token = getToken();
   const direction = isDirectionOnly(token);
   const canWrite = canWriteBackoffice(token);
+  const roOnly = isRoWeb(token);
   const menuBtn = useRef<HTMLButtonElement>(null);
   const actif = entreeActive(location.pathname, location.search);
   const parametres = useParametres();
@@ -137,8 +145,10 @@ function AppShellContenu() {
   useEffect(() => demarrerParametres(), []);
 
   // Pastille « Mes tâches » (D-W7-02) : compteur rechargé à l'ouverture, toutes les 60 s et sur événement WF_*.
+  // Désactivé pour le Portail Web RO (évite tout appel back-office 403).
   const [compteurTaches, setCompteurTaches] = useState<CompteurTaches>({ a_traiter: 0, en_retard: 0 });
   useEffect(() => {
+    if (roOnly) return undefined;
     const rafraichir = () => {
       getCompteurMesTaches()
         .then((c) => setCompteurTaches(c))
@@ -151,7 +161,7 @@ function AppShellContenu() {
       window.clearInterval(timer);
       window.removeEventListener(EVENEMENT_RAFRAICHIR_TACHES, rafraichir);
     };
-  }, []);
+  }, [roOnly]);
   // Les pages qui lisent le contexte du routeur se rendent de nouveau quand un libellé change.
   const contexteRoute = useMemo(
     () => ({ lectureSeule: direction, parametresVersion: parametres.version }),
@@ -160,13 +170,14 @@ function AppShellContenu() {
 
   // Menu filtré par rôle ; un groupe sans sous-entrée visible n'est pas affiché.
   const menu = useMemo(() => {
+    if (roOnly) return MENU_RO;
     const visible = (e: Entree) => (!e.writeOnly || canWrite) && (!e.rhAdmin || canWrite) && (!e.lectureOnly || !canWrite);
     return MENU.flatMap((m): Menu[] => {
       if (m.kind === 'lien') return visible(m) ? [m] : [];
       const enfants = m.enfants.filter(visible);
       return enfants.length > 0 ? [{ ...m, enfants }] : [];
     });
-  }, [canWrite]);
+  }, [canWrite, roOnly]);
 
   const groupeActif = menu.find((m) => m.kind === 'groupe' && m.enfants.some((e) => e.id === actif))?.id;
   const [ouverts, setOuverts] = useState<Record<string, boolean>>({});
@@ -257,9 +268,9 @@ function AppShellContenu() {
           <div className="shell__brand">
             <div className="shell__logo" aria-hidden />
             <div>
-              <div className="shell__brand-title">Plateforme RH</div>
+              <div className="shell__brand-title">{roOnly ? 'Espace Responsable d’équipe' : 'Plateforme RH'}</div>
               <div className="shell__brand-sub">
-                {direction ? 'Consultation' : 'Administration'}
+                {roOnly ? 'Gestion d’équipe' : direction ? 'Consultation' : 'Administration'}
               </div>
             </div>
           </div>
@@ -295,7 +306,7 @@ function AppShellContenu() {
         <div className="shell__main">
           <header className="shell__header">
             <h1 className="shell__header-title">
-              {direction ? 'Espace Direction' : 'Espace Ressources Humaines'}
+              {roOnly ? 'Espace Responsable d’équipe' : direction ? 'Espace Direction' : 'Espace Ressources Humaines'}
             </h1>
             <div className="shell__header-actions">
               <NotificationBell />

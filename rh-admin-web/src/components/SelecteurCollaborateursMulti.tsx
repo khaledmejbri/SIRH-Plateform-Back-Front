@@ -134,7 +134,7 @@ export default function SelecteurCollaborateursMulti({
           disabled={disabled}
           aria-invalid={invalide || undefined}
           aria-controls={listeId}
-          placeholder={chargement ? 'Chargement…' : 'Rechercher par nom, prénom ou matricule…'}
+          placeholder={chargement ? 'Chargement…' : 'Nom, prénom ou matricule…'}
           value={recherche}
           onChange={(e) => setRecherche(e.target.value)}
         />

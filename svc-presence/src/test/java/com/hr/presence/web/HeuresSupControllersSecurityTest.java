@@ -318,8 +318,10 @@ class HeuresSupControllersSecurityTest {
 	}
 
 	@Test
-	void mobileSites_collaborateurOk_directionNon() throws Exception {
+	void mobileSites_collaborateurEtRoOk_directionNon() throws Exception {
 		mockMvc.perform(get(MOBILE + "/sites").with(roles("USER"))).andExpect(status().isOk());
+		mockMvc.perform(get(MOBILE + "/sites").with(roles("RO"))).andExpect(status().isOk());
+		mockMvc.perform(get(MOBILE + "/sites").with(roles("RESPONSABLE"))).andExpect(status().isOk());
 		mockMvc.perform(get(MOBILE + "/sites").with(roles("DIRECTION"))).andExpect(status().isForbidden());
 	}
 

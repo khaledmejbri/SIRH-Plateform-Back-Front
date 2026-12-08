@@ -8,5 +8,6 @@ type ShellOutlet = { lectureSeule?: boolean };
 export function useLectureSeule(): boolean {
   const ctx = useOutletContext<ShellOutlet | null>();
   if (ctx?.lectureSeule != null) return ctx.lectureSeule;
+  if (typeof sessionStorage === 'undefined') return false;
   return isDirectionOnly(getToken());
 }

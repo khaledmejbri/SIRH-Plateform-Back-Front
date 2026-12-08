@@ -103,12 +103,12 @@
 }
 
 .param-actions {
-  white-space: nowrap;
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; white-space: normal;
   text-align: right;
 }
 
 .param-actions .btn + .btn {
-  margin-left: 4px;
+  margin-left: 0;
 }
 
 .param-deplacer {

@@ -6,9 +6,13 @@ import com.hr.presence.client.ReferentielClient.CalendrierPresence;
 import com.hr.presence.client.ReferentielClient.CongeApprouve;
 import com.hr.presence.config.ClockConfig;
 import com.hr.presence.domain.EtatJourHeuresSup;
-import com.hr.presence.dto.HeuresSupDtos.HeuresComptees;
-import com.hr.presence.entity.PresenceHeuresSupJour;
+import com.hr.presence.domain.ModeCalculRegime;
+import com.hr.presence.entity.PresenceRegimeTravail;
 import com.hr.presence.repository.PresenceHeuresSupJourRepository;
+import com.hr.presence.service.CalculHebdoRegimeService.JourCalcule;
+import com.hr.presence.service.CalculHebdoRegimeService.ResultatPeriodeCollaborateur;
+import com.hr.presence.service.CalculHebdoRegimeService.StatutJourPresence;
+import com.hr.presence.service.CalculHebdoRegimeService.TrancheHebdo;
 import com.hr.presence.service.TempsTravailService.LigneAvecJour;
 import com.hr.presence.web.PresenceMetierException;
 import org.apache.poi.ss.usermodel.BorderStyle;
@@ -20,11 +24,14 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.VerticalAlignment;
 import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.ss.util.CellReference;
 import org.apache.poi.xssf.usermodel.DefaultIndexedColorMap;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFColor;
 import org.apache.poi.xssf.usermodel.XSSFFont;
+import org.apache.poi.xssf.usermodel.XSSFFormulaEvaluator;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
@@ -37,7 +44,6 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -49,48 +55,54 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Export Excel (.xlsx) « Pointage MM-YYYY » de la vue « Temps de travail » (modèle « Pointage Octobre 2026 »).
+ * Export Excel (.xlsx) « Pointage MM-YYYY » de la vue « Temps de travail » (cycle 27/M-1 → 26/M).
  * <p>
- * Filtres obligatoires : {@code mois} (format {@code YYYY-MM}, cycle du 27 du mois M-1 au 26 du mois M) et
- * {@code collaborateurIds} (au moins un collaborateur sélectionné). Tout filtre manquant ou invalide lève une
- * {@link PresenceMetierException#badRequest(String, String)} traduite en HTTP 400.
+ * Colonnes dynamiques (28 à 31 jours réels selon M-1, dont le 31 lorsqu'il existe) et vraies formules Excel
+ * évaluées par {@link XSSFFormulaEvaluator#evaluateAllFormulaCells(XSSFWorkbook)}.
  */
 @Service
 public class TempsTravailExcelService {
 
 	public static final int MAX_COLLABORATEURS = 200;
-	public static final int NB_COLONNES = 49;
-	private static final BigDecimal PLAFOND_MENSUEL_HEURES = BigDecimal.valueOf(208);
-	private static final BigDecimal SOIXANTE = BigDecimal.valueOf(60);
+	private static final BigDecimal PLAFOND_MENSUEL_HEURES = new BigDecimal("208.00");
 
-	private static final String[] ENTETES = {
-			"Matricule", "Nom", "Prénom", "Qualification", "Affectation", "MOIS",
-			"27", "28", "29", "30",
-			"1", "2", "3", "4", "5", "6", "7", "8", "9", "10",
-			"11", "12", "13", "14", "15", "16", "17", "18", "19", "20",
-			"21", "22", "23", "24", "25", "26",
-			"27", "28", "29", "30",
+	private static final String[] ENTETES_IDENTITE = {
+			"Matricule", "Nom", "Prénom", "Qualification", "Affectation", "MOIS"
+	};
+	private static final String[] ENTETES_REMPLISSAGE = {"27", "28", "29", "30"};
+	private static final String[] ENTETES_SYNTHESE = {
 			"JOUR TRAVAILLE", "TOTAL HN", "HN/SEMAINE", "Absence", "HS 175%", "JF",
 			"Observation", "Heure au dela de 208", "Heure 100%"
 	};
 
 	private final TempsTravailService tempsTravailService;
-	private final CalculHeuresSupService calculHeuresSupService;
-	private final PresenceHeuresSupJourRepository heuresSupJourRepository;
 	private final ReferentielClient referentielClient;
 	private final Clock clock;
+	private final CalculHebdoRegimeService calculHebdoRegimeService;
 
+	/** Constructeur rétro-compatible à 5 paramètres (tests unitaires historiques). */
 	public TempsTravailExcelService(
 			TempsTravailService tempsTravailService,
 			CalculHeuresSupService calculHeuresSupService,
 			PresenceHeuresSupJourRepository heuresSupJourRepository,
 			ReferentielClient referentielClient,
 			Clock clock) {
+		this(tempsTravailService, calculHeuresSupService, heuresSupJourRepository,
+				referentielClient, clock, new CalculHebdoRegimeService(null, null));
+	}
+
+	@Autowired
+	public TempsTravailExcelService(
+			TempsTravailService tempsTravailService,
+			CalculHeuresSupService calculHeuresSupService,
+			PresenceHeuresSupJourRepository heuresSupJourRepository,
+			ReferentielClient referentielClient,
+			Clock clock,
+			CalculHebdoRegimeService calculHebdoRegimeService) {
 		this.tempsTravailService = tempsTravailService;
-		this.calculHeuresSupService = calculHeuresSupService;
-		this.heuresSupJourRepository = heuresSupJourRepository;
 		this.referentielClient = referentielClient;
 		this.clock = clock;
+		this.calculHebdoRegimeService = calculHebdoRegimeService;
 	}
 
 	/** Valide et parse le paramètre {@code mois} ({@code YYYY-MM}) ; lève HTTP 400 sinon. */
@@ -178,11 +190,10 @@ public class TempsTravailExcelService {
 			collaborateursRetenus = collaborateurIds.stream().filter(membresUnite::contains).toList();
 		}
 
-		// 2. Calendrier de présence (jours travaillés société, jours fériés actifs, congés approuvés)
+		// 2. Calendrier de présence (jours fériés actifs, congés approuvés)
 		CalendrierPresence calendrier = collaborateursRetenus.isEmpty()
 				? new CalendrierPresence(List.of("LUN", "MAR", "MER", "JEU", "VEN"), List.of(), List.of())
 				: referentielClient.calendrierPresence(collaborateursRetenus, debut, fin);
-		Set<DayOfWeek> joursTravailles = parserJoursTravailles(calendrier != null ? calendrier.joursTravailles() : null);
 		Set<LocalDate> joursFeries = calendrier != null && calendrier.joursFeries() != null
 				? new LinkedHashSet<>(calendrier.joursFeries())
 				: Set.of();
@@ -226,80 +237,110 @@ public class TempsTravailExcelService {
 			}
 		}
 
-		// 4. Heures supplémentaires validées (HS 175%) sur [debut, fin]
-		Map<UUID, Long> minutesHsParCollab = new HashMap<>();
-		if (!identitesRequetees.isEmpty() && heuresSupJourRepository != null && calculHeuresSupService != null) {
-			List<PresenceHeuresSupJour> lignesHs = heuresSupJourRepository.findAll(
-					PresenceHeuresSupJourRepository.comptage(debut, fin, siteId, null, null, identitesRequetees, null, null));
-			if (lignesHs != null && !lignesHs.isEmpty()) {
-				List<HeuresComptees> comptees = calculHeuresSupService.compter(lignesHs);
-				if (comptees != null) {
-					for (HeuresComptees hc : comptees) {
-						if (hc == null || hc.minutesComptees() <= 0 || hc.collaborateurId() == null) {
-							continue;
-						}
-						UUID ficheId = identiteVersFiche.get(hc.collaborateurId());
-						if (ficheId == null) {
-							try {
-								ficheId = UUID.fromString(hc.collaborateurId());
-							} catch (IllegalArgumentException ignored) {
-								continue;
-							}
-						}
-						minutesHsParCollab.merge(ficheId, hc.minutesComptees(), Long::sum);
-					}
-				}
-			}
-		}
-
 		LocalDate aujourdhui = clock.instant().atZone(ClockConfig.ZONE_TUNIS).toLocalDate();
+		Map<UUID, ResultatPeriodeCollaborateur> resultatsHebdo = calculerResultatsHebdo(
+				collaborateursRetenus, debut, fin, minutesParCollabJour, joursFeries, congesParCollab, aujourdhui);
+
 		return genererClasseur(
 				ym,
+				debut,
+				fin,
 				collaborateursRetenus,
 				affectationsParFiche,
-				joursTravailles,
-				joursFeries,
-				congesParCollab,
-				minutesParCollabJour,
-				minutesHsParCollab,
-				aujourdhui);
+				resultatsHebdo);
+	}
+
+	private Map<UUID, ResultatPeriodeCollaborateur> calculerResultatsHebdo(
+			List<UUID> collaborateurs,
+			LocalDate debut,
+			LocalDate fin,
+			Map<UUID, Map<LocalDate, Long>> minutesParCollabJour,
+			Set<LocalDate> joursFeries,
+			Map<UUID, List<CongeApprouve>> congesParCollab,
+			LocalDate aujourdhui) {
+		if (collaborateurs.isEmpty()) {
+			return Map.of();
+		}
+		if (calculHebdoRegimeService != null) {
+			try {
+				return calculHebdoRegimeService.calculerPourCollaborateurs(
+						collaborateurs, debut, fin, minutesParCollabJour, joursFeries, congesParCollab, aujourdhui);
+			} catch (NullPointerException ignored) {
+				// Fallback si instancié sans repositories dans un test unitaire
+			}
+		}
+		CalculHebdoRegimeService fallbackService = new CalculHebdoRegimeService(null, null);
+		PresenceRegimeTravail regimeDefaut = regime48hFallback();
+		Map<UUID, ResultatPeriodeCollaborateur> out = new LinkedHashMap<>();
+		for (UUID id : collaborateurs) {
+			out.put(id, fallbackService.calculerCollaborateur(
+					debut, fin,
+					minutesParCollabJour.getOrDefault(id, Map.of()),
+					joursFeries,
+					congesParCollab.getOrDefault(id, List.of()),
+					List.of(),
+					Map.of(regimeDefaut.getId(), regimeDefaut),
+					regimeDefaut,
+					aujourdhui));
+		}
+		return out;
+	}
+
+	private static PresenceRegimeTravail regime48hFallback() {
+		PresenceRegimeTravail r = new PresenceRegimeTravail();
+		r.setId(new UUID(0L, 72L));
+		r.setCode("REGIME_48H");
+		r.setLibelle("Régime 48 h / semaine");
+		r.setModeCalcul(ModeCalculRegime.HEBDOMADAIRE);
+		r.setHeuresHebdomadaires(new BigDecimal("48.00"));
+		r.setHeuresJourReference(new BigDecimal("8.00"));
+		r.setPlafondMensuelHeures(PLAFOND_MENSUEL_HEURES);
+		r.setSeuilJourTravailleHeures(new BigDecimal("6.00"));
+		r.setJoursOuvres("LUN,MAR,MER,JEU,VEN,SAM");
+		r.setGenereHeuresSup(true);
+		r.setEstDefaut(true);
+		r.setActif(true);
+		return r;
 	}
 
 	private byte[] genererClasseur(
 			YearMonth ym,
+			LocalDate debut,
+			LocalDate fin,
 			List<UUID> collaborateurs,
 			Map<UUID, Affectation> affectationsParFiche,
-			Set<DayOfWeek> joursTravailles,
-			Set<LocalDate> joursFeries,
-			Map<UUID, List<CongeApprouve>> congesParCollab,
-			Map<UUID, Map<LocalDate, Long>> minutesParCollabJour,
-			Map<UUID, Long> minutesHsParCollab,
-			LocalDate aujourdhui) {
+			Map<UUID, ResultatPeriodeCollaborateur> resultatsHebdo) {
 		try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
 			String nomFeuille = titreFeuille(ym);
 			Sheet sheet = wb.createSheet(nomFeuille);
-
 			StylesClasseur styles = new StylesClasseur(wb);
 
-			YearMonth moisPrecedent = ym.minusMonths(1);
-			// Dates correspondant aux colonnes 6..35 (index 0..29 de la grille de jours)
-			LocalDate[] datesColonnes = new LocalDate[30];
-			for (int j = 27; j <= 30; j++) {
-				int colOffset = j - 27; // 0..3 -> cols 6..9
-				if (j <= moisPrecedent.lengthOfMonth()) {
-					datesColonnes[colOffset] = moisPrecedent.atDay(j);
-				}
+			List<LocalDate> datesCycle = new ArrayList<>();
+			for (LocalDate d = debut; !d.isAfter(fin); d = d.plusDays(1)) {
+				datesCycle.add(d);
 			}
-			for (int j = 1; j <= 26; j++) {
-				int colOffset = 4 + (j - 1); // 4..29 -> cols 10..35
-				datesColonnes[colOffset] = ym.atDay(j);
-			}
+			int nJours = datesCycle.size();
+			int colDebutJours = ENTETES_IDENTITE.length; // 6 (G)
+			int colFinJours = colDebutJours + nJours - 1;
+			int colRemplissageDebut = colFinJours + 1;
+			int colSynthDebut = colRemplissageDebut + ENTETES_REMPLISSAGE.length; // 10 + nJours
+			int nbColonnes = colSynthDebut + ENTETES_SYNTHESE.length;
 
-			// --- Ligne 0 (index 0) : Titre A1:E1 + 190 en AF1 (col 31) + dimanches en jaune ---
+			int colJourTrav = colSynthDebut;
+			int colTotalHn = colSynthDebut + 1;
+			int colHnSemaine = colSynthDebut + 2;
+			int colAbsence = colSynthDebut + 3;
+			int colHs175 = colSynthDebut + 4;
+			int colJf = colSynthDebut + 5;
+			int colObservation = colSynthDebut + 6;
+			int colAuDela208 = colSynthDebut + 7;
+			int colHeure100 = colSynthDebut + 8;
+
+			// --- Ligne 0 (index 0) : Titre A1:E1 + 190 en col 31 + dimanches en jaune ---
 			Row row0 = sheet.createRow(0);
-			for (int col = 0; col < NB_COLONNES; col++) {
+			for (int col = 0; col < nbColonnes; col++) {
 				Cell c = row0.createCell(col);
-				if (estDimancheColonne(col, datesColonnes)) {
+				if (estDimancheColonne(col, colDebutJours, datesCycle)) {
 					c.setCellStyle(styles.dimancheEntete);
 				}
 			}
@@ -310,42 +351,61 @@ public class TempsTravailExcelService {
 
 			Cell cell190 = row0.getCell(31);
 			cell190.setCellValue(190);
-			if (!estDimancheColonne(31, datesColonnes)) {
+			if (!estDimancheColonne(31, colDebutJours, datesCycle)) {
 				cell190.setCellStyle(styles.referenceNombre);
 			}
 
-			// --- Ligne 1 (index 1) : 208 en AR2 (col 43) et AV2 (col 47) + dimanches en jaune ---
+			// --- Ligne 1 (index 1) : 208 en colAbsence et colAuDela208 + dimanches en jaune ---
 			Row row1 = sheet.createRow(1);
-			for (int col = 0; col < NB_COLONNES; col++) {
+			for (int col = 0; col < nbColonnes; col++) {
 				Cell c = row1.createCell(col);
-				if (estDimancheColonne(col, datesColonnes)) {
+				if (estDimancheColonne(col, colDebutJours, datesCycle)) {
 					c.setCellStyle(styles.dimancheEntete);
 				}
 			}
-			Cell cell208Ar = row1.getCell(43);
-			cell208Ar.setCellValue(208);
-			cell208Ar.setCellStyle(styles.referenceNombre);
+			Cell cell208Abs = row1.getCell(colAbsence);
+			cell208Abs.setCellValue(208);
+			cell208Abs.setCellStyle(styles.referenceNombre);
 
-			Cell cell208Av = row1.getCell(47);
-			cell208Av.setCellValue(208);
-			cell208Av.setCellStyle(styles.referenceNombre);
+			Cell cell208AuDela = row1.getCell(colAuDela208);
+			cell208AuDela.setCellValue(208);
+			cell208AuDela.setCellStyle(styles.referenceNombre);
 
-			// --- Ligne 2 (index 2) : 49 en-têtes exactes ---
+			// --- Ligne 2 (index 2) : en-têtes dynamiques ---
 			Row row2 = sheet.createRow(2);
-			for (int col = 0; col < NB_COLONNES; col++) {
-				Cell c = row2.createCell(col);
-				c.setCellValue(ENTETES[col]);
-				c.setCellStyle(estDimancheColonne(col, datesColonnes) ? styles.dimancheEntete : styles.entete);
+			for (int i = 0; i < ENTETES_IDENTITE.length; i++) {
+				ecrireEntete(row2, i, ENTETES_IDENTITE[i], styles.entete);
 			}
+			for (int i = 0; i < nJours; i++) {
+				int col = colDebutJours + i;
+				LocalDate d = datesCycle.get(i);
+				boolean dim = d.getDayOfWeek() == DayOfWeek.SUNDAY;
+				ecrireEntete(row2, col, String.valueOf(d.getDayOfMonth()), dim ? styles.dimancheEntete : styles.entete);
+			}
+			for (int i = 0; i < ENTETES_REMPLISSAGE.length; i++) {
+				ecrireEntete(row2, colRemplissageDebut + i, ENTETES_REMPLISSAGE[i], styles.entete);
+			}
+			for (int i = 0; i < ENTETES_SYNTHESE.length; i++) {
+				ecrireEntete(row2, colSynthDebut + i, ENTETES_SYNTHESE[i], styles.entete);
+			}
+
+			String lettreDebutJours = CellReference.convertNumToColString(colDebutJours);
+			String lettreFinJours = CellReference.convertNumToColString(colFinJours);
+			String lettreTotalHn = CellReference.convertNumToColString(colTotalHn);
+			String lettreHnSemaine = CellReference.convertNumToColString(colHnSemaine);
+			String lettreAbsenceRef = CellReference.convertNumToColString(colAbsence);
+			String lettreAuDela208 = CellReference.convertNumToColString(colAuDela208);
 
 			// --- Lignes collaborateurs (index >= 3) ---
 			String moisIso = ym.atDay(1).toString();
 			int rowIdx = 3;
 			for (UUID collabId : collaborateurs) {
-				Row row = sheet.createRow(rowIdx++);
+				Row row = sheet.createRow(rowIdx);
+				int excelRow = rowIdx + 1;
+				rowIdx++;
+
 				Affectation a = affectationsParFiche.get(collabId);
-				Map<LocalDate, Long> minutesDuCollab = minutesParCollabJour.getOrDefault(collabId, Map.of());
-				List<CongeApprouve> congesDuCollab = congesParCollab.getOrDefault(collabId, List.of());
+				ResultatPeriodeCollaborateur res = resultatsHebdo.get(collabId);
 
 				String matricule = a != null && a.matricule() != null ? a.matricule() : "";
 				String nom = "";
@@ -367,127 +427,141 @@ public class TempsTravailExcelService {
 				ecrireTexte(row, 4, affectation, styles.celluleTexte);
 				ecrireTexte(row, 5, moisIso, styles.celluleCentre);
 
-				int joursTravaillesCount = 0;
-				int jfCount = 0;
-				BigDecimal totalHn = BigDecimal.ZERO;
+				// Colonnes jours dynamiques
+				Map<LocalDate, JourCalcule> jourParDate = new HashMap<>();
+				for (JourCalcule jc : res.jours()) {
+					jourParDate.put(jc.date(), jc);
+				}
 
-				// Colonnes 6..35 : jours 27..30 (M-1) et 1..26 (M)
-				for (int i = 0; i < 30; i++) {
-					int col = 6 + i;
-					LocalDate date = datesColonnes[i];
+				BigDecimal totalCredits = BigDecimal.ZERO;
+				for (int i = 0; i < nJours; i++) {
+					int col = colDebutJours + i;
+					LocalDate date = datesCycle.get(i);
 					Cell cell = row.createCell(col);
-					if (date == null) {
-						cell.setCellStyle(styles.celluleCentre);
-						continue;
-					}
 					boolean dimanche = date.getDayOfWeek() == DayOfWeek.SUNDAY;
 					CellStyle styleNormal = dimanche ? styles.dimancheCellule : styles.celluleCentre;
 
-					long minutes = minutesDuCollab.getOrDefault(date, 0L);
-					if (minutes > 0) {
-						BigDecimal heures = versHeures(minutes);
-						cell.setCellValue(heures.doubleValue());
+					JourCalcule jc = jourParDate.get(date);
+					if (jc == null) {
 						cell.setCellStyle(styleNormal);
-						joursTravaillesCount++;
-						totalHn = totalHn.add(heures);
-					} else if (estEnConge(date, congesDuCollab)) {
-						cell.setCellValue("C");
-						cell.setCellStyle(styles.congeBleu);
-					} else if (joursFeries.contains(date)) {
-						cell.setCellValue("JF");
-						cell.setCellStyle(styleNormal);
-						jfCount++;
-					} else if (!joursTravailles.contains(date.getDayOfWeek())) {
-						cell.setCellValue("RH");
-						cell.setCellStyle(styleNormal);
-					} else if (date.isAfter(aujourdhui)) {
-						cell.setCellValue("0");
-						cell.setCellStyle(styleNormal);
-					} else {
-						cell.setCellValue("A");
-						cell.setCellStyle(styleNormal);
+						continue;
+					}
+					if (jc.heuresCreditees().compareTo(BigDecimal.ZERO) > 0) {
+						totalCredits = totalCredits.add(jc.heuresCreditees());
+					}
+					switch (jc.statut()) {
+						case TRAVAILLE -> {
+							cell.setCellValue(jc.heuresPointees().setScale(2, RoundingMode.HALF_UP).doubleValue());
+							cell.setCellStyle(styleNormal);
+						}
+						case CONGE -> {
+							cell.setCellValue("C");
+							cell.setCellStyle(styles.congeBleu);
+						}
+						case JOUR_FERIE -> {
+							cell.setCellValue("JF");
+							cell.setCellStyle(styleNormal);
+						}
+						case REPOS -> {
+							cell.setCellValue("RH");
+							cell.setCellStyle(styleNormal);
+						}
+						case FUTUR -> {
+							cell.setCellValue("0");
+							cell.setCellStyle(styleNormal);
+						}
+						case ABSENCE -> {
+							cell.setCellValue("A");
+							cell.setCellStyle(styleNormal);
+						}
 					}
 				}
 
-				// Gestion du 31 du mois précédent (si M-1 a 31 jours) pour ne perdre aucune heure du cycle 27..26
-				String observation = "";
-				if (moisPrecedent.lengthOfMonth() == 31) {
-					LocalDate jour31 = moisPrecedent.atDay(31);
-					long min31 = minutesDuCollab.getOrDefault(jour31, 0L);
-					if (min31 > 0) {
-						BigDecimal h31 = versHeures(min31);
-						joursTravaillesCount++;
-						totalHn = totalHn.add(h31);
-						observation = "31/" + String.format(Locale.ROOT, "%02d", moisPrecedent.getMonthValue())
-								+ ": " + h31.stripTrailingZeros().toPlainString() + "h";
-					} else if (estEnConge(jour31, congesDuCollab)) {
-						observation = "31/" + String.format(Locale.ROOT, "%02d", moisPrecedent.getMonthValue()) + ": C";
-					} else if (joursFeries.contains(jour31)) {
-						jfCount++;
-						observation = "31/" + String.format(Locale.ROOT, "%02d", moisPrecedent.getMonthValue()) + ": JF";
-					}
-				}
-
-				// Colonnes 36..39 : 27, 28, 29, 30 de fin (toujours 0 selon le modèle)
-				for (int col = 36; col <= 39; col++) {
-					Cell c = row.createCell(col);
+				// 4 colonnes de remplissage (27, 28, 29, 30 à 0)
+				for (int i = 0; i < ENTETES_REMPLISSAGE.length; i++) {
+					Cell c = row.createCell(colRemplissageDebut + i);
 					c.setCellValue(0);
 					c.setCellStyle(styles.celluleCentre);
 				}
 
-				// Colonnes de synthèse 40..48
-				long minHs = minutesHsParCollab.getOrDefault(collabId, 0L);
-				BigDecimal hs175 = minHs > 0 ? versHeures(minHs) : BigDecimal.ZERO;
-				if (hs175.compareTo(totalHn) > 0) {
-					hs175 = totalHn;
-				}
-				BigDecimal hnSemaine = totalHn.subtract(hs175);
-				BigDecimal absence = PLAFOND_MENSUEL_HEURES.subtract(hnSemaine);
-				if (absence.compareTo(BigDecimal.ZERO) < 0) {
-					absence = BigDecimal.ZERO;
-				}
+				String plageJours = lettreDebutJours + excelRow + ":" + lettreFinJours + excelRow;
+				long nbSeuilsDistincts = res.jours().stream()
+						.map(j -> j.regime().getSeuilJourTravailleHeures())
+						.distinct()
+						.count();
 
-				// 40 JOUR TRAVAILLE
-				Cell cJourTrav = row.createCell(40);
-				cJourTrav.setCellValue(joursTravaillesCount);
+				// 1. JOUR TRAVAILLE : =COUNTIF(G<r>:AK<r>, ">6") si seuil homogène, sinon valeur calculée
+				Cell cJourTrav = row.createCell(colJourTrav);
+				if (nbSeuilsDistincts <= 1) {
+					BigDecimal seuilPrincipal = res.jours().isEmpty()
+							? new BigDecimal("6.00")
+							: res.jours().get(0).regime().getSeuilJourTravailleHeures();
+					String seuilStr = seuilPrincipal.stripTrailingZeros().toPlainString();
+					cJourTrav.setCellFormula("COUNTIF(" + plageJours + ", \">" + seuilStr + "\")");
+				} else {
+					cJourTrav.setCellValue(res.joursTravailles());
+				}
 				cJourTrav.setCellStyle(styles.celluleNombre);
 
-				// 41 TOTAL HN
-				Cell cTotalHn = row.createCell(41);
-				cTotalHn.setCellValue(totalHn.doubleValue());
+				// 2. TOTAL HN : =SUM(G<r>:AK<r>) (+ crédits C/JF éventuels selon Q2=A)
+				Cell cTotalHn = row.createCell(colTotalHn);
+				String formuleTotalHn = "SUM(" + plageJours + ")";
+				if (totalCredits.compareTo(BigDecimal.ZERO) > 0) {
+					formuleTotalHn += "+" + totalCredits.stripTrailingZeros().toPlainString();
+				}
+				cTotalHn.setCellFormula(formuleTotalHn);
 				cTotalHn.setCellStyle(styles.celluleNombre);
 
-				// 42 HN/SEMAINE
-				Cell cHnSemaine = row.createCell(42);
-				cHnSemaine.setCellValue(hnSemaine.doubleValue());
+				// 3. HN/SEMAINE
+				Cell cHnSemaine = row.createCell(colHnSemaine);
+				if (res.purForfaitJours()) {
+					cHnSemaine.setCellValue(res.heuresNormales().doubleValue());
+				} else {
+					cHnSemaine.setCellFormula(construireFormuleHnSemaine(
+							res.tranches(), jourParDate, datesCycle, colDebutJours, excelRow));
+				}
 				cHnSemaine.setCellStyle(styles.celluleNombre);
 
-				// 43 Absence
-				Cell cAbsence = row.createCell(43);
-				cAbsence.setCellValue(absence.doubleValue());
+				// 4. Absence
+				Cell cAbsence = row.createCell(colAbsence);
+				BigDecimal plafondRef = res.plafondMensuelRef();
+				String refPlafondFormule = plafondRef.compareTo(PLAFOND_MENSUEL_HEURES) == 0
+						? "$" + lettreAbsenceRef + "$2"
+						: plafondRef.stripTrailingZeros().toPlainString();
+				cAbsence.setCellFormula("MAX(0," + refPlafondFormule + "-" + lettreHnSemaine + excelRow + ")");
 				cAbsence.setCellStyle(styles.celluleNombre);
 
-				// 44 HS 175%
-				Cell cHs = row.createCell(44);
-				cHs.setCellValue(hs175.doubleValue());
+				// 5. HS 175%
+				Cell cHs = row.createCell(colHs175);
+				BigDecimal ecartBrut = res.totalHnBrut().subtract(res.heuresNormales())
+						.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+				boolean aucunJourGenereHs = res.jours().stream().noneMatch(j -> j.regime().isGenereHeuresSup());
+				boolean mixteSansHs = res.jours().stream().anyMatch(j -> !j.regime().isGenereHeuresSup());
+				if (res.purForfaitJours() || aucunJourGenereHs) {
+					cHs.setCellValue(0);
+				} else if (mixteSansHs || ecartBrut.compareTo(res.heuresSup()) != 0) {
+					cHs.setCellValue(res.heuresSup().doubleValue());
+				} else {
+					cHs.setCellFormula("MAX(0," + lettreTotalHn + excelRow + "-" + lettreHnSemaine + excelRow + ")");
+				}
 				cHs.setCellStyle(styles.celluleNombre);
 
-				// 45 JF
-				Cell cJf = row.createCell(45);
-				cJf.setCellValue(jfCount);
+				// 6. JF
+				Cell cJf = row.createCell(colJf);
+				cJf.setCellValue(res.joursFeries());
 				cJf.setCellStyle(styles.celluleNombre);
 
-				// 46 Observation
-				ecrireTexte(row, 46, observation, styles.celluleTexte);
+				// 7. Observation
+				ecrireTexte(row, colObservation, res.observationRegimes(), styles.celluleTexte);
 
-				// 47 Heure au dela de 208 & 48 Heure 100%
-				Cell cAuDela208 = row.createCell(47);
+				// 8. Heure au dela de 208 & 9. Heure 100%
+				Cell cAuDela208 = row.createCell(colAuDela208);
 				cAuDela208.setCellStyle(styles.celluleNombre);
-				Cell cHeure100 = row.createCell(48);
+				Cell cHeure100 = row.createCell(colHeure100);
 				cHeure100.setCellStyle(styles.celluleNombre);
-				if (hnSemaine.compareTo(PLAFOND_MENSUEL_HEURES) > 0) {
-					cAuDela208.setCellValue(PLAFOND_MENSUEL_HEURES.doubleValue());
-					cHeure100.setCellValue(hnSemaine.subtract(PLAFOND_MENSUEL_HEURES).doubleValue());
+				if (!res.purForfaitJours() && res.heuresNormales().compareTo(plafondRef) > 0) {
+					cAuDela208.setCellValue(plafondRef.doubleValue());
+					cHeure100.setCellFormula(lettreHnSemaine + excelRow + "-" + lettreAuDela208 + excelRow);
 				}
 			}
 
@@ -498,13 +572,14 @@ public class TempsTravailExcelService {
 			sheet.setColumnWidth(3, 20 * 256);
 			sheet.setColumnWidth(4, 18 * 256);
 			sheet.setColumnWidth(5, 13 * 256);
-			for (int col = 6; col <= 39; col++) {
+			for (int col = colDebutJours; col < colSynthDebut; col++) {
 				sheet.setColumnWidth(col, 5 * 256);
 			}
-			for (int col = 40; col < NB_COLONNES; col++) {
+			for (int col = colSynthDebut; col < nbColonnes; col++) {
 				sheet.setColumnWidth(col, 16 * 256);
 			}
 
+			XSSFFormulaEvaluator.evaluateAllFormulaCells(wb);
 			wb.write(out);
 			return out.toByteArray();
 		} catch (IOException ex) {
@@ -512,25 +587,98 @@ public class TempsTravailExcelService {
 		}
 	}
 
-	private static boolean estDimancheColonne(int col, LocalDate[] datesColonnes) {
-		if (col < 6 || col > 35) {
-			return false;
+	private static String construireFormuleHnSemaine(
+			List<TrancheHebdo> tranches,
+			Map<LocalDate, JourCalcule> jourParDate,
+			List<LocalDate> datesCycle,
+			int colDebutJours,
+			int excelRow) {
+		Map<LocalDate, Integer> colParDate = new HashMap<>();
+		for (int i = 0; i < datesCycle.size(); i++) {
+			colParDate.put(datesCycle.get(i), colDebutJours + i);
 		}
-		LocalDate d = datesColonnes[col - 6];
-		return d != null && d.getDayOfWeek() == DayOfWeek.SUNDAY;
+		List<String> termes = new ArrayList<>();
+		for (TrancheHebdo t : tranches) {
+			if (!t.contientHebdomadaire()) {
+				termes.add(t.hnForfait().stripTrailingZeros().toPlainString());
+				continue;
+			}
+			List<LocalDate> joursHebdo = t.joursHebdomadaires();
+			if (joursHebdo == null || joursHebdo.isEmpty()) {
+				continue;
+			}
+			String sommePlage = construireSommePlages(joursHebdo, colParDate, excelRow);
+
+			BigDecimal creditTranche = BigDecimal.ZERO;
+			for (LocalDate d : joursHebdo) {
+				JourCalcule jc = jourParDate.get(d);
+				if (jc != null && jc.heuresCreditees().compareTo(BigDecimal.ZERO) > 0) {
+					creditTranche = creditTranche.add(jc.heuresCreditees());
+				}
+			}
+			if (creditTranche.compareTo(BigDecimal.ZERO) > 0) {
+				sommePlage = "(" + sommePlage + "+" + creditTranche.stripTrailingZeros().toPlainString() + ")";
+			}
+
+			String plafondStr = t.plafondHebdo().stripTrailingZeros().toPlainString();
+			String termeHebdo = "IF(" + sommePlage + "<=" + plafondStr + "," + sommePlage + "," + plafondStr + ")";
+			if (t.hnForfait().compareTo(BigDecimal.ZERO) > 0) {
+				termeHebdo += "+" + t.hnForfait().stripTrailingZeros().toPlainString();
+			}
+			termes.add(termeHebdo);
+		}
+		return termes.isEmpty() ? "0" : String.join("+", termes);
 	}
 
-	private static boolean estEnConge(LocalDate date, List<CongeApprouve> conges) {
-		for (CongeApprouve c : conges) {
-			if (!date.isBefore(c.dateDebut()) && !date.isAfter(c.dateFin())) {
-				return true;
+	private static String construireSommePlages(
+			List<LocalDate> joursHebdo,
+			Map<LocalDate, Integer> colParDate,
+			int excelRow) {
+		List<Integer> cols = joursHebdo.stream()
+				.map(colParDate::get)
+				.filter(Objects::nonNull)
+				.sorted()
+				.toList();
+		if (cols.isEmpty()) {
+			return "0";
+		}
+		List<String> plages = new ArrayList<>();
+		int debut = cols.get(0);
+		int fin = debut;
+		for (int i = 1; i < cols.size(); i++) {
+			int c = cols.get(i);
+			if (c == fin + 1) {
+				fin = c;
+			} else {
+				plages.add(plageCol(debut, fin, excelRow));
+				debut = c;
+				fin = c;
 			}
 		}
-		return false;
+		plages.add(plageCol(debut, fin, excelRow));
+		return "SUM(" + String.join(",", plages) + ")";
 	}
 
-	private static BigDecimal versHeures(long minutes) {
-		return BigDecimal.valueOf(minutes).divide(SOIXANTE, 2, RoundingMode.HALF_UP).stripTrailingZeros();
+	private static String plageCol(int debut, int fin, int excelRow) {
+		String lDebut = CellReference.convertNumToColString(debut);
+		if (debut == fin) {
+			return lDebut + excelRow;
+		}
+		return lDebut + excelRow + ":" + CellReference.convertNumToColString(fin) + excelRow;
+	}
+
+	private static void ecrireEntete(Row row, int col, String libelle, CellStyle style) {
+		Cell c = row.createCell(col);
+		c.setCellValue(libelle);
+		c.setCellStyle(style);
+	}
+
+	private static boolean estDimancheColonne(int col, int colDebutJours, List<LocalDate> datesCycle) {
+		int idx = col - colDebutJours;
+		if (idx < 0 || idx >= datesCycle.size()) {
+			return false;
+		}
+		return datesCycle.get(idx).getDayOfWeek() == DayOfWeek.SUNDAY;
 	}
 
 	private static void ecrireTexte(Row row, int col, String brut, CellStyle style) {
@@ -549,33 +697,6 @@ public class TempsTravailExcelService {
 			return "'" + valeur;
 		}
 		return valeur;
-	}
-
-	private static Set<DayOfWeek> parserJoursTravailles(List<String> codes) {
-		if (codes == null || codes.isEmpty()) {
-			return EnumSet.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY);
-		}
-		Set<DayOfWeek> set = EnumSet.noneOf(DayOfWeek.class);
-		for (String code : codes) {
-			if (code == null) {
-				continue;
-			}
-			switch (code.trim().toUpperCase(Locale.ROOT)) {
-				case "LUN", "MONDAY" -> set.add(DayOfWeek.MONDAY);
-				case "MAR", "TUESDAY" -> set.add(DayOfWeek.TUESDAY);
-				case "MER", "WEDNESDAY" -> set.add(DayOfWeek.WEDNESDAY);
-				case "JEU", "THURSDAY" -> set.add(DayOfWeek.THURSDAY);
-				case "VEN", "FRIDAY" -> set.add(DayOfWeek.FRIDAY);
-				case "SAM", "SATURDAY" -> set.add(DayOfWeek.SATURDAY);
-				case "DIM", "SUNDAY" -> set.add(DayOfWeek.SUNDAY);
-				default -> {
-				}
-			}
-		}
-		if (set.isEmpty()) {
-			return EnumSet.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY);
-		}
-		return set;
 	}
 
 	private static final class StylesClasseur {

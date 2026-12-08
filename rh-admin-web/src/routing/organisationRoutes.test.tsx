@@ -20,9 +20,7 @@ describe('Navigation et redirections Organisation (W7b / UX-organisation)', () =
     if (param?.kind === 'groupe') {
       expect(param.enfants.find((e) => e.id === 'structure')).toBeUndefined();
       expect(param.enfants.find((e) => e.id === 'organisation')).toBeUndefined();
-      const orgParam = param.enfants.find((e) => e.id === 'organigramme-param');
-      expect(orgParam).toMatchObject({ to: '/app/organigramme', label: 'Organigramme' });
-      expect(orgParam?.writeOnly).toBeFalsy();
+      expect(param.enfants.find((e) => e.id === 'organigramme-param')).toBeUndefined();
     }
   });
 

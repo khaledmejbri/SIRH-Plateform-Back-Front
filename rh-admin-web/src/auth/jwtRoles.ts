@@ -61,6 +61,18 @@ export function canWriteBackoffice(token: string | null): boolean {
   return hasAnyRole(token, 'RH', 'ADMIN');
 }
 
+export function isRoWeb(token: string | null): boolean {
+  return hasAnyRole(token, 'RO', 'RESPONSABLE') && !canAccessBackoffice(token);
+}
+
+export function canAccessPortal(token: string | null): boolean {
+  return canAccessBackoffice(token) || hasAnyRole(token, 'RO', 'RESPONSABLE');
+}
+
+export function homeRouteForToken(token: string | null): string {
+  return isRoWeb(token) ? '/app/equipe/temps-travail' : '/app/accueil';
+}
+
 /** Identifiant de l'utilisateur connecté (claim `identifiant_utilisateur`). */
 export function currentUserId(): string {
   const token = sessionStorage.getItem('rh_admin_access_token');

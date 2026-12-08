@@ -29,6 +29,7 @@ import com.hr.presence.service.TempsTravailCalcul.JourTravail;
 import com.hr.presence.web.PresenceMetierException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
@@ -86,6 +87,7 @@ public class TempsTravailService {
 	private final PresenceProperties properties;
 	private final PresenceParametresService parametres;
 	private final Clock clock;
+	private final CalculHebdoRegimeService calculHebdoRegimeService;
 
 	public TempsTravailService(
 			PresencePointageRepository pointageRepository,
@@ -96,6 +98,21 @@ public class TempsTravailService {
 			PresenceProperties properties,
 			PresenceParametresService parametres,
 			Clock clock) {
+		this(pointageRepository, siteRepository, heuresSupJourRepository, demandeRepository,
+				referentielClient, properties, parametres, clock, null);
+	}
+
+	@Autowired
+	public TempsTravailService(
+			PresencePointageRepository pointageRepository,
+			PresenceSiteRepository siteRepository,
+			PresenceHeuresSupJourRepository heuresSupJourRepository,
+			PresenceHeuresSupDemandeRepository demandeRepository,
+			ReferentielClient referentielClient,
+			PresenceProperties properties,
+			PresenceParametresService parametres,
+			Clock clock,
+			CalculHebdoRegimeService calculHebdoRegimeService) {
 		this.pointageRepository = pointageRepository;
 		this.siteRepository = siteRepository;
 		this.heuresSupJourRepository = heuresSupJourRepository;
@@ -104,6 +121,7 @@ public class TempsTravailService {
 		this.properties = properties;
 		this.parametres = parametres;
 		this.clock = clock;
+		this.calculHebdoRegimeService = calculHebdoRegimeService;
 	}
 
 	// ---- Vue -----------------------------------------------------------------------------------------------------
@@ -115,7 +133,25 @@ public class TempsTravailService {
 	 */
 	public TempsTravailResponse consulter(LocalDate du, LocalDate au, UUID collaborateurId, UUID siteId, UUID uniteId,
 										  EtatJourHeuresSup etat, int page, int size) {
-		List<LigneDetaillee> toutes = calculer(du, au, collaborateurId, siteId, uniteId, etat);
+		LocalDate[] periode = periode(du, au);
+		Set<String> identites = identitesFiltrees(collaborateurId, uniteId);
+		List<LigneDetaillee> toutes = (identites != null && identites.isEmpty())
+				? List.of()
+				: calculerAvecJours(periode, identites, siteId, etat).stream().map(LigneAvecJour::detail).toList();
+		return paginerEtSynthetiser(periode, toutes, page, size);
+	}
+
+	/** Variante restreinte à un ensemble explicite d'identités (ex. périmètre D-H03 d'un RO). */
+	public TempsTravailResponse consulterPourIdentites(LocalDate du, LocalDate au, Set<String> identites,
+													   UUID siteId, EtatJourHeuresSup etat, int page, int size) {
+		LocalDate[] periode = periode(du, au);
+		List<LigneDetaillee> toutes = (identites == null || identites.isEmpty())
+				? List.of()
+				: calculerAvecJours(periode, identites, siteId, etat).stream().map(LigneAvecJour::detail).toList();
+		return paginerEtSynthetiser(periode, toutes, page, size);
+	}
+
+	private TempsTravailResponse paginerEtSynthetiser(LocalDate[] periode, List<LigneDetaillee> toutes, int page, int size) {
 		int taille = Math.clamp(size, 1, TAILLE_PAGE_MAX);
 		int numero = Math.max(page, 0);
 		int debut = (int) Math.min((long) numero * taille, toutes.size());
@@ -128,7 +164,7 @@ public class TempsTravailService {
 		int enCours = (int) toutes.stream().filter(l -> l.ligne().etat() == EtatJourHeuresSup.EN_COURS).count();
 		return new TempsTravailResponse(
 				new PageLignes(contenu, toutes.size(), totalPages, numero, taille),
-				totalMinutes, toutes.size(), incompletes, enCours, synthese(toutes));
+				totalMinutes, toutes.size(), incompletes, enCours, synthese(toutes, periode));
 	}
 
 	/** Toutes les lignes filtrées, dans l'ordre de la vue (export CSV). */
@@ -137,9 +173,10 @@ public class TempsTravailService {
 		return calculer(du, au, collaborateurId, siteId, uniteId, etat);
 	}
 
-	private static List<SyntheseCollaborateur> synthese(List<LigneDetaillee> lignes) {
+	private List<SyntheseCollaborateur> synthese(List<LigneDetaillee> lignes, LocalDate[] periode) {
 		Map<String, long[]> cumuls = new LinkedHashMap<>();
 		Map<String, LigneTempsTravail> modeles = new HashMap<>();
+		Map<UUID, Map<LocalDate, Long>> minutesParCollabJour = new HashMap<>();
 		for (LigneDetaillee l : lignes) {
 			String id = l.ligne().collaborateurId();
 			long[] c = cumuls.computeIfAbsent(id, k -> new long[5]);
@@ -153,10 +190,56 @@ public class TempsTravailService {
 				c[4] += l.ligne().retardMinutes();
 			}
 			modeles.putIfAbsent(id, l.ligne());
+			UUID uuid = versUuid(id);
+			if (uuid != null) {
+				minutesParCollabJour.computeIfAbsent(uuid, k -> new HashMap<>())
+						.merge(l.ligne().jour(), (long) l.ligne().minutesTravaillees(), Long::sum);
+			}
 		}
+
+		Map<UUID, CalculHebdoRegimeService.ResultatPeriodeCollaborateur> calculsHebdo = Map.of();
+		if (calculHebdoRegimeService != null && !minutesParCollabJour.isEmpty()) {
+			Set<LocalDate> joursFeries = Set.of();
+			Map<UUID, List<ReferentielClient.CongeApprouve>> congesParCollab = Map.of();
+			try {
+				ReferentielClient.CalendrierPresence cal = referentielClient.calendrierPresence(
+						List.copyOf(minutesParCollabJour.keySet()), periode[0], periode[1]);
+				if (cal != null) {
+					if (cal.joursFeries() != null) {
+						joursFeries = Set.copyOf(cal.joursFeries());
+					}
+					if (cal.conges() != null) {
+						Map<UUID, List<ReferentielClient.CongeApprouve>> tmp = new HashMap<>();
+						for (ReferentielClient.CongeApprouve cg : cal.conges()) {
+							if (cg != null && cg.collaborateurId() != null) {
+								tmp.computeIfAbsent(cg.collaborateurId(), k -> new ArrayList<>()).add(cg);
+							}
+						}
+						congesParCollab = tmp;
+					}
+				}
+			} catch (Exception ex) {
+				log.debug("Calendrier présence non résolu pour synthèse temps de travail : {}", ex.getMessage());
+			}
+			LocalDate aujourdhui = clock.instant().atZone(ClockConfig.ZONE_TUNIS).toLocalDate();
+			calculsHebdo = calculHebdoRegimeService.calculerPourCollaborateurs(
+					minutesParCollabJour.keySet(), periode[0], periode[1],
+					minutesParCollabJour, joursFeries, congesParCollab, aujourdhui);
+		}
+
+		Map<UUID, CalculHebdoRegimeService.ResultatPeriodeCollaborateur> finalCalculs = calculsHebdo;
 		return cumuls.entrySet().stream()
 				.map(e -> {
 					LigneTempsTravail m = modeles.get(e.getKey());
+					UUID uuid = versUuid(e.getKey());
+					CalculHebdoRegimeService.ResultatPeriodeCollaborateur res = uuid != null ? finalCalculs.get(uuid) : null;
+					if (res != null) {
+						return new SyntheseCollaborateur(e.getKey(), m.collaborateurNom(), m.collaborateurMatricule(),
+								(int) e.getValue()[0], e.getValue()[1], (int) e.getValue()[2],
+								(int) e.getValue()[3], e.getValue()[4],
+								res.regimeCodePrincipal(), res.regimeLibellePrincipal(),
+								res.minutesNormales(), res.minutesHeuresSup(), res.minutesHeures100());
+					}
 					return new SyntheseCollaborateur(e.getKey(), m.collaborateurNom(), m.collaborateurMatricule(),
 							(int) e.getValue()[0], e.getValue()[1], (int) e.getValue()[2],
 							(int) e.getValue()[3], e.getValue()[4]);

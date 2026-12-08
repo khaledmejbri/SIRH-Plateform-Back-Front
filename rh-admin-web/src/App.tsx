@@ -1,7 +1,13 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { getToken } from './api/auth';
+import { homeRouteForToken, isRoWeb } from './auth/jwtRoles';
 import ProtectedRoute from './auth/ProtectedRoute';
+import RequireBackofficeAccess from './auth/RequireBackofficeAccess';
+import RequireRoAccess from './auth/RequireRoAccess';
 import RequireWriteAccess from './auth/RequireWriteAccess';
 import AppShell from './layout/AppShell';
+import EquipeRegimesPage from './pages/equipe/EquipeRegimesPage';
+import EquipeTempsTravailPage from './pages/equipe/EquipeTempsTravailPage';
 import LoginPage from './pages/LoginPage';
 import HomePage from './pages/HomePage';
 import AccesRefusePage from './pages/AccesRefusePage';
@@ -28,6 +34,17 @@ import SoldesCongePage from './pages/SoldesCongePage';
 import ImportPage from './pages/imports/ImportPage';
 import FichePage from './detail/FichePage';
 
+function AccueilRedirect() {
+  return <Navigate to={homeRouteForToken(getToken())} replace />;
+}
+
+export function HomeOrRoRedirect() {
+  if (isRoWeb(getToken())) {
+    return <Navigate to="/app/equipe/temps-travail" replace />;
+  }
+  return <HomePage />;
+}
+
 export default function App() {
   return (
     <Routes>
@@ -36,50 +53,56 @@ export default function App() {
       <Route path="/borne/:jeton" element={<BornePage />} />
       <Route element={<ProtectedRoute />}>
         <Route element={<AppShell />}>
-          <Route path="/app/accueil" element={<HomePage />} />
-          <Route path="/app/taches" element={<MesTachesPage />} />
-          <Route path="/app/workflows/instances" element={<WorkflowsInstancesPage />} />
-          <Route path="/app/workflows/delegations" element={<DelegationsPage />} />
           <Route path="/app/acces-refuse" element={<AccesRefusePage />} />
-          <Route path="/app/demandes-administratives" element={<DemandesAdministrativesPage />} />
-          <Route path="/app/demandes-administratives/:id" element={<FichePage type="demande" />} />
-          <Route path="/app/documents-administratifs" element={<DocumentsAdministratifsPage />} />
-          <Route path="/app/documents-administratifs/:id" element={<FichePage type="document" />} />
-          <Route path="/app/formations" element={<FormationsPage />} />
-          <Route path="/app/formations/:id" element={<FichePage type="formation" />} />
-          <Route path="/app/collaborateurs" element={<CollaborateursPage />} />
-          <Route path="/app/collaborateurs/historique-imports" element={<ImportPage type="COLLABORATEURS" />} />
-          <Route path="/app/conges/soldes" element={<SoldesCongePage />} />
-          <Route path="/app/collaborateurs/:id" element={<FichePage type="collaborateur" />} />
-          <Route path="/app/organisation/unites/:id" element={<FichePage type="unite" />} />
-          <Route path="/app/organigramme" element={<OrganigrammePage />} />
-          <Route path="/app/structure" element={<Navigate to="/app/organigramme?vue=liste" replace />} />
-          <Route path="/app/unites" element={<Navigate to="/app/organigramme?vue=liste" replace />} />
-          <Route path="/app/evaluations" element={<EvaluationsPage />} />
-          <Route path="/app/evaluations/alertes-ecart/:id" element={<AlerteEcartDetailPage />} />
-          <Route path="/app/evaluations/campagnes/:id" element={<FichePage type="campagne" />} />
-          <Route path="/app/evaluations/:id" element={<FichePage type="evaluation" />} />
-          <Route path="/app/pointage" element={<PointageSitesPage />} />
-          <Route path="/app/pointage/sites/:id" element={<FichePage type="site" />} />
-          <Route path="/app/pointage/manuels/:id" element={<FichePage type="pointage-manuel" />} />
-          <Route path="/app/heures-sup" element={<HeuresSupPage />} />
-          <Route path="/app/heures-sup/:id" element={<FichePage type="heures-sup" />} />
-          <Route path="/app/parametres" element={<ParametresPage />} />
-          <Route path="/app/parametres/societe" element={<SocieteParametresPage />} />
-          <Route path="/app/parametres/fonctions" element={<FonctionsPage />} />
-          <Route path="/app/parametres/workflows" element={<WorkflowsListePage />} />
-          <Route path="/app/parametres/workflows/:id" element={<WorkflowEditeurPage />} />
-          <Route element={<RequireWriteAccess />}>
-            <Route path="/app/collaborateurs/import" element={<ImportPage type="COLLABORATEURS" />} />
-            <Route path="/app/conges/soldes/import" element={<ImportPage type="SOLDES" />} />
-            <Route path="/app/plaintes" element={<PlaintesSuiviPage />} />
-            <Route path="/app/plaintes/:id" element={<FichePage type="plainte" />} />
+          <Route path="/app/accueil" element={<HomeOrRoRedirect />} />
+          <Route element={<RequireRoAccess />}>
+            <Route path="/app/equipe/temps-travail" element={<EquipeTempsTravailPage />} />
+            <Route path="/app/equipe/regimes" element={<EquipeRegimesPage />} />
+          </Route>
+          <Route element={<RequireBackofficeAccess />}>
+            <Route path="/app/taches" element={<MesTachesPage />} />
+            <Route path="/app/workflows/instances" element={<WorkflowsInstancesPage />} />
+            <Route path="/app/workflows/delegations" element={<DelegationsPage />} />
+            <Route path="/app/demandes-administratives" element={<DemandesAdministrativesPage />} />
+            <Route path="/app/demandes-administratives/:id" element={<FichePage type="demande" />} />
+            <Route path="/app/documents-administratifs" element={<DocumentsAdministratifsPage />} />
+            <Route path="/app/documents-administratifs/:id" element={<FichePage type="document" />} />
+            <Route path="/app/formations" element={<FormationsPage />} />
+            <Route path="/app/formations/:id" element={<FichePage type="formation" />} />
+            <Route path="/app/collaborateurs" element={<CollaborateursPage />} />
+            <Route path="/app/collaborateurs/historique-imports" element={<ImportPage type="COLLABORATEURS" />} />
+            <Route path="/app/conges/soldes" element={<SoldesCongePage />} />
+            <Route path="/app/collaborateurs/:id" element={<FichePage type="collaborateur" />} />
+            <Route path="/app/organisation/unites/:id" element={<FichePage type="unite" />} />
+            <Route path="/app/organigramme" element={<OrganigrammePage />} />
+            <Route path="/app/structure" element={<Navigate to="/app/organigramme?vue=liste" replace />} />
+            <Route path="/app/unites" element={<Navigate to="/app/organigramme?vue=liste" replace />} />
+            <Route path="/app/evaluations" element={<EvaluationsPage />} />
+            <Route path="/app/evaluations/alertes-ecart/:id" element={<AlerteEcartDetailPage />} />
+            <Route path="/app/evaluations/campagnes/:id" element={<FichePage type="campagne" />} />
+            <Route path="/app/evaluations/:id" element={<FichePage type="evaluation" />} />
+            <Route path="/app/pointage" element={<PointageSitesPage />} />
+            <Route path="/app/pointage/sites/:id" element={<FichePage type="site" />} />
+            <Route path="/app/pointage/manuels/:id" element={<FichePage type="pointage-manuel" />} />
+            <Route path="/app/heures-sup" element={<HeuresSupPage />} />
+            <Route path="/app/heures-sup/:id" element={<FichePage type="heures-sup" />} />
+            <Route path="/app/parametres" element={<ParametresPage />} />
+            <Route path="/app/parametres/societe" element={<SocieteParametresPage />} />
+            <Route path="/app/parametres/fonctions" element={<FonctionsPage />} />
+            <Route path="/app/parametres/workflows" element={<WorkflowsListePage />} />
+            <Route path="/app/parametres/workflows/:id" element={<WorkflowEditeurPage />} />
+            <Route element={<RequireWriteAccess />}>
+              <Route path="/app/collaborateurs/import" element={<ImportPage type="COLLABORATEURS" />} />
+              <Route path="/app/conges/soldes/import" element={<ImportPage type="SOLDES" />} />
+              <Route path="/app/plaintes" element={<PlaintesSuiviPage />} />
+              <Route path="/app/plaintes/:id" element={<FichePage type="plainte" />} />
+            </Route>
           </Route>
         </Route>
       </Route>
-      <Route path="/" element={<Navigate to="/app/accueil" replace />} />
+      <Route path="/" element={<AccueilRedirect />} />
       <Route path="/collaborateurs" element={<Navigate to="/app/collaborateurs" replace />} />
-      <Route path="*" element={<Navigate to="/app/accueil" replace />} />
+      <Route path="*" element={<AccueilRedirect />} />
     </Routes>
   );
 }

@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { clearToken, getToken, signIn } from '../api/auth';
-import { canAccessBackoffice } from '../auth/jwtRoles';
+import { canAccessPortal, homeRouteForToken } from '../auth/jwtRoles';
 
 /** Coordonnée du support RH : valeur de configuration (VITE_SUPPORT_RH_EMAIL), jamais en dur. */
 const SUPPORT_RH_EMAIL = (import.meta.env.VITE_SUPPORT_RH_EMAIL as string | undefined)?.trim() || '';
@@ -19,7 +19,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     const t = getToken();
-    if (t && canAccessBackoffice(t)) nav('/app/accueil', { replace: true });
+    if (t && canAccessPortal(t)) nav(homeRouteForToken(t), { replace: true });
   }, [nav]);
 
   async function onSubmit(e: FormEvent) {
@@ -29,12 +29,12 @@ export default function LoginPage() {
     try {
       await signIn(user, pass);
       const t = getToken();
-      if (!canAccessBackoffice(t)) {
+      if (!canAccessPortal(t)) {
         clearToken();
-        setErr('Accès réservé aux comptes RH, Direction ou Admin. Utilisez RH Connect.');
+        setErr('Accès réservé aux comptes RH, Direction, Admin ou Responsable d’équipe. Utilisez l’application mobile RH Connect.');
         return;
       }
-      nav('/app/accueil', { replace: true });
+      nav(homeRouteForToken(t), { replace: true });
     } catch (x) {
       setErr(x instanceof Error ? x.message : 'Connexion impossible');
     } finally {
@@ -53,7 +53,7 @@ export default function LoginPage() {
           </div>
         </div>
         <h1>Connexion</h1>
-        <p className="lead">Réservé aux comptes RH, Direction ou Admin.</p>
+        <p className="lead">Réservé aux comptes RH, Direction, Admin et Responsables d’équipe.</p>
         <form onSubmit={onSubmit}>
           <label htmlFor="login-f1" className="field-label">Identifiant ou courriel</label>
           <input id="login-f1"

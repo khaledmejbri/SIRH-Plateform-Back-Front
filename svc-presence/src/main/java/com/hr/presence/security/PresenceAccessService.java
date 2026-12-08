@@ -31,6 +31,10 @@ public class PresenceAccessService {
 		return hasAnyRole("RH", "ADMIN");
 	}
 
+	public boolean isRoOuResponsable() {
+		return hasAnyRole("RO", "RESPONSABLE");
+	}
+
 	/** Compte de l'appelant lu uniquement dans le JWT (claim {@code identifiant_utilisateur}) ; null sinon. */
 	public String currentCompteId() {
 		Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -47,9 +51,9 @@ public class PresenceAccessService {
 		return readCollaborateurHeader();
 	}
 
-	/** Rôle métier de l'appelant pour l'audit : ADMIN, RH, DIRECTION, sinon USER. */
+	/** Rôle métier de l'appelant pour l'audit : ADMIN, RH, DIRECTION, RO, RESPONSABLE, sinon USER. */
 	public String currentActorRole() {
-		for (String role : new String[] {"ADMIN", "RH", "DIRECTION"}) {
+		for (String role : new String[] {"ADMIN", "RH", "DIRECTION", "RO", "RESPONSABLE"}) {
 			if (hasAnyRole(role)) {
 				return role;
 			}

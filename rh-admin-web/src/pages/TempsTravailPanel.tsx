@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   estMoisIsoValide,
   exporterTempsTravailExcel,
@@ -12,6 +12,8 @@ import {
   type TempsTravailReponse,
 } from '../api/presenceApi';
 import { getTousCollaborateurs, getUnites, type CollaborateurRow, type Unite } from '../api/rhClient';
+import { useLectureSeule } from '../auth/useLectureSeule';
+import AffectationRegimeModal from '../components/AffectationRegimeModal';
 import BarreFiltres, { AucunResultat, ChampDate, ChampSelect, FiltresUnite } from '../components/BarreFiltres';
 import ChampMois, { cycleMensuelDepuisMois } from '../components/ChampMois';
 import FiltreCollaborateur from '../components/FiltreCollaborateur';
@@ -199,6 +201,7 @@ function filtresDefaut() {
  * le serveur. Lecture et export autorisés pour la DIRECTION (aucune écriture ici).
  */
 export default function TempsTravailPanel() {
+  const lectureSeule = useLectureSeule();
   const defauts = useMemo(filtresDefaut, []);
   const filtres = useFiltresUrl(defauts, 't_');
   const f = filtres.valeurs;
@@ -211,6 +214,16 @@ export default function TempsTravailPanel() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [erreurDates, setErreurDates] = useState<string | null>(null);
+  const [collabRegimeModal, setCollabRegimeModal] = useState<{ id: string; nom: string | null } | null>(null);
+  const monteRef = useRef(true);
+  const reqIdRef = useRef(0);
+
+  useEffect(() => {
+    monteRef.current = true;
+    return () => {
+      monteRef.current = false;
+    };
+  }, []);
 
   // État de l'export Excel mensuel (cycle 27 -> 26)
   const [moisExport, setMoisExport] = useState<string>(moisCourantTunis);
@@ -251,6 +264,7 @@ export default function TempsTravailPanel() {
   }, [f.collab, collabsExport.length, exportTente]);
 
   const charger = useCallback(async () => {
+    const reqId = ++reqIdRef.current;
     if (erreurPeriode(f.du, f.au)) {
       setData(null);
       setErr(null);
@@ -261,14 +275,15 @@ export default function TempsTravailPanel() {
     setErr(null);
     setErreurDates(null);
     try {
-      setData(
-        await getTempsTravail(
-          { du: f.du, au: f.au, collaborateurId: f.collab, siteId: f.site, uniteId, etat: f.etat },
-          page,
-          TAILLE_PAGE,
-        ),
+      const res = await getTempsTravail(
+        { du: f.du, au: f.au, collaborateurId: f.collab, siteId: f.site, uniteId, etat: f.etat },
+        page,
+        TAILLE_PAGE,
       );
+      if (!monteRef.current || reqId !== reqIdRef.current) return;
+      setData(res);
     } catch (e) {
+      if (!monteRef.current || reqId !== reqIdRef.current) return;
       setData(null);
       if (e instanceof PresenceApiError && (e.code === 'PERIODE_TROP_LONGUE' || e.code === 'PERIODE_INVALIDE')) {
         setErreurDates(e.message);
@@ -276,7 +291,9 @@ export default function TempsTravailPanel() {
         setErr(messagePresenceErreur(e, 'Impossible de charger le temps de travail'));
       }
     } finally {
-      setLoading(false);
+      if (monteRef.current && reqId === reqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [f.du, f.au, f.collab, f.site, uniteId, f.etat, page]);
 
@@ -548,9 +565,14 @@ export default function TempsTravailPanel() {
                   <thead>
                     <tr>
                       <th>Collaborateur</th>
+                      <th>Régime</th>
                       <th>Jours</th>
                       <th>Incomplètes</th>
                       <th>Total</th>
+                      <th>Heures normales</th>
+                      <th>Heures sup</th>
+                      <th>Heures 100 %</th>
+                      {!lectureSeule ? <th>Action</th> : null}
                     </tr>
                   </thead>
                   <tbody>
@@ -559,9 +581,32 @@ export default function TempsTravailPanel() {
                         <td>
                           <LienPersonne id={s.collaborateur_id} nom={s.collaborateur_nom} matricule={s.collaborateur_matricule} />
                         </td>
+                        <td>
+                          {s.regime_libelle ? (
+                            <span className="badge badge--default">{s.regime_libelle}</span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
                         <td>{s.nb_jours}</td>
                         <td>{s.nb_incompletes ?? 0}</td>
                         <td>{hhmm(s.minutes)}</td>
+                        <td>{s.minutes_normales != null ? hhmm(s.minutes_normales) : '—'}</td>
+                        <td>{s.minutes_heures_sup != null ? hhmm(s.minutes_heures_sup) : '—'}</td>
+                        <td>{s.minutes_heures_100 != null ? hhmm(s.minutes_heures_100) : '—'}</td>
+                        {!lectureSeule ? (
+                          <td>
+                            <button
+                              type="button"
+                              className="btn btn--ghost btn--sm"
+                              onClick={() =>
+                                setCollabRegimeModal({ id: s.collaborateur_id, nom: s.collaborateur_nom })
+                              }
+                            >
+                              Régime
+                            </button>
+                          </td>
+                        ) : null}
                       </tr>
                     ))}
                   </tbody>
@@ -570,6 +615,16 @@ export default function TempsTravailPanel() {
             </>
           ) : null}
         </>
+      ) : null}
+
+      {collabRegimeModal ? (
+        <AffectationRegimeModal
+          collaborateurId={collabRegimeModal.id}
+          collaborateurNom={collabRegimeModal.nom}
+          lectureSeule={lectureSeule}
+          onClose={() => setCollabRegimeModal(null)}
+          onModifie={() => void charger()}
+        />
       ) : null}
     </div>
   );

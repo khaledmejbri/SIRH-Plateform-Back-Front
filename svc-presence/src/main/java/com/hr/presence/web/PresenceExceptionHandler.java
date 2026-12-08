@@ -68,6 +68,26 @@ public class PresenceExceptionHandler {
 					ErrorResponse.of("CHEVAUCHEMENT_HEURES_SUP", "Une demande en attente ou validée existe déjà pour ces jours",
 							"Rechargez puis recommencez", List.of(), HttpStatus.CONFLICT.value()));
 		}
+		if (ContraintesUniques.viole(ex, ContraintesUniques.REGIME_CODE)) {
+			return ResponseEntity.status(HttpStatus.CONFLICT).body(
+					ErrorResponse.of("CODE_REGIME_EXISTANT", "Un régime avec ce code existe déjà",
+							"Choisissez un autre code", List.of(), HttpStatus.CONFLICT.value()));
+		}
+		if (ContraintesUniques.viole(ex, ContraintesUniques.REGIME_LIBELLE_ACTIF)) {
+			return ResponseEntity.status(HttpStatus.CONFLICT).body(
+					ErrorResponse.of("LIBELLE_REGIME_EXISTANT", "Un régime actif avec ce libellé existe déjà",
+							"Choisissez un autre libellé", List.of(), HttpStatus.CONFLICT.value()));
+		}
+		if (ContraintesUniques.viole(ex, ContraintesUniques.REGIME_DEFAUT_UNIQUE)) {
+			return ResponseEntity.status(HttpStatus.CONFLICT).body(
+					ErrorResponse.of("CONFLIT_VERSION", "Un autre régime vient d'être défini par défaut",
+							"Rechargez la liste puis recommencez", List.of(), HttpStatus.CONFLICT.value()));
+		}
+		if (ContraintesUniques.viole(ex, ContraintesUniques.COLLAB_REGIME_DEBUT)) {
+			return ResponseEntity.status(HttpStatus.CONFLICT).body(
+					ErrorResponse.of("CHEVAUCHEMENT_AFFECTATION", "Une affectation démarre déjà à cette date pour ce collaborateur",
+							"Supprimez ou modifiez l'affectation existante", List.of(), HttpStatus.CONFLICT.value()));
+		}
 		return generic(ex);
 	}
 
