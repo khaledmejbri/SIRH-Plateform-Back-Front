@@ -55,9 +55,9 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Export Excel (.xlsx) « Pointage MM-YYYY » de la vue « Temps de travail » (cycle 27/M-1 → 26/M).
+ * Export Excel (.xlsx) « Pointage MM-YYYY » de la vue « Temps de travail » (mois civil 1er → dernier jour).
  * <p>
- * Colonnes dynamiques (28 à 31 jours réels selon M-1, dont le 31 lorsqu'il existe) et vraies formules Excel
+ * Colonnes dynamiques (28 à 31 jours réels selon le mois) et vraies formules Excel
  * évaluées par {@link XSSFFormulaEvaluator#evaluateAllFormulaCells(XSSFWorkbook)}.
  */
 @Service
@@ -69,7 +69,6 @@ public class TempsTravailExcelService {
 	private static final String[] ENTETES_IDENTITE = {
 			"Matricule", "Nom", "Prénom", "Qualification", "Affectation", "MOIS"
 	};
-	private static final String[] ENTETES_REMPLISSAGE = {"27", "28", "29", "30"};
 	private static final String[] ENTETES_SYNTHESE = {
 			"JOUR TRAVAILLE", "TOTAL HN", "HN/SEMAINE", "Absence", "HS 175%", "JF",
 			"Observation", "Heure au dela de 208", "Heure 100%"
@@ -158,9 +157,8 @@ public class TempsTravailExcelService {
 		YearMonth ym = validerMois(moisBrut);
 		List<UUID> collaborateurIds = validerCollaborateurs(collaborateurIdsBruts);
 
-		YearMonth moisPrecedent = ym.minusMonths(1);
-		LocalDate debut = moisPrecedent.atDay(27);
-		LocalDate fin = ym.atDay(26);
+		LocalDate debut = ym.atDay(1);
+		LocalDate fin = ym.atEndOfMonth();
 
 		// 1. Affectations et métadonnées des collaborateurs demandés
 		Map<UUID, Affectation> affectationsParFiche = new LinkedHashMap<>();
@@ -322,8 +320,7 @@ public class TempsTravailExcelService {
 			int nJours = datesCycle.size();
 			int colDebutJours = ENTETES_IDENTITE.length; // 6 (G)
 			int colFinJours = colDebutJours + nJours - 1;
-			int colRemplissageDebut = colFinJours + 1;
-			int colSynthDebut = colRemplissageDebut + ENTETES_REMPLISSAGE.length; // 10 + nJours
+			int colSynthDebut = colFinJours + 1;
 			int nbColonnes = colSynthDebut + ENTETES_SYNTHESE.length;
 
 			int colJourTrav = colSynthDebut;
@@ -381,9 +378,6 @@ public class TempsTravailExcelService {
 				LocalDate d = datesCycle.get(i);
 				boolean dim = d.getDayOfWeek() == DayOfWeek.SUNDAY;
 				ecrireEntete(row2, col, String.valueOf(d.getDayOfMonth()), dim ? styles.dimancheEntete : styles.entete);
-			}
-			for (int i = 0; i < ENTETES_REMPLISSAGE.length; i++) {
-				ecrireEntete(row2, colRemplissageDebut + i, ENTETES_REMPLISSAGE[i], styles.entete);
 			}
 			for (int i = 0; i < ENTETES_SYNTHESE.length; i++) {
 				ecrireEntete(row2, colSynthDebut + i, ENTETES_SYNTHESE[i], styles.entete);
@@ -475,13 +469,6 @@ public class TempsTravailExcelService {
 							cell.setCellStyle(styleNormal);
 						}
 					}
-				}
-
-				// 4 colonnes de remplissage (27, 28, 29, 30 à 0)
-				for (int i = 0; i < ENTETES_REMPLISSAGE.length; i++) {
-					Cell c = row.createCell(colRemplissageDebut + i);
-					c.setCellValue(0);
-					c.setCellStyle(styles.celluleCentre);
 				}
 
 				String plageJours = lettreDebutJours + excelRow + ":" + lettreFinJours + excelRow;

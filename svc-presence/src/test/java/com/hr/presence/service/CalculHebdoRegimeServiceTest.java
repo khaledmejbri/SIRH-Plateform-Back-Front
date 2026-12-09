@@ -112,9 +112,9 @@ class CalculHebdoRegimeServiceTest {
 	}
 
 	@Test
-	void cycleNovembre2026_31jours_plafondsPartielsEtHeure100() {
-		LocalDate du = LocalDate.of(2026, 10, 27);
-		LocalDate au = LocalDate.of(2026, 11, 26);
+	void cycleOctobre2026_31jours_plafondsPartielsEtHeure100() {
+		LocalDate du = LocalDate.of(2026, 10, 1); // Jeudi
+		LocalDate au = LocalDate.of(2026, 10, 31); // Samedi
 
 		PresenceRegimeTravail r48 = regimeHebdo("REGIME_48H", "48.00", "LUN,MAR,MER,JEU,VEN,SAM", "8.00", "208.00");
 		PresenceRegimeTravail r60 = regimeHebdo("REGIME_60H", "60.00", "LUN,MAR,MER,JEU,VEN,SAM", "10.00", "208.00");
@@ -131,7 +131,7 @@ class CalculHebdoRegimeServiceTest {
 		ResultatPeriodeCollaborateur res48 = service.calculerCollaborateur(
 				du, au, min8h, Set.of(), List.of(), List.of(), Map.of(r48.getId(), r48), r48, au);
 		assertThat(res48.tranches()).extracting(t -> t.plafondHebdo().intValue())
-				.containsExactly(40, 48, 48, 48, 32);
+				.containsExactly(24, 48, 48, 48, 48);
 		assertThat(res48.heuresNormales()).isEqualByComparingTo("216.00");
 		assertThat(res48.heuresSup()).isEqualByComparingTo("0.00");
 		assertThat(res48.heures100()).isEqualByComparingTo("8.00");
@@ -139,7 +139,7 @@ class CalculHebdoRegimeServiceTest {
 		ResultatPeriodeCollaborateur res60 = service.calculerCollaborateur(
 				du, au, min10h, Set.of(), List.of(), List.of(), Map.of(r60.getId(), r60), r60, au);
 		assertThat(res60.tranches()).extracting(t -> t.plafondHebdo().intValue())
-				.containsExactly(50, 60, 60, 60, 40);
+				.containsExactly(30, 60, 60, 60, 60);
 		assertThat(res60.heuresNormales()).isEqualByComparingTo("270.00");
 		assertThat(res60.heuresSup()).isEqualByComparingTo("0.00");
 		assertThat(res60.heures100()).isEqualByComparingTo("62.00");
@@ -188,12 +188,58 @@ class CalculHebdoRegimeServiceTest {
 	}
 
 	@Test
+	void decembre2026_debutMardi_finJeudi_prorataPartiel40hEt48h() {
+		LocalDate du = LocalDate.of(2026, 12, 1); // Mardi
+		LocalDate au = LocalDate.of(2026, 12, 31); // Jeudi
+		assertThat(CalculHebdoRegimeService.estCycleMensuelComplet(du, au)).isTrue();
+		assertThat(CalculHebdoRegimeService.estCycleMensuelComplet(LocalDate.of(2026, 11, 27), LocalDate.of(2026, 12, 26))).isFalse();
+
+		PresenceRegimeTravail r40 = regimeHebdo("REGIME_40H", "40.00", "LUN,MAR,MER,JEU,VEN", "8.00", "173.33");
+		PresenceRegimeTravail r48 = regimeHebdo("REGIME_48H", "48.00", "LUN,MAR,MER,JEU,VEN,SAM", "8.00", "208.00");
+
+		// 10h par jour ouvré sur tout décembre 2026
+		Map<LocalDate, Long> min40 = new HashMap<>();
+		Map<LocalDate, Long> min48 = new HashMap<>();
+		for (LocalDate d = du; !d.isAfter(au); d = d.plusDays(1)) {
+			java.time.DayOfWeek dow = d.getDayOfWeek();
+			if (dow != java.time.DayOfWeek.SATURDAY && dow != java.time.DayOfWeek.SUNDAY) {
+				min40.put(d, 600L);
+			}
+			if (dow != java.time.DayOfWeek.SUNDAY) {
+				min48.put(d, 600L);
+			}
+		}
+
+		ResultatPeriodeCollaborateur res40 = service.calculerCollaborateur(
+				du, au, min40, Set.of(), List.of(), List.of(), Map.of(r40.getId(), r40), r40, au);
+		// Semaines : 01-06 (Mar-Ven = 4j -> 32h), 07-13 (40h), 14-20 (40h), 21-27 (40h), 28-31 (Lun-Jeu = 4j -> 32h)
+		assertThat(res40.tranches()).extracting(t -> t.plafondHebdo().intValue())
+				.containsExactly(32, 40, 40, 40, 32);
+		assertThat(res40.heuresNormales()).isEqualByComparingTo("184.00"); // 23j * 8h
+		assertThat(res40.heuresSup()).isEqualByComparingTo("46.00"); // 23j * 2h
+
+		// Si absent vendredi 04/12 sur la 1ère semaine partielle (30h travaillées < 32h), 0 HS sur cette semaine
+		Map<LocalDate, Long> min40Abs = new HashMap<>(min40);
+		min40Abs.remove(LocalDate.of(2026, 12, 4));
+		ResultatPeriodeCollaborateur res40Abs = service.calculerCollaborateur(
+				du, au, min40Abs, Set.of(), List.of(), List.of(), Map.of(r40.getId(), r40), r40, au);
+		assertThat(res40Abs.tranches().get(0).heuresNormales()).isEqualByComparingTo("30.00");
+		assertThat(res40Abs.tranches().get(0).heuresSup()).isEqualByComparingTo("0.00");
+
+		ResultatPeriodeCollaborateur res48 = service.calculerCollaborateur(
+				du, au, min48, Set.of(), List.of(), List.of(), Map.of(r48.getId(), r48), r48, au);
+		// Semaines : 01-06 (Mar-Sam = 5j -> 40h), 07-13 (48h), 14-20 (48h), 21-27 (48h), 28-31 (Lun-Jeu = 4j -> 32h)
+		assertThat(res48.tranches()).extracting(t -> t.plafondHebdo().intValue())
+				.containsExactly(40, 48, 48, 48, 32);
+	}
+
+	@Test
 	void forfaitJours26j_zeroHs_etMinorationAbsenceQ3A() {
-		LocalDate du = LocalDate.of(2026, 10, 27);
-		LocalDate au = LocalDate.of(2026, 11, 26);
+		LocalDate du = LocalDate.of(2026, 11, 1);
+		LocalDate au = LocalDate.of(2026, 11, 30);
 		PresenceRegimeTravail cadre = regimeForfait("CADRE_26J", 26, "8.00");
 
-		// 27 jours ouvrés travaillés à 10h = 270h -> toujours 208 HN, 0 HS, 0 Heure 100%
+		// 25 jours ouvrés travaillés à 10h = 250h -> toujours 208 HN, 0 HS, 0 Heure 100%
 		Map<LocalDate, Long> min270 = new HashMap<>();
 		for (LocalDate d = du; !d.isAfter(au); d = d.plusDays(1)) {
 			if (d.getDayOfWeek() != java.time.DayOfWeek.SUNDAY) {
@@ -271,9 +317,9 @@ class CalculHebdoRegimeServiceTest {
 		assertThat(res7j.heuresSup()).isEqualByComparingTo("0.00");
 		assertThat(res7j.heures100()).isEqualByComparingTo("0.00");
 
-		// Cycle mensuel complet 27/10 -> 26/11 : 208.00 HN sans absence
-		LocalDate du = LocalDate.of(2026, 10, 27);
-		LocalDate au = LocalDate.of(2026, 11, 26);
+		// Cycle mensuel complet 01/11 -> 30/11 : 208.00 HN sans absence
+		LocalDate du = LocalDate.of(2026, 11, 1);
+		LocalDate au = LocalDate.of(2026, 11, 30);
 		Map<LocalDate, Long> minCycle = new HashMap<>();
 		for (LocalDate d = du; !d.isAfter(au); d = d.plusDays(1)) {
 			if (d.getDayOfWeek() != java.time.DayOfWeek.SUNDAY) {

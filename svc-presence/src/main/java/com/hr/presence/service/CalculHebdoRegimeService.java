@@ -418,12 +418,11 @@ public class CalculHebdoRegimeService {
 				List.copyOf(joursHebdo));
 	}
 
-	/** Retourne {@code true} uniquement pour un cycle mensuel complet {@code 27/(M-1) -> 26/M}. */
+	/** Retourne {@code true} uniquement pour un mois civil complet {@code 1er/M -> dernier/M}. */
 	public static boolean estCycleMensuelComplet(LocalDate du, LocalDate au) {
 		return du != null && au != null
-				&& du.getDayOfMonth() == 27
-				&& au.getDayOfMonth() == 26
-				&& YearMonth.from(du).plusMonths(1).equals(YearMonth.from(au));
+				&& du.getDayOfMonth() == 1
+				&& au.equals(YearMonth.from(du).atEndOfMonth());
 	}
 
 	private static PresenceRegimeTravail regimeAuJour(

@@ -59,8 +59,8 @@ class TempsTravailExcelServiceTest {
 	private final CalculHeuresSupService calculHeuresSupService = mock(CalculHeuresSupService.class);
 	private final PresenceHeuresSupJourRepository heuresSupJourRepository = mock(PresenceHeuresSupJourRepository.class);
 	private final ReferentielClient referentielClient = mock(ReferentielClient.class);
-	// Horloge fixée au 28 octobre 2026 (tout le cycle 27/09..26/10 est passé)
-	private final Clock clock = Clock.fixed(Instant.parse("2026-10-28T10:00:00Z"), ClockConfig.ZONE_TUNIS);
+	// Horloge fixée au 2 novembre 2026 (tout le mois d'octobre 2026 est passé)
+	private final Clock clock = Clock.fixed(Instant.parse("2026-11-02T10:00:00Z"), ClockConfig.ZONE_TUNIS);
 
 	private TempsTravailExcelService excelService;
 
@@ -111,7 +111,7 @@ class TempsTravailExcelServiceTest {
 	}
 
 	@Test
-	void exporter_octobre2026_genereModeleExact49ColonnesFenetre27Au26EtSynthese() throws Exception {
+	void exporter_octobre2026_genereModele46ColonnesFenetre1Au31EtSynthese() throws Exception {
 		UUID collab1 = UUID.randomUUID();
 		UUID collab2ZeroPointage = UUID.randomUUID();
 		UUID collab3AuDela208 = UUID.randomUUID();
@@ -146,19 +146,19 @@ class TempsTravailExcelServiceTest {
 						"ANNUEL", "JOURNEE_ENTIERE", "JOURNEE_ENTIERE")));
 		when(referentielClient.calendrierPresence(
 				eq(List.of(collab1, collab2ZeroPointage, collab3AuDela208)),
-				eq(LocalDate.of(2026, 9, 27)),
-				eq(LocalDate.of(2026, 10, 26)))).thenReturn(calendrier);
+				eq(LocalDate.of(2026, 10, 1)),
+				eq(LocalDate.of(2026, 10, 31)))).thenReturn(calendrier);
 
 		// Pointages :
-		// collab1 travaille le 28/09 (8h = 480 min) et le 01/10 (8.5h = 510 min) -> 2 jours travaillés, TOTAL HN = 16.5, HS = 2.5 -> HN/SEMAINE = 14
-		// collab2 a 0 pointage -> 0 jour travaillé, TOTAL HN = 0, Absence = 208
-		// collab3 travaille 26 jours x 10h = 260h, HS = 30h -> HN/SEMAINE = 230 (> 208) -> Heure au dela de 208 = 208, Heure 100% = 22
+		// collab1 travaille le 01/10 (8h = 480 min) et le 08/10 (8.5h = 510 min) -> 2 jours travaillés, TOTAL HN = 40.5, HS = 0 -> HN/SEMAINE = 40.5
+		// collab2 a 0 pointage mais 1 JF (8h) -> 0 jour travaillé, TOTAL HN = 8.0, Absence = 200
+		// collab3 travaille 27 jours x 10h = 270h (3j en S1 + 4*6j) sous régime 48h -> HN/SEMAINE = 216, HS = 54, Heure 100% = 8
 		List<LigneAvecJour> lignesPointage = new ArrayList<>();
-		lignesPointage.add(ligne(collab1, LocalDate.of(2026, 9, 28), 480));
-		lignesPointage.add(ligne(collab1, LocalDate.of(2026, 10, 1), 510));
+		lignesPointage.add(ligne(collab1, LocalDate.of(2026, 10, 1), 480));
+		lignesPointage.add(ligne(collab1, LocalDate.of(2026, 10, 8), 510));
 
-		LocalDate curseur = LocalDate.of(2026, 9, 27);
-		while (!curseur.isAfter(LocalDate.of(2026, 10, 26))) {
+		LocalDate curseur = LocalDate.of(2026, 10, 1);
+		while (!curseur.isAfter(LocalDate.of(2026, 10, 31))) {
 			if (curseur.getDayOfWeek() != java.time.DayOfWeek.SUNDAY) {
 				lignesPointage.add(ligne(collab3AuDela208, curseur, 600)); // 10h
 			}
@@ -183,12 +183,12 @@ class TempsTravailExcelServiceTest {
 
 		byte[] xlsx = excelService.exporter("2026-10", List.of(collab1, collab2ZeroPointage, collab3AuDela208), null, null, null);
 
-		// Vérification de la fenêtre 27/09/2026 -> 26/10/2026
-		assertThat(periodeCaptor.getValue()).containsExactly(LocalDate.of(2026, 9, 27), LocalDate.of(2026, 10, 26));
+		// Vérification de la fenêtre 01/10/2026 -> 31/10/2026
+		assertThat(periodeCaptor.getValue()).containsExactly(LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31));
 		verify(referentielClient).calendrierPresence(
 				List.of(collab1, collab2ZeroPointage, collab3AuDela208),
-				LocalDate.of(2026, 9, 27),
-				LocalDate.of(2026, 10, 26));
+				LocalDate.of(2026, 10, 1),
+				LocalDate.of(2026, 10, 31));
 
 		try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
 			Sheet sheet = wb.getSheet("Pointage 10-2026");
@@ -199,29 +199,27 @@ class TempsTravailExcelServiceTest {
 			assertThat(r0.getCell(0).getStringCellValue()).isEqualTo("Pointage 10-2026");
 			assertThat(r0.getCell(31).getNumericCellValue()).isEqualTo(190.0);
 
-			// Ligne 1 : AR2 (col 43) = 208, AV2 (col 47) = 208
+			// Ligne 1 : AO2 (col 40) = 208, AS2 (col 44) = 208
 			Row r1 = sheet.getRow(1);
-			assertThat(r1.getCell(43).getNumericCellValue()).isEqualTo(208.0);
-			assertThat(r1.getCell(47).getNumericCellValue()).isEqualTo(208.0);
+			assertThat(r1.getCell(40).getNumericCellValue()).isEqualTo(208.0);
+			assertThat(r1.getCell(44).getNumericCellValue()).isEqualTo(208.0);
 
-			// Ligne 2 : 49 en-têtes exactes
+			// Ligne 2 : 46 en-têtes exactes (6 identité + 31 jours + 9 synthèse)
 			Row r2 = sheet.getRow(2);
 			List<String> entetesLues = new ArrayList<>();
-			for (int c = 0; c < 49; c++) {
+			for (int c = 0; c < 46; c++) {
 				entetesLues.add(r2.getCell(c).getStringCellValue());
 			}
 			assertThat(entetesLues).containsExactly(
 					"Matricule", "Nom", "Prénom", "Qualification", "Affectation", "MOIS",
-					"27", "28", "29", "30",
 					"1", "2", "3", "4", "5", "6", "7", "8", "9", "10",
 					"11", "12", "13", "14", "15", "16", "17", "18", "19", "20",
-					"21", "22", "23", "24", "25", "26",
-					"27", "28", "29", "30",
+					"21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
 					"JOUR TRAVAILLE", "TOTAL HN", "HN/SEMAINE", "Absence", "HS 175%", "JF",
 					"Observation", "Heure au dela de 208", "Heure 100%");
 
-			// Colonne 6 = 27/09/2026 (Dimanche) -> fond jaune #FFFF00 sur l'en-tête
-			XSSFCellStyle styleDimanche = (XSSFCellStyle) r2.getCell(6).getCellStyle();
+			// Colonne 9 = 04/10/2026 (Dimanche) -> fond jaune #FFFF00 sur l'en-tête
+			XSSFCellStyle styleDimanche = (XSSFCellStyle) r2.getCell(9).getCellStyle();
 			assertThat(styleDimanche.getFillPattern()).isEqualTo(FillPatternType.SOLID_FOREGROUND);
 			XSSFColor couleurDimanche = styleDimanche.getFillForegroundXSSFColor();
 			assertThat(couleurDimanche.getRGB()).containsExactly((byte) 255, (byte) 255, (byte) 0);
@@ -235,70 +233,65 @@ class TempsTravailExcelServiceTest {
 			assertThat(rowCollab1.getCell(4).getStringCellValue()).isEqualTo("CHANTIER");
 			assertThat(rowCollab1.getCell(5).getStringCellValue()).isEqualTo("2026-10-01");
 
-			// 27/09 (col 6, dimanche non travaillé) -> "RH"
-			assertThat(rowCollab1.getCell(6).getStringCellValue()).isEqualTo("RH");
-			// 28/09 (col 7) -> 8.0 heures
-			assertThat(rowCollab1.getCell(7).getNumericCellValue()).isEqualTo(8.0);
-			// 29/09 (col 8, jour ouvré sans pointage) -> "A"
-			assertThat(rowCollab1.getCell(8).getStringCellValue()).isEqualTo("A");
-			// 01/10 (col 10) -> 8.5 heures
-			assertThat(rowCollab1.getCell(10).getNumericCellValue()).isEqualTo(8.5);
-			// 05/10 (col 14) & 06/10 (col 15) -> congé "C" avec fond bleu #00B0F0
-			Cell cellConge = rowCollab1.getCell(14);
+			// 01/10 (col 6) -> 8.0 heures
+			assertThat(rowCollab1.getCell(6).getNumericCellValue()).isEqualTo(8.0);
+			// 02/10 (col 7, jour ouvré sans pointage) -> "A"
+			assertThat(rowCollab1.getCell(7).getStringCellValue()).isEqualTo("A");
+			// 04/10 (col 9, dimanche non travaillé) -> "RH"
+			assertThat(rowCollab1.getCell(9).getStringCellValue()).isEqualTo("RH");
+			// 05/10 (col 10) & 06/10 (col 11) -> congé "C" avec fond bleu #00B0F0
+			Cell cellConge = rowCollab1.getCell(10);
 			assertThat(cellConge.getStringCellValue()).isEqualTo("C");
 			XSSFCellStyle styleConge = (XSSFCellStyle) cellConge.getCellStyle();
 			assertThat(styleConge.getFillPattern()).isEqualTo(FillPatternType.SOLID_FOREGROUND);
 			assertThat(styleConge.getFillForegroundXSSFColor().getRGB())
 					.containsExactly((byte) 0, (byte) 176, (byte) 240);
-			// 15/10 (col 24) -> jour férié "JF"
-			assertThat(rowCollab1.getCell(24).getStringCellValue()).isEqualTo("JF");
+			// 08/10 (col 13) -> 8.5 heures
+			assertThat(rowCollab1.getCell(13).getNumericCellValue()).isEqualTo(8.5);
+			// 15/10 (col 20) -> jour férié "JF"
+			assertThat(rowCollab1.getCell(20).getStringCellValue()).isEqualTo("JF");
 
-			// Colonnes 36..39 (27..30 de fin) = 0
-			for (int col = 36; col <= 39; col++) {
-				assertThat(rowCollab1.getCell(col).getNumericCellValue()).isEqualTo(0.0);
-			}
-
-			// Synthèse collab1 (régime 48h, Q2=A) : JOUR TRAVAILLE = 2, TOTAL HN = 40.5 (16.5 + 16 C + 8 JF), HN/SEMAINE = 40.5, Absence = 167.5, HS = 0, JF = 1
-			assertThat(rowCollab1.getCell(40).getCellType()).isEqualTo(CellType.FORMULA);
-			assertThat(rowCollab1.getCell(40).getNumericCellValue()).isEqualTo(2.0);
-			assertThat(rowCollab1.getCell(41).getNumericCellValue()).isEqualTo(40.5);
-			assertThat(rowCollab1.getCell(42).getNumericCellValue()).isEqualTo(40.5);
-			assertThat(rowCollab1.getCell(43).getNumericCellValue()).isEqualTo(167.5);
-			assertThat(rowCollab1.getCell(44).getNumericCellValue()).isEqualTo(0.0);
-			assertThat(rowCollab1.getCell(45).getNumericCellValue()).isEqualTo(1.0);
-			assertThat(rowCollab1.getCell(47).getCellType()).isEqualTo(CellType.BLANK);
-			assertThat(rowCollab1.getCell(48).getCellType()).isEqualTo(CellType.BLANK);
+			// Synthèse collab1 (col 37..45) : JOUR TRAVAILLE = 2, TOTAL HN = 40.5, HN/SEMAINE = 40.5, Absence = 167.5, HS = 0, JF = 1
+			assertThat(rowCollab1.getCell(37).getCellType()).isEqualTo(CellType.FORMULA);
+			assertThat(rowCollab1.getCell(37).getNumericCellValue()).isEqualTo(2.0);
+			assertThat(rowCollab1.getCell(38).getNumericCellValue()).isEqualTo(40.5);
+			assertThat(rowCollab1.getCell(39).getNumericCellValue()).isEqualTo(40.5);
+			assertThat(rowCollab1.getCell(40).getNumericCellValue()).isEqualTo(167.5);
+			assertThat(rowCollab1.getCell(41).getNumericCellValue()).isEqualTo(0.0);
+			assertThat(rowCollab1.getCell(42).getNumericCellValue()).isEqualTo(1.0);
+			assertThat(rowCollab1.getCell(44).getCellType()).isEqualTo(CellType.BLANK);
+			assertThat(rowCollab1.getCell(45).getCellType()).isEqualTo(CellType.BLANK);
 
 			// Ligne 4 : collab2 (100098) avec 0 pointage mais 1 JF (8h) -> TOTAL HN = 8.0, Absence = 200.0
 			Row rowCollab2 = sheet.getRow(4);
 			assertThat(rowCollab2.getCell(0).getStringCellValue()).isEqualTo("100098");
-			assertThat(rowCollab2.getCell(40).getNumericCellValue()).isEqualTo(0.0);
-			assertThat(rowCollab2.getCell(41).getNumericCellValue()).isEqualTo(8.0);
-			assertThat(rowCollab2.getCell(42).getNumericCellValue()).isEqualTo(8.0);
-			assertThat(rowCollab2.getCell(43).getNumericCellValue()).isEqualTo(200.0);
+			assertThat(rowCollab2.getCell(37).getNumericCellValue()).isEqualTo(0.0);
+			assertThat(rowCollab2.getCell(38).getNumericCellValue()).isEqualTo(8.0);
+			assertThat(rowCollab2.getCell(39).getNumericCellValue()).isEqualTo(8.0);
+			assertThat(rowCollab2.getCell(40).getNumericCellValue()).isEqualTo(200.0);
 
-			// Ligne 5 : collab3 (100035) : 25 jours x 10h = 250h sous régime 48h -> HN/SEMAINE = 200h, HS 175% = 50h, Absence = 8h
+			// Ligne 5 : collab3 (100035) : 27 jours x 10h = 270h sous régime 48h -> HN/SEMAINE = 216h, HS = 54h, AuDela208 = 208, Heure100 = 8
 			Row rowCollab3 = sheet.getRow(5);
 			assertThat(rowCollab3.getCell(1).getStringCellValue()).isEqualTo("'+BEN ALI");
 			assertThat(rowCollab3.getCell(2).getStringCellValue()).isEqualTo("'=Karim");
 			assertThat(rowCollab3.getCell(3).getStringCellValue()).isEqualTo("'@CE");
 			assertThat(rowCollab3.getCell(4).getStringCellValue()).isEqualTo("'-CHANTIER");
-			assertThat(rowCollab3.getCell(40).getNumericCellValue()).isEqualTo(25.0);
-			assertThat(rowCollab3.getCell(41).getNumericCellValue()).isEqualTo(250.0);
-			assertThat(rowCollab3.getCell(42).getNumericCellValue()).isEqualTo(200.0);
-			assertThat(rowCollab3.getCell(43).getNumericCellValue()).isEqualTo(8.0);
-			assertThat(rowCollab3.getCell(44).getNumericCellValue()).isEqualTo(50.0);
-			assertThat(rowCollab3.getCell(47).getCellType()).isEqualTo(CellType.BLANK);
-			assertThat(rowCollab3.getCell(48).getCellType()).isEqualTo(CellType.BLANK);
+			assertThat(rowCollab3.getCell(37).getNumericCellValue()).isEqualTo(27.0);
+			assertThat(rowCollab3.getCell(38).getNumericCellValue()).isEqualTo(270.0);
+			assertThat(rowCollab3.getCell(39).getNumericCellValue()).isEqualTo(216.0);
+			assertThat(rowCollab3.getCell(40).getNumericCellValue()).isEqualTo(0.0);
+			assertThat(rowCollab3.getCell(41).getNumericCellValue()).isEqualTo(54.0);
+			assertThat(rowCollab3.getCell(44).getNumericCellValue()).isEqualTo(208.0);
+			assertThat(rowCollab3.getCell(45).getNumericCellValue()).isEqualTo(8.0);
 		}
 	}
 
 	@Test
-	void exporter_novembre2026_31jours_50colonnes_etMars2026_28jours() throws Exception {
+	void exporter_novembre2026_30jours_45colonnes_etFevrier2026_28jours() throws Exception {
 		PresenceRegimeTravailRepository regimeRepo = mock(PresenceRegimeTravailRepository.class);
 		PresenceCollaborateurRegimeRepository affRepo = mock(PresenceCollaborateurRegimeRepository.class);
 		CalculHebdoRegimeService calculService = new CalculHebdoRegimeService(regimeRepo, affRepo);
-		Clock clockNov = Clock.fixed(Instant.parse("2026-11-28T10:00:00Z"), ClockConfig.ZONE_TUNIS);
+		Clock clockNov = Clock.fixed(Instant.parse("2026-12-02T10:00:00Z"), ClockConfig.ZONE_TUNIS);
 		TempsTravailExcelService serviceAvecRegimes = new TempsTravailExcelService(
 				tempsTravailService, calculHeuresSupService, heuresSupJourRepository,
 				referentielClient, clockNov, calculService);
@@ -334,11 +327,11 @@ class TempsTravailExcelServiceTest {
 				.thenReturn(new CalendrierPresence(List.of("LUN", "MAR", "MER", "JEU", "VEN", "SAM"), List.of(), List.of()));
 
 		List<LigneAvecJour> lignes = new ArrayList<>();
-		for (LocalDate d = LocalDate.of(2026, 10, 27); !d.isAfter(LocalDate.of(2026, 11, 26)); d = d.plusDays(1)) {
+		for (LocalDate d = LocalDate.of(2026, 11, 1); !d.isAfter(LocalDate.of(2026, 11, 30)); d = d.plusDays(1)) {
 			if (d.getDayOfWeek() != java.time.DayOfWeek.SUNDAY) {
-				lignes.add(ligne(c48, d, 480));   // 27 * 8h = 216h
-				lignes.add(ligne(c60, d, 600));   // 27 * 10h = 270h
-				lignes.add(ligne(cCadre, d, 600)); // 27 * 10h = 270h
+				lignes.add(ligne(c48, d, 480));   // 25 * 8h = 200h
+				lignes.add(ligne(c60, d, 600));   // 25 * 10h = 250h
+				lignes.add(ligne(cCadre, d, 600)); // 25 * 10h = 250h
 			}
 		}
 		when(tempsTravailService.calculerAvecJours(any(), any(), any(), any())).thenReturn(lignes);
@@ -348,43 +341,42 @@ class TempsTravailExcelServiceTest {
 			Sheet sheet = wb.getSheet("Pointage 11-2026");
 			assertThat(sheet).isNotNull();
 			Row header = sheet.getRow(2);
-			// 50 colonnes totales (0..49) et colonne 10 (K) = "31"
-			assertThat(header.getLastCellNum()).isEqualTo((short) 50);
-			assertThat(header.getCell(10).getStringCellValue()).isEqualTo("31");
-			assertThat(header.getCell(41).getStringCellValue()).isEqualTo("JOUR TRAVAILLE");
-			assertThat(header.getCell(43).getStringCellValue()).isEqualTo("HN/SEMAINE");
-			assertThat(header.getCell(49).getStringCellValue()).isEqualTo("Heure 100%");
+			// 45 colonnes totales (0..44) : 6 identité + 30 jours + 9 synthèse
+			assertThat(header.getLastCellNum()).isEqualTo((short) 45);
+			assertThat(header.getCell(6).getStringCellValue()).isEqualTo("1");
+			assertThat(header.getCell(35).getStringCellValue()).isEqualTo("30");
+			assertThat(header.getCell(36).getStringCellValue()).isEqualTo("JOUR TRAVAILLE");
+			assertThat(header.getCell(38).getStringCellValue()).isEqualTo("HN/SEMAINE");
+			assertThat(header.getCell(44).getStringCellValue()).isEqualTo("Heure 100%");
 
-			// c48 : 216 HN, 0 HS, 8h à 100%
+			// c48 : 200 HN, 0 HS, 8 Absence
 			Row row48 = sheet.getRow(3);
-			assertThat(row48.getCell(43).getCellFormula()).contains("<=40").contains("<=32");
-			assertThat(row48.getCell(43).getNumericCellValue()).isEqualTo(216.0);
-			assertThat(row48.getCell(45).getNumericCellValue()).isEqualTo(0.0);
-			assertThat(row48.getCell(48).getNumericCellValue()).isEqualTo(208.0);
-			assertThat(row48.getCell(49).getNumericCellValue()).isEqualTo(8.0);
+			assertThat(row48.getCell(38).getCellFormula()).contains("<=48").contains("<=8");
+			assertThat(row48.getCell(38).getNumericCellValue()).isEqualTo(200.0);
+			assertThat(row48.getCell(40).getNumericCellValue()).isEqualTo(0.0);
+			assertThat(row48.getCell(43).getCellType()).isEqualTo(CellType.BLANK);
 
-			// c60 : 270 HN, 0 HS, 62h à 100%
+			// c60 : 250 HN, 0 HS, 42h à 100%
 			Row row60 = sheet.getRow(4);
-			assertThat(row60.getCell(43).getCellFormula()).contains("<=50").contains("<=40");
-			assertThat(row60.getCell(43).getNumericCellValue()).isEqualTo(270.0);
-			assertThat(row60.getCell(45).getNumericCellValue()).isEqualTo(0.0);
-			assertThat(row60.getCell(49).getNumericCellValue()).isEqualTo(62.0);
+			assertThat(row60.getCell(38).getCellFormula()).contains("<=60").contains("<=10");
+			assertThat(row60.getCell(38).getNumericCellValue()).isEqualTo(250.0);
+			assertThat(row60.getCell(40).getNumericCellValue()).isEqualTo(0.0);
+			assertThat(row60.getCell(44).getNumericCellValue()).isEqualTo(42.0);
 
-			// cCadre : forfait 208 HN, 0 HS, AW/AX vides
+			// cCadre : forfait 208 HN, 0 HS, AR/AS vides
 			Row rowCadre = sheet.getRow(5);
-			assertThat(rowCadre.getCell(43).getNumericCellValue()).isEqualTo(208.0);
-			assertThat(rowCadre.getCell(45).getNumericCellValue()).isEqualTo(0.0);
-			assertThat(rowCadre.getCell(48).getCellType()).isEqualTo(CellType.BLANK);
-			assertThat(rowCadre.getCell(49).getCellType()).isEqualTo(CellType.BLANK);
+			assertThat(rowCadre.getCell(38).getNumericCellValue()).isEqualTo(208.0);
+			assertThat(rowCadre.getCell(40).getNumericCellValue()).isEqualTo(0.0);
+			assertThat(rowCadre.getCell(43).getCellType()).isEqualTo(CellType.BLANK);
+			assertThat(rowCadre.getCell(44).getCellType()).isEqualTo(CellType.BLANK);
 		}
 
-		// Mars 2026 (M-1 = Février 28j -> 47 colonnes : 6 + 28 + 4 + 9)
-		byte[] xlsxMars = serviceAvecRegimes.exporter("2026-03", List.of(c48), null, null, null);
-		try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsxMars))) {
-			Sheet sheet = wb.getSheet("Pointage 03-2026");
+		// Février 2026 (28j -> 43 colonnes : 6 + 28 + 9)
+		byte[] xlsxFev = serviceAvecRegimes.exporter("2026-02", List.of(c48), null, null, null);
+		try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsxFev))) {
+			Sheet sheet = wb.getSheet("Pointage 02-2026");
 			assertThat(sheet).isNotNull();
-			assertThat(sheet.getRow(2).getLastCellNum()).isEqualTo((short) 47);
-			assertThat(sheet.getRow(3).getCell(39).getNumericCellValue()).isEqualTo(0.0);
+			assertThat(sheet.getRow(2).getLastCellNum()).isEqualTo((short) 43);
 		}
 
 		// OBS-01 : régime HEBDOMADAIRE avec genere_heures_sup = false -> HS 175% = 0
@@ -411,7 +403,7 @@ class TempsTravailExcelServiceTest {
 		byte[] xlsxSansHs = serviceAvecRegimes.exporter("2026-11", List.of(cSansHs), null, null, null);
 		try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsxSansHs))) {
 			Row rowSansHs = wb.getSheet("Pointage 11-2026").getRow(3);
-			assertThat(rowSansHs.getCell(45).getNumericCellValue()).isEqualTo(0.0);
+			assertThat(rowSansHs.getCell(40).getNumericCellValue()).isEqualTo(0.0);
 		}
 	}
 
@@ -451,7 +443,7 @@ class TempsTravailExcelServiceTest {
 				.thenReturn(new CalendrierPresence(List.of("LUN", "MAR", "MER", "JEU", "VEN", "SAM"), List.of(), List.of()));
 
 		List<LigneAvecJour> lignes = new ArrayList<>();
-		for (LocalDate d = LocalDate.of(2026, 10, 27); !d.isAfter(LocalDate.of(2026, 11, 26)); d = d.plusDays(1)) {
+		for (LocalDate d = LocalDate.of(2026, 11, 1); !d.isAfter(LocalDate.of(2026, 11, 30)); d = d.plusDays(1)) {
 			if (d.getDayOfWeek() != java.time.DayOfWeek.SUNDAY) {
 				lignes.add(ligne(cMixte, d, 480));
 			}
@@ -461,10 +453,10 @@ class TempsTravailExcelServiceTest {
 		byte[] xlsx = serviceAvecRegimes.exporter("2026-11", List.of(cMixte), null, null, null);
 		try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
 			Row row = wb.getSheet("Pointage 11-2026").getRow(3);
-			// S1 (40) + S2 (48) + S3 mixte (24+24=48) + S4 forfait (48) + S5 forfait (32) = 216 HN, 0 Absence, 0 HS
-			assertThat(row.getCell(43).getNumericCellValue()).isEqualTo(216.0);
-			assertThat(row.getCell(44).getNumericCellValue()).isEqualTo(0.0);
-			assertThat(row.getCell(45).getNumericCellValue()).isEqualTo(0.0);
+			// 25j * 8h = 200 HN, 8 Absence, 0 HS
+			assertThat(row.getCell(38).getNumericCellValue()).isEqualTo(200.0);
+			assertThat(row.getCell(39).getNumericCellValue()).isEqualTo(8.0);
+			assertThat(row.getCell(40).getNumericCellValue()).isEqualTo(0.0);
 		}
 	}
 
@@ -514,7 +506,7 @@ class TempsTravailExcelServiceTest {
 		byte[] xlsx = serviceAvecRegimes.exporter("2026-11", List.of(cMixte), null, null, null);
 		try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
 			Row row = wb.getSheet("Pointage 11-2026").getRow(3);
-			assertThat(row.getCell(45).getNumericCellValue()).isEqualTo(6.0);
+			assertThat(row.getCell(40).getNumericCellValue()).isEqualTo(6.0);
 		}
 	}
 

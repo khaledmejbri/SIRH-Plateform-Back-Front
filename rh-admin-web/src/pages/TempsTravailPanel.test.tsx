@@ -36,17 +36,25 @@ const COLLABS_EXEMPLE: CollaborateurRow[] = [
 ];
 
 describe('cycleMensuelDepuisMois & estMoisIsoValide', () => {
-  it('calcule la fenêtre du 27 du mois précédent au 26 du mois choisi (ex. Octobre 2026 -> 27/09/2026 au 26/10/2026)', () => {
+  it('calcule la fenêtre du 1er au dernier jour du mois choisi (ex. Octobre 2026 -> 01/10/2026 au 31/10/2026)', () => {
     expect(cycleMensuelDepuisMois('2026-10')).toEqual({
-      du: '2026-09-27',
-      au: '2026-10-26',
+      du: '2026-10-01',
+      au: '2026-10-31',
     });
   });
 
-  it('gère le passage d’année en janvier (Janvier 2026 -> 27/12/2025 au 26/01/2026)', () => {
-    expect(cycleMensuelDepuisMois('2026-01')).toEqual({
-      du: '2025-12-27',
-      au: '2026-01-26',
+  it('gère les mois de 30, 28 et 29 jours (Novembre, Février non bissextile et bissextile)', () => {
+    expect(cycleMensuelDepuisMois('2026-11')).toEqual({
+      du: '2026-11-01',
+      au: '2026-11-30',
+    });
+    expect(cycleMensuelDepuisMois('2026-02')).toEqual({
+      du: '2026-02-01',
+      au: '2026-02-28',
+    });
+    expect(cycleMensuelDepuisMois('2024-02')).toEqual({
+      du: '2024-02-01',
+      au: '2024-02-29',
     });
   });
 

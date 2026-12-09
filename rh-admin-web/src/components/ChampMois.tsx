@@ -18,7 +18,7 @@ export const MOIS_FR: ReadonlyArray<{ valeur: string; libelle: string }> = [
 const MOIS_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
 /**
- * Calcule le cycle mensuel de pointage (du 27 du mois précédent au 26 du mois sélectionné)
+ * Calcule la fenêtre mensuelle de pointage (du 1er au dernier jour du mois sélectionné)
  * au format ISO `AAAA-MM-JJ`, ou `null` si `mois` n'est pas au format `AAAA-MM` valide.
  */
 export function cycleMensuelDepuisMois(mois: string): { du: string; au: string } | null {
@@ -26,12 +26,11 @@ export function cycleMensuelDepuisMois(mois: string): { du: string; au: string }
   if (!m) return null;
   const annee = Number(m[1]);
   const numMois = Number(m[2]);
-  const anneePrec = numMois === 1 ? annee - 1 : annee;
-  const moisPrec = numMois === 1 ? 12 : numMois - 1;
+  const dernierJour = new Date(annee, numMois, 0).getDate();
   const pad = (n: number) => String(n).padStart(2, '0');
   return {
-    du: `${String(anneePrec).padStart(4, '0')}-${pad(moisPrec)}-27`,
-    au: `${m[1]}-${m[2]}-26`,
+    du: `${m[1]}-${m[2]}-01`,
+    au: `${m[1]}-${m[2]}-${pad(dernierJour)}`,
   };
 }
 
