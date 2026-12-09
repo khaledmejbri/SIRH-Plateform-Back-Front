@@ -70,10 +70,24 @@ export const MENU: Menu[] = [
   { kind: 'lien', id: 'plaintes', to: '/app/plaintes', label: 'Plaintes', icon: IconChat, rhAdmin: true },
 ];
 
-/** Menu dédié au Portail Web RO / Responsable d'équipe (D-P33). */
+/** Menu dédié au Portail Web RO / Responsable d'équipe (D-P34). */
 export const MENU_RO: Menu[] = [
-  { kind: 'lien', id: 'equipe-temps-travail', to: '/app/equipe/temps-travail', label: 'Temps de travail & Export', icon: IconQr },
-  { kind: 'lien', id: 'equipe-regimes', to: '/app/equipe/regimes', label: 'Régimes de mon équipe', icon: IconUsers },
+  { kind: 'lien', id: 'equipe-liste', to: '/app/equipe', label: 'Mon équipe', icon: IconUsers },
+  {
+    kind: 'groupe', id: 'equipe-presence', label: 'Présence & Temps', icon: IconQr, enfants: [
+      { id: 'equipe-pointages', to: '/app/equipe/pointages', label: 'Pointages & Heures sup' },
+      { id: 'equipe-temps-travail', to: '/app/equipe/temps-travail', label: 'Temps de travail & Export' },
+      { id: 'equipe-regimes', to: '/app/equipe/regimes', label: 'Régimes d’équipe' },
+    ],
+  },
+  {
+    kind: 'groupe', id: 'equipe-validations', label: 'Demandes & Workflows', icon: IconFile, enfants: [
+      { id: 'equipe-demandes', to: '/app/equipe/demandes', label: 'Demandes & À valider' },
+      { id: 'taches', to: '/app/taches', label: 'Tâches workflow' },
+      { id: 'workflows-delegations', to: '/app/workflows/delegations', label: 'Délégations' },
+    ],
+  },
+  { kind: 'lien', id: 'equipe-evaluations', to: '/app/equipe/evaluations', label: 'Évaluations', icon: IconStar },
 ];
 
 /** Identifiant de l'entrée active d'après l'adresse (y compris sur une page de détail). */
@@ -81,6 +95,10 @@ export function entreeActive(pathname: string, search: string): string {
   const p = pathname;
   if (p.startsWith('/app/equipe/temps-travail')) return 'equipe-temps-travail';
   if (p.startsWith('/app/equipe/regimes')) return 'equipe-regimes';
+  if (p.startsWith('/app/equipe/pointages')) return 'equipe-pointages';
+  if (p.startsWith('/app/equipe/demandes')) return 'equipe-demandes';
+  if (p.startsWith('/app/equipe/evaluations')) return 'equipe-evaluations';
+  if (p === '/app/equipe' || p.startsWith('/app/equipe/')) return 'equipe-liste';
   if (p.startsWith('/app/pointage/sites')) return 'sites';
   if (p.startsWith('/app/pointage/manuels')) return 'manuels';
   if (p.startsWith('/app/pointage')) {
@@ -145,10 +163,8 @@ function AppShellContenu() {
   useEffect(() => demarrerParametres(), []);
 
   // Pastille « Mes tâches » (D-W7-02) : compteur rechargé à l'ouverture, toutes les 60 s et sur événement WF_*.
-  // Désactivé pour le Portail Web RO (évite tout appel back-office 403).
   const [compteurTaches, setCompteurTaches] = useState<CompteurTaches>({ a_traiter: 0, en_retard: 0 });
   useEffect(() => {
-    if (roOnly) return undefined;
     const rafraichir = () => {
       getCompteurMesTaches()
         .then((c) => setCompteurTaches(c))
@@ -161,7 +177,7 @@ function AppShellContenu() {
       window.clearInterval(timer);
       window.removeEventListener(EVENEMENT_RAFRAICHIR_TACHES, rafraichir);
     };
-  }, [roOnly]);
+  }, []);
   // Les pages qui lisent le contexte du routeur se rendent de nouveau quand un libellé change.
   const contexteRoute = useMemo(
     () => ({ lectureSeule: direction, parametresVersion: parametres.version }),
@@ -188,7 +204,10 @@ function AppShellContenu() {
 
   // Titre d'onglet : libellé de la sous-entrée (D-N03). Les fiches posent leur propre titre.
   useEffect(() => {
-    const estFiche = /^\/app\/(collaborateurs(?!\/(import|historique-imports))|formations|plaintes|demandes-administratives|documents-administratifs|heures-sup|evaluations|organisation|pointage\/(sites|manuels))\/.+/.test(location.pathname);
+    const estFiche =
+      /^\/app\/(collaborateurs(?!\/(import|historique-imports))|formations|plaintes|demandes-administratives|documents-administratifs|heures-sup|evaluations|organisation|pointage\/(sites|manuels))\/.+/.test(location.pathname)
+      || /^\/app\/equipe\/evaluations\/.+/.test(location.pathname)
+      || /^\/app\/equipe\/(?!temps-travail|regimes|pointages|demandes|evaluations).+/.test(location.pathname);
     if (!estFiche) document.title = `${libelleEntree(actif) ?? 'Accueil'} — RH-Évènement`;
   }, [actif, location.pathname]);
 

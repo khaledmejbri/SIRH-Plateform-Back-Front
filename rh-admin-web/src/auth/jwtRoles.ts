@@ -70,7 +70,7 @@ export function canAccessPortal(token: string | null): boolean {
 }
 
 export function homeRouteForToken(token: string | null): string {
-  return isRoWeb(token) ? '/app/equipe/temps-travail' : '/app/accueil';
+  return isRoWeb(token) ? '/app/equipe' : '/app/accueil';
 }
 
 /** Identifiant de l'utilisateur connecté (claim `identifiant_utilisateur`). */

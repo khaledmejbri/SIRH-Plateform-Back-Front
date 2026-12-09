@@ -31,6 +31,50 @@ function badge(n: number): string {
   return n > 99 ? '99+' : String(n);
 }
 
+const EVENEMENTS_TACHES_RO = new Set(['WF_TACHE_CREEE', 'WF_RELANCE', 'WF_ESCALADE']);
+const OBJETS_DEMANDE_M01_RO = new Set(['DEMANDE', 'CONGE', 'AUTORISATION_SORTIE', 'ORDRE_MISSION']);
+
+/** Routage intelligent d'une notification pour le Portail Web RO (D-P34, jamais de route back-office). */
+export function routeNotificationRo(n: Pick<NotificationDto, 'evenement' | 'objet_type' | 'objet_id'>): string {
+  const evt = (n.evenement ?? '').trim().toUpperCase();
+  const type = (n.objet_type ?? '').trim().toUpperCase();
+  const id = n.objet_id?.trim() || '';
+
+  if (EVENEMENTS_TACHES_RO.has(evt)) {
+    const q = new URLSearchParams();
+    if (type) q.set('objet_type', type);
+    if (id) q.set('objet_id', id);
+    const qs = q.toString();
+    return qs ? `/app/taches?${qs}` : '/app/taches';
+  }
+  if (evt === 'WF_DELEGATION' || type === 'DELEGATION') {
+    return '/app/workflows/delegations';
+  }
+  if (type === 'POINTAGE_MANUEL') {
+    return id
+      ? `/app/equipe/pointages?onglet=manuels&demandeId=${encodeURIComponent(id)}`
+      : '/app/equipe/pointages?onglet=manuels';
+  }
+  if (type === 'POINTAGE') {
+    return '/app/equipe/pointages';
+  }
+  if (type === 'HEURES_SUP') {
+    return '/app/equipe/pointages?onglet=heures-sup';
+  }
+  if (OBJETS_DEMANDE_M01_RO.has(type)) {
+    return id
+      ? `/app/equipe/demandes?demandeId=${encodeURIComponent(id)}`
+      : '/app/equipe/demandes';
+  }
+  if (type === 'EVALUATION') {
+    return id ? `/app/equipe/evaluations/${encodeURIComponent(id)}` : '/app/equipe/evaluations';
+  }
+  if (type === 'COLLABORATEUR') {
+    return id ? `/app/equipe/${encodeURIComponent(id)}` : '/app/equipe';
+  }
+  return '/app/equipe';
+}
+
 /** Cloche : liste persistée paginée, compteur serveur, marquage lu, temps réel STOMP (2G, 2F). */
 export default function NotificationBell() {
   const { ouvrir } = useDetail();
@@ -126,7 +170,7 @@ export default function NotificationBell() {
     }
     if (isRoWeb(getToken())) {
       setOuvert(false);
-      navigate('/app/equipe/temps-travail');
+      navigate(routeNotificationRo(n));
       return;
     }
     const cibleWorkflow = routeNotificationWorkflow(n);

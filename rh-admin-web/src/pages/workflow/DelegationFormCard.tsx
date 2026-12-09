@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CollaborateurRow } from '../../api/rhClient';
 import {
   creerDelegationAdmin,
+  creerMaDelegation,
   messageErreurWorkflow,
   type CatalogueWorkflow,
   type DelegationAdmin,
@@ -22,8 +23,9 @@ type Props = {
   idPrefixe: string;
   collaborateurs: ReadonlyArray<CollaborateurRow>;
   collabChargement: boolean;
-  catalogue: CatalogueWorkflow | null;
+  catalogue: Pick<CatalogueWorkflow, 'types'> | null;
   delegantIdInitial?: string;
+  modePersonnel?: boolean;
   onCree: (delegation: DelegationAdmin) => void;
   onAnnulerForm: () => void;
 };
@@ -34,6 +36,7 @@ export default function DelegationFormCard({
   collabChargement,
   catalogue,
   delegantIdInitial = '',
+  modePersonnel = false,
   onCree,
   onAnnulerForm,
 }: Props) {
@@ -86,7 +89,7 @@ export default function DelegationFormCard({
     setErreurServeur(null);
     const validation = validerFormulaireDelegation(
       {
-        delegant_id: delegantId,
+        delegant_id: modePersonnel ? 'MOI' : delegantId,
         delegue_id: delegueId,
         du,
         au,
@@ -101,14 +104,22 @@ export default function DelegationFormCard({
 
     setEnvoi(true);
     try {
-      const cree = await creerDelegationAdmin({
-        delegant_id: delegantId,
-        delegue_id: delegueId,
-        du,
-        au,
-        objet_types: modeTypes === 'TOUS' ? null : typesChoisis,
-        motif: motif.trim() || null,
-      });
+      const cree = modePersonnel
+        ? await creerMaDelegation({
+            delegue_id: delegueId,
+            du,
+            au,
+            objet_types: modeTypes === 'TOUS' ? null : typesChoisis,
+            motif: motif.trim() || null,
+          })
+        : await creerDelegationAdmin({
+            delegant_id: delegantId,
+            delegue_id: delegueId,
+            du,
+            au,
+            objet_types: modeTypes === 'TOUS' ? null : typesChoisis,
+            motif: motif.trim() || null,
+          });
       if (!monteRef.current) return;
       onCree(cree);
     } catch (err) {
@@ -126,25 +137,27 @@ export default function DelegationFormCard({
       {erreurServeur ? <ErrorAlert>{erreurServeur}</ErrorAlert> : null}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginTop: 8 }}>
-        <div>
-          <FiltreCollaborateur
-            id={`${idPrefixe}-delegant`}
-            libelle="Délégant (titulaire)"
-            collaborateurs={delegantsEligibles}
-            chargement={collabChargement}
-            disabled={envoi}
-            valeur={delegantId}
-            onChange={(v) => {
-              setDelegantId(v);
-              if (v && v === delegueId) {
-                setDelegueId('');
-                setDelegueResetKey((k) => k + 1);
-              }
-              setErreursChamps((prev) => ({ ...prev, delegant_id: undefined }));
-            }}
-          />
-          {erreursChamps.delegant_id ? <p className="field-error">{erreursChamps.delegant_id}</p> : null}
-        </div>
+        {!modePersonnel ? (
+          <div>
+            <FiltreCollaborateur
+              id={`${idPrefixe}-delegant`}
+              libelle="Délégant (titulaire)"
+              collaborateurs={delegantsEligibles}
+              chargement={collabChargement}
+              disabled={envoi}
+              valeur={delegantId}
+              onChange={(v) => {
+                setDelegantId(v);
+                if (v && v === delegueId) {
+                  setDelegueId('');
+                  setDelegueResetKey((k) => k + 1);
+                }
+                setErreursChamps((prev) => ({ ...prev, delegant_id: undefined }));
+              }}
+            />
+            {erreursChamps.delegant_id ? <p className="field-error">{erreursChamps.delegant_id}</p> : null}
+          </div>
+        ) : null}
 
         <div>
           <FiltreCollaborateur

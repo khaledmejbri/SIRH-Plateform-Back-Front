@@ -43,7 +43,7 @@ export default function AccesRefusePage() {
       )}
       <p className="empty__action">
         {roWeb ? (
-          <Link className="btn btn--primary" to="/app/equipe/temps-travail">Retour à mon équipe</Link>
+          <Link className="btn btn--primary" to="/app/equipe">Retour à mon équipe</Link>
         ) : backoffice ? (
           <Link className="btn btn--primary" to="/app/accueil">Retour à l’accueil</Link>
         ) : (

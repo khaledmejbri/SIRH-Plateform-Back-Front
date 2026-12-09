@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -107,4 +108,15 @@ public interface DemandeAdministrativeRhRepository extends JpaRepository<Demande
 			@Param("statut") StatutDemandeAdministrativeRh statut,
 			@Param("du") LocalDate du,
 			@Param("au") LocalDate au);
+
+	/** Demandes M01 d'une équipe D-H03 avec fetch demandeur et valideur attendu (Portail Web RO). */
+	@Query("select d from DemandeAdministrativeRh d join fetch d.demandeur left join fetch d.valideurAttendu "
+			+ "where d.demandeur.id in :demandeurIds "
+			+ "and (:statut is null or d.statut = :statut) "
+			+ "and (:type is null or d.typeDemande = :type) "
+			+ "order by d.creeLe desc, d.id desc")
+	List<DemandeAdministrativeRh> findPourEquipe(
+			@Param("demandeurIds") Collection<UUID> demandeurIds,
+			@Param("statut") StatutDemandeAdministrativeRh statut,
+			@Param("type") TypeDemandeAdministrativeRh type);
 }

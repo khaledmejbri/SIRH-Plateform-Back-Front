@@ -28,18 +28,18 @@ function storeAvecToken(token: string) {
   };
 }
 
-describe('jwtRoles — Portail Web RO (D-P33)', () => {
+describe('jwtRoles — Portail Web RO (D-P34)', () => {
   it('identifie isRoWeb, canAccessPortal et homeRouteForToken pour RO et RESPONSABLE', () => {
     const tRo = fauxJwt(['USER', 'RO']);
     expect(isRoWeb(tRo)).toBe(true);
     expect(canAccessPortal(tRo)).toBe(true);
     expect(canAccessBackoffice(tRo)).toBe(false);
-    expect(homeRouteForToken(tRo)).toBe('/app/equipe/temps-travail');
+    expect(homeRouteForToken(tRo)).toBe('/app/equipe');
 
     const tResp = fauxJwt(['RESPONSABLE']);
     expect(isRoWeb(tResp)).toBe(true);
     expect(canAccessPortal(tResp)).toBe(true);
-    expect(homeRouteForToken(tResp)).toBe('/app/equipe/temps-travail');
+    expect(homeRouteForToken(tResp)).toBe('/app/equipe');
   });
 
   it('maintient le Back-Office complet si le compte cumule RH/DIRECTION/ADMIN et RO', () => {
@@ -62,13 +62,13 @@ describe('jwtRoles — Portail Web RO (D-P33)', () => {
   });
 });
 
-describe('AppShell & Routes Portail Web RO', () => {
+describe('AppShell & Routes Portail Web RO (D-P34)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  it('affiche uniquement les 2 entrées RO dans AppShell pour un compte RO', () => {
+  it('affiche les 8 entrées RO regroupées dans AppShell et aucune entrée back-office', () => {
     vi.stubGlobal('sessionStorage', storeAvecToken(fauxJwt(['RO'])));
     vi.spyOn(parametresStore, 'useParametres').mockReturnValue({
       pret: true,
@@ -76,27 +76,67 @@ describe('AppShell & Routes Portail Web RO', () => {
       version: 1,
       referentiels: {},
     });
-    expect(MENU_RO).toHaveLength(2);
+
+    expect(MENU_RO).toHaveLength(4);
+    expect(entreeActive('/app/equipe', '')).toBe('equipe-liste');
+    expect(entreeActive('/app/equipe/123', '')).toBe('equipe-liste');
+    expect(entreeActive('/app/equipe/pointages', '')).toBe('equipe-pointages');
     expect(entreeActive('/app/equipe/temps-travail', '')).toBe('equipe-temps-travail');
     expect(entreeActive('/app/equipe/regimes', '')).toBe('equipe-regimes');
+    expect(entreeActive('/app/equipe/demandes', '')).toBe('equipe-demandes');
+    expect(entreeActive('/app/equipe/evaluations', '')).toBe('equipe-evaluations');
+    expect(entreeActive('/app/equipe/evaluations/456', '')).toBe('equipe-evaluations');
+    expect(entreeActive('/app/taches', '')).toBe('taches');
+    expect(entreeActive('/app/workflows/delegations', '')).toBe('workflows-delegations');
 
     const html = renderToStaticMarkup(
-      <MemoryRouter initialEntries={['/app/equipe/temps-travail']}>
+      <MemoryRouter initialEntries={['/app/equipe']}>
         <ConfirmProvider>
           <AppShell />
         </ConfirmProvider>
       </MemoryRouter>,
     );
     expect(html).toContain('Espace Responsable d’équipe');
-    expect(html).toContain('Gestion d’équipe');
+    expect(html).toContain('Mon équipe');
+    expect(html).toContain('Pointages &amp; Heures sup');
     expect(html).toContain('Temps de travail &amp; Export');
-    expect(html).toContain('Régimes de mon équipe');
+    expect(html).toContain('Régimes d’équipe');
+    expect(html).toContain('Demandes &amp; À valider');
+    expect(html).toContain('Tâches workflow');
+    expect(html).toContain('Délégations');
+    expect(html).toContain('Évaluations');
+
     expect(html).not.toContain('Paramétrage');
     expect(html).not.toContain('Fiches collaborateurs');
     expect(html).not.toContain('Plaintes');
+    expect(html).not.toContain('Documents administratifs');
+    expect(html).not.toContain('Workflows en cours');
   });
 
-  it('bloque l’accès aux routes back-office pour un RO avec bouton Retour à mon équipe', () => {
+  it('ouvre /app/taches et /app/workflows/delegations aux comptes RO et RESPONSABLE', () => {
+    for (const role of ['RO', 'RESPONSABLE']) {
+      vi.stubGlobal('sessionStorage', storeAvecToken(fauxJwt([role])));
+      vi.spyOn(parametresStore, 'useParametres').mockReturnValue({
+        pret: true,
+        erreur: false,
+        version: 1,
+        referentiels: {},
+      });
+
+      for (const path of ['/app/taches', '/app/workflows/delegations']) {
+        const html = renderToStaticMarkup(
+          <MemoryRouter initialEntries={[path]}>
+            <ConfirmProvider>
+              <App />
+            </ConfirmProvider>
+          </MemoryRouter>,
+        );
+        expect(html).not.toContain('Accès refusé');
+      }
+    }
+  });
+
+  it('bloque l’accès aux routes back-office pour un RO avec lien /app/equipe', () => {
     vi.stubGlobal('sessionStorage', storeAvecToken(fauxJwt(['RO'])));
     vi.spyOn(parametresStore, 'useParametres').mockReturnValue({
       pret: true,
@@ -105,7 +145,14 @@ describe('AppShell & Routes Portail Web RO', () => {
       referentiels: {},
     });
 
-    for (const path of ['/app/parametres', '/app/collaborateurs', '/app/plaintes']) {
+    for (const path of [
+      '/app/parametres',
+      '/app/collaborateurs',
+      '/app/plaintes',
+      '/app/documents-administratifs',
+      '/app/workflows/instances',
+      '/app/evaluations/alertes-ecart/1',
+    ]) {
       const html = renderToStaticMarkup(
         <MemoryRouter initialEntries={[path]}>
           <ConfirmProvider>
@@ -115,11 +162,11 @@ describe('AppShell & Routes Portail Web RO', () => {
       );
       expect(html).toContain('Accès refusé');
       expect(html).toContain('Retour à mon équipe');
-      expect(html).toContain('/app/equipe/temps-travail');
+      expect(html).toContain('/app/equipe');
     }
   });
 
-  it('redirige /app/accueil vers /app/equipe/temps-travail pour un compte RO', () => {
+  it('redirige /app/accueil vers /app/equipe pour un compte RO', () => {
     vi.stubGlobal('sessionStorage', storeAvecToken(fauxJwt(['RO'])));
     vi.spyOn(parametresStore, 'useParametres').mockReturnValue({
       pret: true,
@@ -129,7 +176,7 @@ describe('AppShell & Routes Portail Web RO', () => {
     });
 
     const el = HomeOrRoRedirect();
-    expect((el.props as { to?: string; replace?: boolean }).to).toBe('/app/equipe/temps-travail');
+    expect((el.props as { to?: string; replace?: boolean }).to).toBe('/app/equipe');
     expect((el.props as { to?: string; replace?: boolean }).replace).toBe(true);
 
     const html = renderToStaticMarkup(
@@ -143,19 +190,21 @@ describe('AppShell & Routes Portail Web RO', () => {
     expect(html).not.toContain('Accès refusé');
   });
 
-  it('bloque l’accès au portail pour un compte USER seul', () => {
+  it('bloque l’accès à /app/equipe et /app/taches pour un compte USER seul', () => {
     vi.stubGlobal('sessionStorage', storeAvecToken(fauxJwt(['USER'])));
 
-    const html = renderToStaticMarkup(
-      <MemoryRouter initialEntries={['/app/equipe/temps-travail']}>
-        <ConfirmProvider>
-          <App />
-        </ConfirmProvider>
-      </MemoryRouter>,
-    );
-    expect(html).toContain('Accès refusé');
-    expect(html).toContain('RH Connect');
-    expect(html).toContain('Se déconnecter');
+    for (const path of ['/app/equipe', '/app/taches']) {
+      const html = renderToStaticMarkup(
+        <MemoryRouter initialEntries={[path]}>
+          <ConfirmProvider>
+            <App />
+          </ConfirmProvider>
+        </MemoryRouter>,
+      );
+      expect(html).toContain('Accès refusé');
+      expect(html).toContain('RH Connect');
+      expect(html).toContain('Se déconnecter');
+    }
   });
 
   it('laisse les routes back-office accessibles aux comptes RH et DIRECTION', () => {

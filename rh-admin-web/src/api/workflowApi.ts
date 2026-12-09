@@ -494,6 +494,12 @@ export type IndicateursWorkflow = {
   par_etape: IndicateurEtape[];
 };
 
+export type TypeOuvertWorkflow = {
+  objet_type: string;
+  libelle: string;
+  sous_types?: string[] | null;
+};
+
 export type DelegationAdmin = {
   id: string;
   delegant_id: string;
@@ -820,6 +826,40 @@ export function getSuiviObjetWorkflow(objetType: string, objetId: string): Promi
   return appeler<SuiviInstance>(
     `${USER}/objets/${encodeURIComponent(objetType)}/${encodeURIComponent(objetId)}/suivi`,
   );
+}
+
+export function getTypesOuvertsWorkflow(): Promise<TypeOuvertWorkflow[]> {
+  return appeler<TypeOuvertWorkflow[]>(`${USER}/types-ouverts`);
+}
+
+export function getMesDelegations(params: {
+  role?: 'DELEGANT' | 'DELEGUE' | 'TOUS';
+  actives?: boolean;
+} = {}): Promise<DelegationAdmin[]> {
+  const q = new URLSearchParams();
+  if (params.role) q.set('role', params.role);
+  if (params.actives !== undefined) q.set('actives', String(params.actives));
+  const qs = q.toString();
+  return appeler<DelegationAdmin[]>(`${USER}/delegations/moi${qs ? `?${qs}` : ''}`);
+}
+
+export function creerMaDelegation(corps: {
+  delegue_id: string;
+  du: string;
+  au: string;
+  objet_types?: string[] | null;
+  motif?: string | null;
+}): Promise<DelegationAdmin> {
+  return appeler<DelegationAdmin>(`${USER}/delegations/moi`, {
+    method: 'POST',
+    ...jsonBody(corps),
+  });
+}
+
+export function annulerMaDelegation(id: string): Promise<void> {
+  return appeler<void>(`${USER}/delegations/moi/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
 }
 
 // ─── Endpoints Supervision, Réaffectation et Délégations (W7b) ───────────────

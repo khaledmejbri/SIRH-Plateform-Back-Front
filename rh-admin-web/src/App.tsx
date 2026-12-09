@@ -6,8 +6,14 @@ import RequireBackofficeAccess from './auth/RequireBackofficeAccess';
 import RequireRoAccess from './auth/RequireRoAccess';
 import RequireWriteAccess from './auth/RequireWriteAccess';
 import AppShell from './layout/AppShell';
+import EquipeDemandesPage from './pages/equipe/EquipeDemandesPage';
+import EquipeEvaluationDetailPage from './pages/equipe/EquipeEvaluationDetailPage';
+import EquipeEvaluationsPage from './pages/equipe/EquipeEvaluationsPage';
+import EquipePointagesPage from './pages/equipe/EquipePointagesPage';
 import EquipeRegimesPage from './pages/equipe/EquipeRegimesPage';
 import EquipeTempsTravailPage from './pages/equipe/EquipeTempsTravailPage';
+import FicheEquipeDetailPage from './pages/equipe/FicheEquipeDetailPage';
+import MonEquipePage from './pages/equipe/MonEquipePage';
 import LoginPage from './pages/LoginPage';
 import HomePage from './pages/HomePage';
 import AccesRefusePage from './pages/AccesRefusePage';
@@ -40,7 +46,7 @@ function AccueilRedirect() {
 
 export function HomeOrRoRedirect() {
   if (isRoWeb(getToken())) {
-    return <Navigate to="/app/equipe/temps-travail" replace />;
+    return <Navigate to="/app/equipe" replace />;
   }
   return <HomePage />;
 }
@@ -55,14 +61,20 @@ export default function App() {
         <Route element={<AppShell />}>
           <Route path="/app/acces-refuse" element={<AccesRefusePage />} />
           <Route path="/app/accueil" element={<HomeOrRoRedirect />} />
+          <Route path="/app/taches" element={<MesTachesPage />} />
+          <Route path="/app/workflows/delegations" element={<DelegationsPage />} />
           <Route element={<RequireRoAccess />}>
+            <Route path="/app/equipe" element={<MonEquipePage />} />
+            <Route path="/app/equipe/pointages" element={<EquipePointagesPage />} />
             <Route path="/app/equipe/temps-travail" element={<EquipeTempsTravailPage />} />
             <Route path="/app/equipe/regimes" element={<EquipeRegimesPage />} />
+            <Route path="/app/equipe/demandes" element={<EquipeDemandesPage />} />
+            <Route path="/app/equipe/evaluations" element={<EquipeEvaluationsPage />} />
+            <Route path="/app/equipe/evaluations/:id" element={<EquipeEvaluationDetailPage />} />
+            <Route path="/app/equipe/:id" element={<FicheEquipeDetailPage />} />
           </Route>
           <Route element={<RequireBackofficeAccess />}>
-            <Route path="/app/taches" element={<MesTachesPage />} />
             <Route path="/app/workflows/instances" element={<WorkflowsInstancesPage />} />
-            <Route path="/app/workflows/delegations" element={<DelegationsPage />} />
             <Route path="/app/demandes-administratives" element={<DemandesAdministrativesPage />} />
             <Route path="/app/demandes-administratives/:id" element={<FichePage type="demande" />} />
             <Route path="/app/documents-administratifs" element={<DocumentsAdministratifsPage />} />

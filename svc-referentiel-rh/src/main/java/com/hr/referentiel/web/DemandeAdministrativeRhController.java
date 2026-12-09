@@ -6,6 +6,7 @@ import com.hr.referentiel.domain.TypeDemandeAdministrativeRh;
 import com.hr.referentiel.dto.*;
 import com.hr.referentiel.service.DemandeAdministrativeRhService;
 import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -66,6 +67,22 @@ public class DemandeAdministrativeRhController {
 			JwtAuthenticationToken principal) {
 		return ResponseEntity.ok(
 				demandeAdministrativeRhService.demandesEnAttenteRo(principal.getToken()));
+	}
+
+	/** Demandes M01 de l'équipe D-H03 du responsable connecté (Portail Web RO, D-P34/D-P35). */
+	@GetMapping("/equipe")
+	@PreAuthorize("hasRole('USER')")
+	public ResponseEntity<PageReferentielResponse<DemandeAdministrativeRhResponse>> listerPourEquipe(
+			@RequestParam(name = "collaborateurId", required = false) UUID collaborateurId,
+			@RequestParam(name = "statut", required = false) StatutDemandeAdministrativeRh statut,
+			@RequestParam(name = "typeDemande", required = false) TypeDemandeAdministrativeRh typeDemande,
+			@RequestParam(name = "du", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate du,
+			@RequestParam(name = "au", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate au,
+			@RequestParam(name = "page", defaultValue = "0") int page,
+			@RequestParam(name = "size", defaultValue = "20") int size,
+			JwtAuthenticationToken principal) {
+		return ResponseEntity.ok(demandeAdministrativeRhService.listerPourEquipe(
+				principal.getToken(), collaborateurId, statut, typeDemande, du, au, page, size));
 	}
 
 	/** Liste RH complète avec filtres ; {@code q} = numéro lisible exact (D-L02), insensible à la casse. */

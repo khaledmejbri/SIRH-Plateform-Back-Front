@@ -39,6 +39,9 @@ import java.util.stream.Collectors;
 @Service
 public class DemandeAdministrativeRhService {
 
+	private static final List<ActionWorkflowAdministratif> DECISIONS_RO =
+			List.of(ActionWorkflowAdministratif.VALIDATION_RO, ActionWorkflowAdministratif.REFUS_RO);
+
 	private final DemandeAdministrativeRhRepository demandeRepo;
 	private final CollaborateurRepository collaborateurRepository;
 	private final CollaborateurConnecteService collaborateurConnecteService;
@@ -243,6 +246,70 @@ public class DemandeAdministrativeRhService {
 				manager.getId(), StatutDemandeAdministrativeRh.EN_VALIDATION_SUPERIEUR));
 	}
 
+	/**
+	 * Demandes M01 de l'équipe D-H03 active de l'appelant (D-P34 / D-P35) : inclut les demandes où l'appelant est
+	 * valideur attendu, celles où il a décidé ({@code VALIDATION_RO} / {@code REFUS_RO}), et les demandes
+	 * {@code MOTEUR} de son équipe active. Zéro N+1 (batch loading sur l'historique).
+	 */
+	@Transactional(readOnly = true)
+	public PageReferentielResponse<DemandeAdministrativeRhResponse> listerPourEquipe(
+			Jwt jwt,
+			UUID collaborateurId,
+			StatutDemandeAdministrativeRh statut,
+			TypeDemandeAdministrativeRh typeDemande,
+			LocalDate du,
+			LocalDate au,
+			int page,
+			int size) {
+		if (du != null && au != null && au.isBefore(du)) {
+			throw ReferentielMetierException.badRequest(
+					"DATES_INVALIDES", "La date de fin doit être postérieure ou égale à la date de début.");
+		}
+		int pageNorm = Math.max(page, 0);
+		int sizeNorm = Math.clamp(size, 1, 100);
+		Collaborateur moi = collaborateurConnecteService.exigerCollaborateur(jwt);
+		Set<UUID> equipeIds = collaborateurRepository.findAllActifsWithUnite().stream()
+				.filter(c -> {
+					Collaborateur v = SuperieurHierarchieRules.resoudreValideurM01(c);
+					return v != null && v.getId().equals(moi.getId());
+				})
+				.map(Collaborateur::getId)
+				.collect(Collectors.toSet());
+		if (collaborateurId != null && !equipeIds.contains(collaborateurId)) {
+			throw new ReferentielMetierException(
+					"HORS_PERIMETRE", "Ce collaborateur ne fait pas partie de votre équipe.", 403);
+		}
+		if (equipeIds.isEmpty()) {
+			return new PageReferentielResponse<>(List.of(), 0, 0, pageNorm, sizeNorm);
+		}
+		Set<UUID> cibleIds = collaborateurId != null ? Set.of(collaborateurId) : equipeIds;
+		List<DemandeAdministrativeRh> candidates = demandeRepo.findPourEquipe(cibleIds, statut, typeDemande);
+		if (candidates.isEmpty()) {
+			return new PageReferentielResponse<>(List.of(), 0, 0, pageNorm, sizeNorm);
+		}
+		List<UUID> candidateIds = candidates.stream().map(DemandeAdministrativeRh::getId).toList();
+		Set<UUID> idsDecidesParMoi = workflowHistoryRepository.findDemandeIdsAvecDecisionActeur(
+				candidateIds, DECISIONS_RO, identitesActeur(moi));
+		List<DemandeAdministrativeRh> filtrees = candidates.stream()
+				.filter(d -> {
+					boolean estValideurAttendu = d.getValideurAttendu() != null
+							&& d.getValideurAttendu().getId().equals(moi.getId());
+					boolean aDecideRo = idsDecidesParMoi.contains(d.getId());
+					boolean estMoteurEquipe = estModeMoteur(d);
+					return estValideurAttendu || aDecideRo || estMoteurEquipe;
+				})
+				.filter(d -> correspondPeriode(d, du, au))
+				.toList();
+		long totalElements = filtrees.size();
+		int totalPages = totalElements == 0 ? 0 : (int) Math.ceil((double) totalElements / sizeNorm);
+		int from = pageNorm * sizeNorm;
+		List<DemandeAdministrativeRh> tranche = from >= filtrees.size()
+				? List.of()
+				: filtrees.subList(from, Math.min(from + sizeNorm, filtrees.size()));
+		List<DemandeAdministrativeRhResponse> reponses = tranche.isEmpty() ? List.of() : versReponses(tranche);
+		return new PageReferentielResponse<>(reponses, totalElements, totalPages, pageNorm, sizeNorm);
+	}
+
 	@Transactional(readOnly = true)
 	public List<DemandeAdministrativeRhResponse> listerToutPourRh(
 			TypeDemandeAdministrativeRh type, LocalDate couvreJour,
@@ -285,12 +352,7 @@ public class DemandeAdministrativeRhService {
 	public DemandeAdministrativeRhResponse obtenir(UUID id, Jwt jwt, boolean rh) {
 		DemandeAdministrativeRh d = charger(id);
 		if (!rh) {
-			Collaborateur c = collaborateurConnecteService.exigerCollaborateur(jwt);
-			boolean valideurAttendu = d.getValideurAttendu() != null && d.getValideurAttendu().getId().equals(c.getId());
-			if (!d.getDemandeur().getId().equals(c.getId()) && !valideurAttendu) {
-				// SCRUM-25 : demande d'un autre collaborateur = refus de droits (403), pas une donnée invalide
-				throw new AccessDeniedException("Accès refusé.");
-			}
+			verifierDroitConsultation(d, jwt);
 		}
 		DemandeAdministrativeRhResponse r = toResponse(d);
 		champsDecideurSolde.annoter(d, r);
@@ -301,11 +363,7 @@ public class DemandeAdministrativeRhService {
 	public DemandeAdministrativeSuiviResponse suivi(UUID id, Jwt jwt, boolean rh) {
 		DemandeAdministrativeRh d = charger(id);
 		if (!rh) {
-			Collaborateur c = collaborateurConnecteService.exigerCollaborateur(jwt);
-			if (!d.getDemandeur().getId().equals(c.getId())) {
-				// SCRUM-25 : demande d'un autre collaborateur = refus de droits (403), pas une donnée invalide
-				throw new AccessDeniedException("Accès refusé.");
-			}
+			verifierDroitConsultation(d, jwt);
 		}
 		if (estModeMoteur(d)) {
 			return suiviMoteur(d);
@@ -979,15 +1037,66 @@ public class DemandeAdministrativeRhService {
 	public List<DemandeAdminWorkflowHistoryResponse> obtenirHistorique(UUID id, Jwt jwt, boolean rh) {
 		DemandeAdministrativeRh d = charger(id);
 		if (!rh) {
-			Collaborateur c = collaborateurConnecteService.exigerCollaborateur(jwt);
-			if (!d.getDemandeur().getId().equals(c.getId())) {
-				// SCRUM-25 : demande d'un autre collaborateur = refus de droits (403), pas une donnée invalide
-				throw new AccessDeniedException("Accès refusé.");
-			}
+			verifierDroitConsultation(d, jwt);
 		}
 		return workflowHistoryRepository.findByDemandeAdministrativeIdOrderByDateActionAsc(id).stream()
 				.map(this::toWorkflowHistoryResponse)
 				.collect(Collectors.toList());
+	}
+
+	private void verifierDroitConsultation(DemandeAdministrativeRh d, Jwt jwt) {
+		Collaborateur appelant = collaborateurConnecteService.exigerCollaborateur(jwt);
+		if (peutConsulterDemande(d, appelant)) {
+			return;
+		}
+		throw new AccessDeniedException("Accès refusé.");
+	}
+
+	boolean peutConsulterDemande(DemandeAdministrativeRh d, Collaborateur appelant) {
+		if (d.getDemandeur() != null && d.getDemandeur().getId().equals(appelant.getId())) {
+			return true;
+		}
+		if (d.getValideurAttendu() != null && d.getValideurAttendu().getId().equals(appelant.getId())) {
+			return true;
+		}
+		if (workflowHistoryRepository.existsByDemandeAdministrativeIdAndActionInAndActeurIdentifiantIn(
+				d.getId(), DECISIONS_RO, identitesActeur(appelant))) {
+			return true;
+		}
+		if (!SuperieurHierarchieRules.estActif(appelant) || d.getDemandeur() == null) {
+			return false;
+		}
+		Collaborateur demandeurDetail = collaborateurRepository.findDetailById(d.getDemandeur().getId()).orElse(null);
+		if (demandeurDetail == null || !SuperieurHierarchieRules.estActif(demandeurDetail)) {
+			return false;
+		}
+		Collaborateur valideurLive = SuperieurHierarchieRules.resoudreValideurM01(demandeurDetail);
+		return valideurLive != null && valideurLive.getId().equals(appelant.getId());
+	}
+
+	private static Set<UUID> identitesActeur(Collaborateur c) {
+		Set<UUID> ids = new HashSet<>();
+		ids.add(c.getId());
+		if (c.getCompteUtilisateurId() != null) {
+			ids.add(c.getCompteUtilisateurId());
+		}
+		return ids;
+	}
+
+	private static boolean correspondPeriode(DemandeAdministrativeRh d, LocalDate du, LocalDate au) {
+		if (du == null && au == null) {
+			return true;
+		}
+		if (d.getPeriodeDebut() != null && d.getPeriodeFin() != null) {
+			return (du == null || !d.getPeriodeFin().isBefore(du))
+					&& (au == null || !d.getPeriodeDebut().isAfter(au));
+		}
+		if (d.getCreeLe() == null) {
+			return false;
+		}
+		LocalDate jourCreation = d.getCreeLe().atZone(FormatJours.TUNIS).toLocalDate();
+		return (du == null || !jourCreation.isBefore(du))
+				&& (au == null || !jourCreation.isAfter(au));
 	}
 
 	private void enregistrerWorkflow(DemandeAdministrativeRh demande, ActionWorkflowAdministratif action,

@@ -22,6 +22,7 @@ export type DelegationsTableauProps = {
   catalogue: Pick<CatalogueWorkflow, 'types'> | null;
   lectureSeule: boolean;
   mode?: ModeDelegationsTableau;
+  liensBackoffice?: boolean;
   aujourdhui?: string;
   onAnnuler?: (d: DelegationAdmin) => void;
 };
@@ -30,13 +31,14 @@ export type DelegationsTableauProps = {
 export async function confirmerAnnulationDelegation(
   confirm: ReturnType<typeof useConfirm>,
   d: DelegationAdmin,
+  annulerFn: (id: string) => Promise<void> = annulerDelegationAdmin,
 ): Promise<boolean> {
   return confirm({
     title: 'Annuler cette délégation ?',
     message: `La délégation de ${d.delegant_nom} vers ${d.delegue_nom} (${formatPeriode(d.du, d.au)}) sera annulée et retirée des tâches ouvertes concernées.`,
     confirmLabel: 'Annuler la délégation',
     danger: true,
-    envoyer: () => executerPourConfirmation(() => annulerDelegationAdmin(d.id)),
+    envoyer: () => executerPourConfirmation(() => annulerFn(d.id)),
   });
 }
 
@@ -46,6 +48,7 @@ export default function DelegationsTableau({
   catalogue,
   lectureSeule,
   mode = 'ADMIN',
+  liensBackoffice = true,
   aujourdhui,
   onAnnuler,
 }: DelegationsTableauProps) {
@@ -75,12 +78,20 @@ export default function DelegationsTableau({
               <tr key={d.id}>
                 {afficherDelegant ? (
                   <td>
-                    <DetailLink type="collaborateur" id={d.delegant_id} libelle={d.delegant_nom} />
+                    {liensBackoffice ? (
+                      <DetailLink type="collaborateur" id={d.delegant_id} libelle={d.delegant_nom} />
+                    ) : (
+                      d.delegant_nom
+                    )}
                   </td>
                 ) : null}
                 {afficherDelegue ? (
                   <td>
-                    <DetailLink type="collaborateur" id={d.delegue_id} libelle={d.delegue_nom} />
+                    {liensBackoffice ? (
+                      <DetailLink type="collaborateur" id={d.delegue_id} libelle={d.delegue_nom} />
+                    ) : (
+                      d.delegue_nom
+                    )}
                   </td>
                 ) : null}
                 <td>{formatPeriode(d.du, d.au)}</td>
