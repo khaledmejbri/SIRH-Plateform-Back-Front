@@ -30,6 +30,9 @@ class Referentiel {
   static const statutEvaluation = 'STATUT_EVALUATION';
   static const echelleEtoiles = 'ECHELLE_ETOILES';
   static const appreciation = 'APPRECIATION';
+  static const statutPointage = 'STATUT_POINTAGE';
+  static const statutHeuresSup = 'STATUT_HEURES_SUP';
+  static const statutDemandeManuelle = 'STATUT_DEMANDE_MANUELLE';
 }
 
 /// Une valeur d'un référentiel paramétré, telle que reçue de l'API (snake_case).
@@ -332,6 +335,17 @@ class Libelles {
   };
 
   static String etatTempsTravail(String? code) => _fixe(_etatsTempsTravail, code);
+
+  // ---------------------------------------------------------------- Présence (M09)
+
+  static String? statutPointageOptionnel(String? code) =>
+      valeur(Referentiel.statutPointage, code)?.libelle;
+
+  static String? statutHeuresSupOptionnel(String? code) =>
+      valeur(Referentiel.statutHeuresSup, code)?.libelle;
+
+  static String? statutDemandeManuelleOptionnel(String? code) =>
+      valeur(Referentiel.statutDemandeManuelle, code)?.libelle;
 
   // ---------------------------------------------------------------- Rôles (D-H06, R7)
 

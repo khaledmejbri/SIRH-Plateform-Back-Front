@@ -259,7 +259,7 @@ describe('Rendu des composants Export Excel Temps de travail', () => {
         </DetailProvider>
       </MemoryRouter>,
     );
-    expect(html).toContain('Export Excel Pointage (cycle du 27 au 26)');
+    expect(html).toContain('Export Excel Pointage (mois civil)');
     expect(html).toContain('Mois de pointage *');
     expect(html).toContain('Collaborateurs à exporter (min. 1) *');
     expect(html).toContain('Exporter Excel (.xlsx)');

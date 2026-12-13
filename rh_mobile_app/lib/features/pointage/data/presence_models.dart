@@ -385,6 +385,8 @@ class DemandeManuelle {
   String get statutLibelle {
     final l = statutLibelleServeur;
     if (l != null && !Libelles.ressembleAUnCode(l)) return l;
+    final libelleParam = Libelles.statutDemandeManuelleOptionnel(statut);
+    if (libelleParam != null) return libelleParam;
     return switch (statut) {
       'EN_ATTENTE' => 'En attente',
       'EN_COURS' => 'En cours de validation',
@@ -523,6 +525,8 @@ class PointageEquipeItem {
   String get statutAffiche {
     final l = statutLibelle?.trim();
     if (l != null && l.isNotEmpty && !Libelles.ressembleAUnCode(l)) return l;
+    final libelleParam = Libelles.statutPointageOptionnel(statut);
+    if (libelleParam != null) return libelleParam;
     if (statut == PointageStatut.valide) return 'Validé';
     if (statut == PointageStatut.valideManuel) return 'Validé manuellement';
     if (estRejet) return 'Refusé';

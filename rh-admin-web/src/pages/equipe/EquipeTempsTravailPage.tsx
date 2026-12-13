@@ -350,7 +350,7 @@ export default function EquipeTempsTravailPage({
 
       <div className="panel">
         <section
-          aria-label="Export Excel Équipe (cycle du 27 au 26)"
+          aria-label="Export Excel Pointage Équipe (mois civil)"
           style={{
             border: '1px solid var(--color-border, #d8dee9)',
             borderRadius: 8,
@@ -360,7 +360,7 @@ export default function EquipeTempsTravailPage({
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-            <h2 style={{ margin: 0, fontSize: '1rem' }}>Export Excel Pointage Équipe (cycle du 27 au 26)</h2>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>Export Excel Pointage Équipe (mois civil)</h2>
             {cycleExport ? (
               <span className="muted small">
                 Cycle : {formatPeriode(cycleExport.du, cycleExport.au)}
@@ -368,7 +368,7 @@ export default function EquipeTempsTravailPage({
             ) : null}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(220px, 280px) 1fr auto', gap: 16, alignItems: 'start' }}>
+          <div className="temps-travail-export-grid">
             <div>
               <ChampMois
                 id="eq-export-mois"

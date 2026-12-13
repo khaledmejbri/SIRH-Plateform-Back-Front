@@ -45,7 +45,6 @@ import java.util.UUID;
  */
 @RestController
 @RequestMapping("/api/rh/v1/mobile/evaluations")
-@CrossOrigin(origins = "*", maxAge = 3600)
 @PreAuthorize(EvaluationSecurityExpressions.MOBILE_USER)
 public class EvaluationMobileController {
 

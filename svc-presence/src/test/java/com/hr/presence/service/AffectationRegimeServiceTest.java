@@ -150,14 +150,59 @@ class AffectationRegimeServiceTest {
 					assertThat(e.getCode()).isEqualTo("HORS_PERIMETRE");
 				});
 
-		// Cycle courant au 10/11/2026 commence le 27/10/2026 -> 26/10/2026 est refusé pour RO
+		// Cycle courant au 10/11/2026 commence le 01/11/2026 (D-P36) -> 31/10/2026 est refusé pour RO
 		AffecterRegimeRequest reqAncienne = new AffecterRegimeRequest(
-				r55.getId(), LocalDate.of(2026, 10, 26), null, false, null);
+				r55.getId(), LocalDate.of(2026, 10, 31), null, false, null);
 		assertThatThrownBy(() -> service.affecter(collabDansEquipe, reqAncienne))
 				.isInstanceOfSatisfying(PresenceMetierException.class, e -> {
 					assertThat(e.getHttpStatus()).isEqualTo(422);
 					assertThat(e.getCode()).isEqualTo("DATE_HORS_CYCLE_RO");
 				});
+	}
+
+	@Test
+	void debutCycleCourant_suitMoisCivil_etValideMiMoisEtFinDeMois() {
+		assertThat(AffectationRegimeService.debutCycleCourant(LocalDate.of(2026, 12, 13)))
+				.isEqualTo(LocalDate.of(2026, 12, 1));
+		assertThat(AffectationRegimeService.debutCycleCourant(LocalDate.of(2026, 12, 28)))
+				.isEqualTo(LocalDate.of(2026, 12, 1));
+
+		Clock clockMiMois = Clock.fixed(Instant.parse("2026-12-13T10:00:00Z"), ClockConfig.ZONE_TUNIS);
+		AffectationRegimeService serviceMiMois = new AffectationRegimeService(
+				affectationRepository, regimeRepository, auditRepository, referentielClient,
+				accessService, jdbcTemplate, txManager, new ObjectMapper(), clockMiMois);
+
+		when(affectationRepository.findByCollaborateurIdOrderByDateDebutAsc(collabDansEquipe))
+				.thenReturn(List.of());
+		when(affectationRepository.saveAndFlush(any())).thenAnswer(inv -> {
+			PresenceCollaborateurRegime a = inv.getArgument(0);
+			if (a.getId() == null) {
+				a.setId(UUID.randomUUID());
+			}
+			return a;
+		});
+
+		// 30/11 rejeté au 13/12
+		assertThatThrownBy(() -> serviceMiMois.affecter(collabDansEquipe,
+				new AffecterRegimeRequest(r55.getId(), LocalDate.of(2026, 11, 30), null, false, null)))
+				.isInstanceOfSatisfying(PresenceMetierException.class, e -> {
+					assertThat(e.getHttpStatus()).isEqualTo(422);
+					assertThat(e.getCode()).isEqualTo("DATE_HORS_CYCLE_RO");
+				});
+
+		// 01/12 autorisé au 13/12
+		var okMiMois = serviceMiMois.affecter(collabDansEquipe,
+				new AffecterRegimeRequest(r55.getId(), LocalDate.of(2026, 12, 1), null, false, null));
+		assertThat(okMiMois.dateDebut()).isEqualTo(LocalDate.of(2026, 12, 1));
+
+		// 01/12 autorisé au 28/12 (fin de mois)
+		Clock clockFinMois = Clock.fixed(Instant.parse("2026-12-28T10:00:00Z"), ClockConfig.ZONE_TUNIS);
+		AffectationRegimeService serviceFinMois = new AffectationRegimeService(
+				affectationRepository, regimeRepository, auditRepository, referentielClient,
+				accessService, jdbcTemplate, txManager, new ObjectMapper(), clockFinMois);
+		var okFinMois = serviceFinMois.affecter(collabDansEquipe,
+				new AffecterRegimeRequest(r55.getId(), LocalDate.of(2026, 12, 1), null, false, null));
+		assertThat(okFinMois.dateDebut()).isEqualTo(LocalDate.of(2026, 12, 1));
 	}
 
 	@Test

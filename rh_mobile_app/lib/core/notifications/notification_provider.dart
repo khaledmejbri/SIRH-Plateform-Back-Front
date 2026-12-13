@@ -141,8 +141,6 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
         wsHeaders['Authorization'] = 'Bearer $token';
       }
 
-      debugPrint('[STOMP] STOMP headers: $stompHeaders');
-
       _client = StompClient(
         config: StompConfig(
           url: wsUrl,
@@ -212,6 +210,14 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
           beforeConnect: () async {
             debugPrint('[STOMP] 🔄 Before connect - preparing connection...');
             debugPrint('[STOMP] Target URL: $wsUrl');
+            final latestToken = await _storage.readAccessToken();
+            if (latestToken != null && latestToken.isNotEmpty) {
+              stompHeaders['Authorization'] = 'Bearer $latestToken';
+              wsHeaders['Authorization'] = 'Bearer $latestToken';
+            } else {
+              stompHeaders.remove('Authorization');
+              wsHeaders.remove('Authorization');
+            }
           },
           onDebugMessage: (String message) {
             // Only log important debug messages to avoid spam

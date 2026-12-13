@@ -61,7 +61,7 @@ function ErreursChamp({ erreurs }: { erreurs: ErreurDefinition[] }) {
   );
 }
 
-/** Panneau de configuration des notifications dynamiques de pointage au responsable (RO). */
+/** Panneau de configuration des notifications dynamiques de pointage au responsable. */
 export default function PanneauNotificationsPointage({
   valeur,
   sites,
@@ -124,7 +124,7 @@ export default function PanneauNotificationsPointage({
       <div>
         <h3 style={{ margin: '0 0 4px 0' }}>Notifications dynamiques de pointage</h3>
         <p className="muted small" style={{ margin: 0 }}>
-          Définissez si le responsable hiérarchique direct (RO) est notifié lorsqu’un collaborateur de son équipe
+          Définissez si le responsable hiérarchique direct est notifié lorsqu’un collaborateur de son équipe
           effectue un pointage valide.
         </p>
       </div>
@@ -150,12 +150,12 @@ export default function PanneauNotificationsPointage({
             disabled={disabled}
             onChange={(e) => onChange({ ...nd, notifier_ro: e.target.checked })}
           />
-          <span>Notifier le responsable (RO) à chaque pointage</span>
+          <span>Notifier le responsable à chaque pointage</span>
         </label>
         <p className="muted small" style={{ margin: '6px 0 0 24px' }}>
           {nd.notifier_ro
-            ? 'Activé : chaque pointage valide correspondant aux critères ci-dessous enverra une notification au RO du collaborateur.'
-            : 'Désactivé : aucune notification au RO ne sera envoyée tant que cette case reste décochée.'}
+            ? 'Activé : chaque pointage valide correspondant aux critères ci-dessous enverra une notification au responsable du collaborateur.'
+            : 'Désactivé : aucune notification au responsable ne sera envoyée tant que cette case reste décochée.'}
         </p>
         <ErreursChamp erreurs={erreursNotifierRo} />
       </div>

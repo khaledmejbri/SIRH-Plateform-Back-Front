@@ -83,8 +83,10 @@ public class EvaluationTemplateService {
 
     @Transactional(readOnly = true)
     public List<EvaluationTemplate> listerTemplates(boolean uniquementReutilisables) {
-        // For backward compatibility, return all active templates
-        return templateRepository.findAllByActifTrue();
+        if (uniquementReutilisables) {
+            return templateRepository.findByReutilisableTrueAndActifTrueOrderByNameAsc();
+        }
+        return templateRepository.findByActifTrueOrderByNameAsc();
     }
 
     @Transactional(readOnly = true)

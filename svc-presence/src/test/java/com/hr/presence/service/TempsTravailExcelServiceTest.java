@@ -194,10 +194,10 @@ class TempsTravailExcelServiceTest {
 			Sheet sheet = wb.getSheet("Pointage 10-2026");
 			assertThat(sheet).isNotNull();
 
-			// Ligne 0 : Titre Pointage 10-2026 + AF1 (col 31) = 190
+			// Ligne 0 : Titre Pointage 10-2026 (sans constante orpheline AF1=190)
 			Row r0 = sheet.getRow(0);
 			assertThat(r0.getCell(0).getStringCellValue()).isEqualTo("Pointage 10-2026");
-			assertThat(r0.getCell(31).getNumericCellValue()).isEqualTo(190.0);
+			assertThat(r0.getCell(31).getStringCellValue()).isEmpty();
 
 			// Ligne 1 : AO2 (col 40) = 208, AS2 (col 44) = 208
 			Row r1 = sheet.getRow(1);
@@ -216,7 +216,7 @@ class TempsTravailExcelServiceTest {
 					"11", "12", "13", "14", "15", "16", "17", "18", "19", "20",
 					"21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
 					"JOUR TRAVAILLE", "TOTAL HN", "HN/SEMAINE", "Absence", "HS 175%", "JF",
-					"Observation", "Heure au dela de 208", "Heure 100%");
+					"Observation", "Heures au-delà du plafond", "Heure 100%");
 
 			// Colonne 9 = 04/10/2026 (Dimanche) -> fond jaune #FFFF00 sur l'en-tête
 			XSSFCellStyle styleDimanche = (XSSFCellStyle) r2.getCell(9).getCellStyle();

@@ -189,7 +189,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/demandes-admin/conge/nouveau', builder: (_, __) => const DemandeCongeCreateScreen()),
       GoRoute(path: '/demandes-admin/autorisation/nouveau', builder: (_, __) => const DemandeAutorisationSortieCreateScreen()),
       GoRoute(path: '/demandes-admin/mission/nouveau', builder: (_, __) => const DemandeOrdreMissionCreateScreen()),
-      GoRoute(path: '/demandes-admin/ro/validation', builder: (_, __) => const RoValidationScreen()),
       GoRoute(
         path: '/demandes-admin/:id',
         builder: (c, s) => DemandeAdminDetailScreen(id: s.pathParameters['id']!),

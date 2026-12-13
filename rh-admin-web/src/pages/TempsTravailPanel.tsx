@@ -336,7 +336,7 @@ export default function TempsTravailPanel() {
   return (
     <div className="panel">
       <section
-        aria-label="Export Excel Pointage (cycle du 27 au 26)"
+        aria-label="Export Excel Pointage (mois civil)"
         style={{
           border: '1px solid var(--color-border, #d8dee9)',
           borderRadius: 8,
@@ -346,7 +346,7 @@ export default function TempsTravailPanel() {
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-          <h3 style={{ margin: 0, fontSize: '1rem' }}>Export Excel Pointage (cycle du 27 au 26)</h3>
+          <h3 style={{ margin: 0, fontSize: '1rem' }}>Export Excel Pointage (mois civil)</h3>
           {cycleExport ? (
             <span className="muted small">
               Cycle : {formatPeriode(cycleExport.du, cycleExport.au)}
@@ -354,7 +354,7 @@ export default function TempsTravailPanel() {
           ) : null}
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(220px, 280px) 1fr auto', gap: 16, alignItems: 'start' }}>
+        <div className="temps-travail-export-grid">
           <div>
             <ChampMois
               id="tt-export-mois"

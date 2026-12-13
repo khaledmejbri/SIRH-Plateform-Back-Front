@@ -31,7 +31,6 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.time.Clock;
 import java.time.LocalDate;
-import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -82,12 +81,9 @@ public class AffectationRegimeService {
 		this.estPostgres = detecterPostgres(jdbcTemplate);
 	}
 
-	/** Début du cycle mensuel courant (27/M-1 si jour <= 26, sinon 27/M). */
+	/** Début du cycle mensuel courant (1er du mois civil, D-P36). */
 	public static LocalDate debutCycleCourant(LocalDate aujourdhui) {
-		if (aujourdhui.getDayOfMonth() <= 26) {
-			return YearMonth.from(aujourdhui).minusMonths(1).atDay(27);
-		}
-		return YearMonth.from(aujourdhui).atDay(27);
+		return aujourdhui.withDayOfMonth(1);
 	}
 
 	public HistoriqueRegimeCollaborateurResponse consulterHistorique(UUID collaborateurId) {

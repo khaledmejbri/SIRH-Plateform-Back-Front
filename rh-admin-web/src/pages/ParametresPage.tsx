@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   getDescripteurs,
@@ -129,6 +129,12 @@ export default function ParametresPage() {
 
   const toutes = groupes.flatMap((g) => g.entrees);
   const choisie = toutes.find((e) => e.cle === params.get('element')) ?? toutes[0];
+  const panneauRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    panneauRef.current?.scrollTo?.(0, 0);
+  }, [choisie?.cle]);
 
   function choisir(cle: string) {
     setParams((p) => {
@@ -197,7 +203,7 @@ export default function ParametresPage() {
                 </div>
               ))}
             </nav>
-            <div>
+            <div ref={panneauRef} style={{ minWidth: 0 }}>
               {choisie?.genre === 'ref' ? (
                 <ReferentielPanel
                   key={choisie.cle}

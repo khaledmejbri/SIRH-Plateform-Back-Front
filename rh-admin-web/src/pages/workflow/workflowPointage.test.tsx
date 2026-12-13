@@ -257,8 +257,8 @@ describe('PanneauNotificationsPointage', () => {
       />,
     );
 
-    expect(html).toContain('Notifier le responsable (RO) à chaque pointage');
-    expect(html).toContain('Désactivé : aucune notification au RO');
+    expect(html).toContain('Notifier le responsable à chaque pointage');
+    expect(html).toContain('Désactivé : aucune notification au responsable');
     expect(html).toContain('Toute la société');
     expect(html).toContain('Sites sélectionnés');
     expect(html).toContain('Entrée');
@@ -413,7 +413,7 @@ describe('WorkflowEditeurPage — POINTAGE, DIRECTION et non-régression CONGE',
     );
 
     expect(html).toContain('Notifications dynamiques de pointage');
-    expect(html).toContain('Notifier le responsable (RO) à chaque pointage');
+    expect(html).toContain('Notifier le responsable à chaque pointage');
     expect(html).toContain('Circuit standard');
     expect(html).toContain('Passer en Circuit paramétré');
     expect(html).toContain('Enregistrer');

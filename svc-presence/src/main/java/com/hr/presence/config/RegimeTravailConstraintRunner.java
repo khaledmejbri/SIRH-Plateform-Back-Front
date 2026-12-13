@@ -26,9 +26,8 @@ public class RegimeTravailConstraintRunner implements ApplicationRunner {
 
 	@Override
 	public void run(ApplicationArguments args) {
+		// Nettoyage d'une contrainte dupliquée (Hibernate ddl-auto=update pose déjà presence_regime_travail_mode_calcul_check)
 		executer("ALTER TABLE presence_regime_travail DROP CONSTRAINT IF EXISTS presence_regime_mode_calcul_check");
-		executer("ALTER TABLE presence_regime_travail ADD CONSTRAINT presence_regime_mode_calcul_check "
-				+ "CHECK (mode_calcul IN ('HEBDOMADAIRE', 'FORFAIT_JOURS'))");
 
 		executer("ALTER TABLE presence_regime_travail DROP CONSTRAINT IF EXISTS presence_regime_coherence_mode_check");
 		executer("ALTER TABLE presence_regime_travail ADD CONSTRAINT presence_regime_coherence_mode_check "

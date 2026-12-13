@@ -12,15 +12,19 @@ abstract final class StatutHeuresSup {
   static const annulee = 'ANNULEE';
   static const expiree = 'EXPIREE';
 
-  static String libelle(String statut) => switch (statut) {
-        enAttente => 'En attente',
-        enCours => 'En cours de validation',
-        validee => 'Validée',
-        refusee => 'Refusée',
-        annulee => 'Annulée',
-        expiree => 'Expirée',
-        _ => Libelles.valeurNonReconnue,
-      };
+  static String libelle(String statut) {
+    final libelleParam = Libelles.statutHeuresSupOptionnel(statut);
+    if (libelleParam != null) return libelleParam;
+    return switch (statut) {
+      enAttente => 'En attente',
+      enCours => 'En cours de validation',
+      validee => 'Validée',
+      refusee => 'Refusée',
+      annulee => 'Annulée',
+      expiree => 'Expirée',
+      _ => Libelles.valeurNonReconnue,
+    };
+  }
 }
 
 /// Collaborateur que le demandeur peut choisir (périmètre D-H03).

@@ -37,7 +37,6 @@ import java.util.UUID;
  */
 @RestController
 @RequestMapping("/api/rh/v1/admin/evaluations")
-@CrossOrigin(origins = "*", maxAge = 3600)
 @PreAuthorize(EvaluationSecurityExpressions.BACKOFFICE_LECTURE)
 public class EvaluationAdminController {
 

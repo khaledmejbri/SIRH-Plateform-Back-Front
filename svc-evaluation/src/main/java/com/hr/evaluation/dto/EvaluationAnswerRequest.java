@@ -1,7 +1,8 @@
 package com.hr.evaluation.dto;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 
 /**
  * Request DTO for submitting a general evaluation answer.
@@ -14,6 +15,8 @@ public class EvaluationAnswerRequest {
     @NotBlank(message = "La réponse est obligatoire")
     private String reponse;
 
+    @Min(value = 1, message = "La note doit être comprise entre 1 et 5")
+    @Max(value = 5, message = "La note doit être comprise entre 1 et 5")
     private Integer note;
     private String commentaire;
 

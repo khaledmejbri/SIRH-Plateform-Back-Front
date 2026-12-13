@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:rh_mobile_app/core/libelles/libelles.dart';
+import 'package:rh_mobile_app/features/heures_sup/data/heures_sup_models.dart';
 import 'package:rh_mobile_app/features/pointage/data/presence_errors.dart';
 import 'package:rh_mobile_app/features/pointage/data/presence_models.dart';
 
@@ -238,6 +240,56 @@ void main() {
       expect(
         messageParCodeErreur('RECHERCHE_TROP_LONGUE'),
         'La recherche ne peut pas dépasser 100 caractères.',
+      );
+    });
+  });
+
+  group('Libelles présence (SIRH-BUG-011)', () {
+    tearDown(Libelles.reinitialiser);
+
+    test('utilise les référentiels Libelles quand chargés, sinon repli sûr', () {
+      expect(StatutHeuresSup.libelle('EN_ATTENTE'), 'En attente');
+      expect(
+        const DemandeManuelle(id: 'd1', statut: 'VALIDEE', type: 'ENTREE').statutLibelle,
+        'Validée',
+      );
+      expect(
+        const PointageEquipeItem(
+          id: 'p1',
+          collaborateurId: 'c1',
+          collaborateurNom: 'Test',
+          type: 'ENTREE',
+          statut: 'VALIDE',
+        ).statutAffiche,
+        'Validé',
+      );
+
+      Libelles.charger({
+        Referentiel.statutPointage: const [
+          ParametreValeur(code: 'VALIDE', libelle: 'Pointage confirmé'),
+        ],
+        Referentiel.statutDemandeManuelle: const [
+          ParametreValeur(code: 'VALIDEE', libelle: 'Régularisation acceptée'),
+        ],
+        Referentiel.statutHeuresSup: const [
+          ParametreValeur(code: 'EN_ATTENTE', libelle: 'À approuver'),
+        ],
+      });
+
+      expect(StatutHeuresSup.libelle('EN_ATTENTE'), 'À approuver');
+      expect(
+        const DemandeManuelle(id: 'd1', statut: 'VALIDEE', type: 'ENTREE').statutLibelle,
+        'Régularisation acceptée',
+      );
+      expect(
+        const PointageEquipeItem(
+          id: 'p1',
+          collaborateurId: 'c1',
+          collaborateurNom: 'Test',
+          type: 'ENTREE',
+          statut: 'VALIDE',
+        ).statutAffiche,
+        'Pointage confirmé',
       );
     });
   });

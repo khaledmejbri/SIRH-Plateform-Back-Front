@@ -109,6 +109,26 @@ class PresenceParametresAdminServiceTest {
 	}
 
 	@Test
+	void delaiDemandeSuperieurOuEgalDelaiDecision_400() {
+		ligne.setDelaiDecisionManuelMinutes(240);
+		assertThatThrownBy(() -> service.modifierReglage("delai_demande_manuel_minutes", 240, 0L))
+				.isInstanceOfSatisfying(PresenceMetierException.class, e -> {
+					assertThat(e.getHttpStatus()).isEqualTo(400);
+					assertThat(e.getCode()).isEqualTo("REGLAGE_HORS_BORNES");
+				});
+		verify(reglagesRepo, never()).saveAndFlush(any());
+
+		ligne.setDelaiDemandeManuelMinutes(300);
+		ligne.setDelaiDecisionManuelMinutes(1440);
+		assertThatThrownBy(() -> service.modifierReglage("delai_decision_manuel_minutes", 240, 0L))
+				.isInstanceOfSatisfying(PresenceMetierException.class, e -> {
+					assertThat(e.getHttpStatus()).isEqualTo(400);
+					assertThat(e.getCode()).isEqualTo("REGLAGE_HORS_BORNES");
+				});
+		verify(reglagesRepo, never()).saveAndFlush(any());
+	}
+
+	@Test
 	void versionPerimee_409() {
 		assertThatThrownBy(() -> service.modifierReglage("delai_grace_retard_minutes", 5, 7L))
 				.isInstanceOfSatisfying(PresenceMetierException.class, e -> {

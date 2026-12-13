@@ -12,7 +12,7 @@ workflows:
       cocoapods: default
       vars:
         BUNDLE_ID: tn.agua.rhconnect
-        API_BASE_URL: http://127.0.0.1:8080
+        API_BASE_URL: https://sirh-demo.duckdns.org
     cache:
       cache_paths:
         - $HOME/.pub-cache
@@ -22,6 +22,9 @@ workflows:
         - pull_request
       branch_patterns:
         - pattern: develop_4
+          include: true
+          source: true
+        - pattern: delivery
           include: true
           source: true
       cancel_previous_builds: true
@@ -62,7 +65,7 @@ workflows:
         bundle_identifier: tn.agua.rhconnect
       vars:
         BUNDLE_ID: tn.agua.rhconnect
-        API_BASE_URL: http://127.0.0.1:8080
+        API_BASE_URL: https://sirh-demo.duckdns.org
     scripts:
       - name: Set up code signing
         script: xcode-project use-profiles
@@ -92,17 +95,55 @@ workflows:
     environment:
       flutter: 3.29.2
       java: 17
+      vars:
+        API_BASE_URL: https://sirh-demo.duckdns.org
     scripts:
       - name: Set up local.properties
         script: |
           echo "flutter.sdk=$HOME/programs/flutter" > "$CM_BUILD_DIR/android/local.properties"
       - name: Get Flutter packages
         script: flutter pub get
+      - name: Analyze
+        script: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Unit tests
         script: flutter test
       - name: Build APK
         script: |
           flutter build apk --release \
+            --obfuscate --split-debug-info=build/symboles \
+            --dart-define="API_BASE_URL=$API_BASE_URL" \
             --dart-define=SERVEUR_EDITABLE=true
     artifacts:
       - build/**/outputs/**/*.apk
+      - build/symboles/*
+
+  rh-connect-android-prod:
+    name: RH Connect Android (production)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: 3.29.2
+      java: 17
+      vars:
+        API_BASE_URL: https://sirh-demo.duckdns.org
+        REQUIRE_RELEASE_SIGNING: "true"
+        MODELE_FACIAL_OBLIGATOIRE: "true"
+    scripts:
+      - name: Set up local.properties
+        script: |
+          echo "flutter.sdk=$HOME/programs/flutter" > "$CM_BUILD_DIR/android/local.properties"
+      - name: Get Flutter packages
+        script: flutter pub get
+      - name: Analyze
+        script: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Unit tests
+        script: flutter test
+      - name: Build APK (prod)
+        script: |
+          flutter build apk --release \
+            --obfuscate --split-debug-info=build/symboles \
+            --dart-define="API_BASE_URL=$API_BASE_URL" \
+            --dart-define=SERVEUR_EDITABLE=false
+    artifacts:
+      - build/**/outputs/**/*.apk
+      - build/symboles/*

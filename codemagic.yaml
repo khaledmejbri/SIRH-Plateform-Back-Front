@@ -28,8 +28,8 @@ workflows:
       cocoapods: default
       vars:
         BUNDLE_ID: tn.agua.rhconnect
-        # Tunnel Cloudflare courant (change à chaque redémarrage : modifiable dans l'app grâce à SERVEUR_EDITABLE)
-        API_BASE_URL: https://possible-interactions-rubber-doctors.trycloudflare.com
+        # Adresse du serveur de démonstration (modifiable dans l'app grâce à SERVEUR_EDITABLE)
+        API_BASE_URL: https://sirh-demo.duckdns.org
     cache:
       cache_paths:
         - $HOME/.pub-cache
@@ -215,6 +215,62 @@ workflows:
             --obfuscate --split-debug-info=build/symboles \
             --dart-define="API_BASE_URL=$API_BASE_URL" \
             --dart-define=SERVEUR_EDITABLE=true
+    artifacts:
+      - $CM_BUILD_DIR/rh_mobile_app/build/**/outputs/**/*.apk
+      - $CM_BUILD_DIR/rh_mobile_app/build/symboles/*
+
+  rh-connect-android-prod:
+    name: RH Connect Android (production)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    working_directory: rh_mobile_app
+    environment:
+      flutter: 3.29.2
+      java: 17
+      vars:
+        # À surcharger dans Codemagic avec l'URL HTTPS de production et les variables keystore (CM_KEYSTORE_*).
+        API_BASE_URL: https://sirh-demo.duckdns.org
+        REQUIRE_RELEASE_SIGNING: "true"
+        MODELE_FACIAL_OBLIGATOIRE: "true"
+    scripts:
+      - name: Set up local.properties
+        script: |
+          echo "flutter.sdk=$HOME/programs/flutter" > "$CM_BUILD_DIR/rh_mobile_app/android/local.properties"
+      - name: Get Flutter packages
+        script: flutter pub get
+      - name: Verifier le modele facial (garde-fou de livraison)
+        script: |
+          MODELE=assets/models/mobilefacenet.tflite
+          SOMME=assets/models/mobilefacenet.sha256
+          if [ ! -f "$MODELE" ]; then
+            if [ "$MODELE_FACIAL_OBLIGATOIRE" = "true" ]; then
+              echo "ERREUR : $MODELE absent alors que MODELE_FACIAL_OBLIGATOIRE=true (voir assets/models/LISEZMOI.md)."
+              exit 1
+            fi
+            echo "AVERTISSEMENT : $MODELE absent : la verification faciale sera indisponible dans ce build."
+            exit 0
+          fi
+          ATTENDU=$(tr -d '[:space:]' < "$SOMME" 2>/dev/null || true)
+          if [ -z "$ATTENDU" ] || [ "$ATTENDU" = "A_RENSEIGNER" ]; then
+            echo "AVERTISSEMENT : somme SHA-256 attendue non renseignee ($SOMME) : modele non verifie."
+            exit 0
+          fi
+          REEL=$(shasum -a 256 "$MODELE" | cut -d' ' -f1)
+          if [ "$REEL" != "$ATTENDU" ]; then
+            echo "ERREUR : SHA-256 du modele ($REEL) differente de la valeur attendue ($ATTENDU)."
+            exit 1
+          fi
+          echo "Modele facial verifie (SHA-256 conforme)."
+      - name: Analyze
+        script: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Unit tests
+        script: flutter test
+      - name: Build APK (prod)
+        script: |
+          flutter build apk --release \
+            --obfuscate --split-debug-info=build/symboles \
+            --dart-define="API_BASE_URL=$API_BASE_URL" \
+            --dart-define=SERVEUR_EDITABLE=false
     artifacts:
       - $CM_BUILD_DIR/rh_mobile_app/build/**/outputs/**/*.apk
       - $CM_BUILD_DIR/rh_mobile_app/build/symboles/*

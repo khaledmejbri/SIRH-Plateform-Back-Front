@@ -3,5 +3,11 @@
 # DOMAINE=:80                    → HTTP simple (test local, ou derrière un Cloudflare Tunnel qui fournit le HTTPS)
 {$DOMAINE} {
 	encode gzip
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
 	reverse_proxy web:80
 }

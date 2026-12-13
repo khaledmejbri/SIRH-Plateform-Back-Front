@@ -71,7 +71,7 @@ public class TempsTravailExcelService {
 	};
 	private static final String[] ENTETES_SYNTHESE = {
 			"JOUR TRAVAILLE", "TOTAL HN", "HN/SEMAINE", "Absence", "HS 175%", "JF",
-			"Observation", "Heure au dela de 208", "Heure 100%"
+			"Observation", "Heures au-delà du plafond", "Heure 100%"
 	};
 
 	private final TempsTravailService tempsTravailService;
@@ -333,7 +333,7 @@ public class TempsTravailExcelService {
 			int colAuDela208 = colSynthDebut + 7;
 			int colHeure100 = colSynthDebut + 8;
 
-			// --- Ligne 0 (index 0) : Titre A1:E1 + 190 en col 31 + dimanches en jaune ---
+			// --- Ligne 0 (index 0) : Titre A1:E1 + dimanches en jaune ---
 			Row row0 = sheet.createRow(0);
 			for (int col = 0; col < nbColonnes; col++) {
 				Cell c = row0.createCell(col);
@@ -345,12 +345,6 @@ public class TempsTravailExcelService {
 			titreCell.setCellValue(nomFeuille);
 			titreCell.setCellStyle(styles.titre);
 			sheet.addMergedRegion(new CellRangeAddress(0, 0, 0, 4));
-
-			Cell cell190 = row0.getCell(31);
-			cell190.setCellValue(190);
-			if (!estDimancheColonne(31, colDebutJours, datesCycle)) {
-				cell190.setCellStyle(styles.referenceNombre);
-			}
 
 			// --- Ligne 1 (index 1) : 208 en colAbsence et colAuDela208 + dimanches en jaune ---
 			Row row1 = sheet.createRow(1);

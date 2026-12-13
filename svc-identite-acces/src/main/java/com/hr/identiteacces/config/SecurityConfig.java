@@ -15,6 +15,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.convert.converter.Converter;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
+import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -47,11 +50,16 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
 
+import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -69,6 +77,24 @@ public class SecurityConfig {
 
 	@Value("${app.internal-api.token}")
 	private String internalApiToken;
+
+	@Value("${app.jwt.rsa-private-key:}")
+	private String rsaPrivateKeyPem;
+
+	@Value("${app.jwt.rsa-public-key:}")
+	private String rsaPublicKeyPem;
+
+	@Value("${app.jwt.rsa-key-id:sirh-rsa-1}")
+	private String rsaKeyId;
+
+	@Value("${app.oauth2.client-secret:{noop}hr-secret-dev}")
+	private String oauth2ClientSecret;
+
+	@Value("${app.oauth2.redirect-uri:http://localhost:8082/login/oauth2/code/hr-client}")
+	private String oauth2RedirectUri;
+
+	@Value("${app.oauth2.post-logout-redirect-uri:http://localhost:8082/}")
+	private String oauth2PostLogoutRedirectUri;
 
 	@Bean
 	@Order(1)
@@ -161,28 +187,43 @@ public class SecurityConfig {
 
 	@Bean
 	public RegisteredClientRepository registeredClientRepository() {
-		RegisteredClient oidcClient = RegisteredClient.withId(UUID.randomUUID().toString())
+		RegisteredClient.Builder builder = RegisteredClient.withId(UUID.randomUUID().toString())
 				.clientId("hr-client")
-				.clientSecret("{noop}hr-secret")
+				.clientSecret(oauth2ClientSecret)
 				.clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
 				.clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_POST)
 				.authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
 				.authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
-				.redirectUri("http://127.0.0.1:8082/login/oauth2/code/hr-client")
-				.redirectUri("http://localhost:8082/login/oauth2/code/hr-client")
-				.postLogoutRedirectUri("http://127.0.0.1:8082/")
 				.scope(OidcScopes.OPENID)
 				.scope(OidcScopes.PROFILE)
 				.scope("read")
 				.scope("write")
-				.clientSettings(ClientSettings.builder().requireAuthorizationConsent(true).build())
-				.build();
+				.clientSettings(ClientSettings.builder().requireAuthorizationConsent(true).build());
 
-		return new InMemoryRegisteredClientRepository(oidcClient);
+		Arrays.stream(oauth2RedirectUri.split(","))
+				.map(String::trim)
+				.filter(s -> !s.isEmpty())
+				.forEach(builder::redirectUri);
+		Arrays.stream(oauth2PostLogoutRedirectUri.split(","))
+				.map(String::trim)
+				.filter(s -> !s.isEmpty())
+				.forEach(builder::postLogoutRedirectUri);
+
+		return new InMemoryRegisteredClientRepository(builder.build());
 	}
 
 	@Bean
-	public JWKSource<SecurityContext> jwkSource() {
+	public JWKSource<SecurityContext> jwkSource(Environment environment) {
+		boolean aCleConfiguree = rsaPublicKeyPem != null && !rsaPublicKeyPem.isBlank()
+				&& rsaPrivateKeyPem != null && !rsaPrivateKeyPem.isBlank();
+		if (aCleConfiguree) {
+			RSAKey rsaKey = chargerCleRsaDepuisPem(rsaPublicKeyPem, rsaPrivateKeyPem, rsaKeyId);
+			return new ImmutableJWKSet<>(new JWKSet(rsaKey));
+		}
+		if (environment != null && environment.acceptsProfiles(Profiles.of("prod"))) {
+			throw new IllegalStateException(
+					"Clés RSA JWT persistantes obligatoires en profil prod (app.jwt.rsa-public-key / app.jwt.rsa-private-key)");
+		}
 		KeyPair keyPair = generateRsaKey();
 		RSAPublicKey publicKey = (RSAPublicKey) keyPair.getPublic();
 		RSAPrivateKey privateKey = (RSAPrivateKey) keyPair.getPrivate();
@@ -190,8 +231,33 @@ public class SecurityConfig {
 				.privateKey(privateKey)
 				.keyID(UUID.randomUUID().toString())
 				.build();
-		JWKSet jwkSet = new JWKSet(rsaKey);
-		return new ImmutableJWKSet<>(jwkSet);
+		return new ImmutableJWKSet<>(new JWKSet(rsaKey));
+	}
+
+	static RSAKey chargerCleRsaDepuisPem(String publicKeyPem, String privateKeyPem, String keyId) {
+		try {
+			KeyFactory keyFactory = KeyFactory.getInstance("RSA");
+			byte[] pubBytes = decoderPem(publicKeyPem, "PUBLIC KEY");
+			byte[] privBytes = decoderPem(privateKeyPem, "PRIVATE KEY");
+			RSAPublicKey publicKey = (RSAPublicKey) keyFactory.generatePublic(new X509EncodedKeySpec(pubBytes));
+			RSAPrivateKey privateKey = (RSAPrivateKey) keyFactory.generatePrivate(new PKCS8EncodedKeySpec(privBytes));
+			String effectiveKid = (keyId != null && !keyId.isBlank()) ? keyId.trim() : "sirh-rsa-1";
+			return new RSAKey.Builder(publicKey)
+					.privateKey(privateKey)
+					.keyID(effectiveKid)
+					.build();
+		} catch (Exception ex) {
+			throw new IllegalStateException("Impossible de charger la paire de clés RSA PEM", ex);
+		}
+	}
+
+	private static byte[] decoderPem(String pem, String label) {
+		String normalise = pem
+				.replace("\\n", "\n")
+				.replace("-----BEGIN " + label + "-----", "")
+				.replace("-----END " + label + "-----", "")
+				.replaceAll("\\s+", "");
+		return Base64.getDecoder().decode(normalise);
 	}
 
 	private static KeyPair generateRsaKey() {

@@ -39,7 +39,8 @@ CODEMAGIC_API = "https://api.codemagic.io"
 CODEMAGIC_APP = os.environ.get("SIRH_CODEMAGIC_APP", "6a7f0915506a25c33389a606")
 SERVICES = ["eureka-server", "gateway", "svc-identite-acces", "svc-referentiel-rh", "svc-evaluation",
             "svc-notification", "svc-presence", "web"]
-BASES = ["authentication_db", "referentiel_rh_db", "evaluation_rh_db", "presence_db", "notification_db"]
+BASES = ["authentication_db", "referentiel_rh_db", "evaluation_rh_db", "presence_db", "notification_db",
+         "workflow_db"]
 CHEMINS_SANTE = ["/api/referentiel/v1/collaborateurs/moi", "/api/rh/v1/admin/evaluations/campaigns",
                  "/api/rh/v1/admin/presence/sites", "/api/rh/v1/notifications/compteur",
                  "/api/rh/v1/demandes-administratives?page=0&size=1"]
@@ -86,8 +87,8 @@ def _masquer(texte: str) -> str:
 
 def _lancer(commande: list[str], delai: int = 120, dossier: Path | None = None) -> tuple[int, str]:
     try:
-        r = subprocess.run(commande, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=delai, cwd=str(dossier or RACINE))
+        r = subprocess.run(commande, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=delai, cwd=str(dossier or RACINE))
         return r.returncode, _masquer((r.stdout or "") + (r.stderr or "")).strip()
     except FileNotFoundError:
         return 127, f"commande introuvable : {commande[0]}"
@@ -174,7 +175,8 @@ def kit_sante(base: str = KIT) -> str:
     mot_de_passe = _mot_de_passe_recette()
     if not mot_de_passe:
         return "Mot de passe de recette introuvable (variable utilisateur DEMO_PW) : demander à l'utilisateur."
-    statut, reponse = _http("POST", base + "/api/auth/signin", {"username": "DRH01", "password": mot_de_passe})
+    statut, reponse = _http("POST", base + "/api/auth/signin",
+                            {"nom_utilisateur": "DRH01", "mot_de_passe": mot_de_passe})
     if statut != 200 or not isinstance(reponse, dict):
         return f"Connexion DRH01 : KO (HTTP {statut}). Services démarrés ? (kit_etat)"
     jeton = reponse.get("jeton_acces") or reponse.get("accessToken") or reponse.get("access_token")
@@ -187,8 +189,13 @@ def kit_sante(base: str = KIT) -> str:
 @mcp.tool()
 def kit_logs(service: str, lignes: int = 80) -> str:
     """Dernières lignes du journal d'un conteneur du kit (ex. svc-referentiel-rh, gateway, web)."""
-    nom = service if service.startswith("sirh-") else f"sirh-{service}-1"
-    code, sortie = _lancer(["docker", "logs", "--tail", str(max(1, min(lignes, 400))), nom], delai=30)
+    cible = service if service.startswith("sirh-") else f"sirh-{service}-1"
+    code_ps, noms = _lancer(["docker", "ps", "-a", "--filter", f"name={service}", "--format", "{{.Names}}"], delai=15)
+    if code_ps == 0 and noms:
+        correspondances = [n.strip() for n in noms.splitlines() if f"sirh-{service}" in n or n.strip() == service]
+        if correspondances:
+            cible = correspondances[0]
+    code, sortie = _lancer(["docker", "logs", "--tail", str(max(1, min(lignes, 400))), cible], delai=30)
     return sortie[-12000:] if sortie else f"(rien, code {code})"
 
 
@@ -340,7 +347,7 @@ def _graphify(*arguments: str) -> str:
 def graphify_query(question: str) -> str:
     """Interroge le graphe de connaissance du code (graphify-out/graph.json) : fichiers et relations utiles à une question.
     À utiliser AVANT tout grep ou lecture de fichier source."""
-    return _graphify("query", question)
+    return _graphify("query", question, "--budget", "15")
 
 
 @mcp.tool()

@@ -1188,6 +1188,34 @@ summary {
   min-width: 260px;
 }
 
+.temps-travail-export-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.temps-travail-export-grid > * {
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
+  .temps-travail-export-grid {
+    grid-template-columns: minmax(220px, 280px) 1fr auto;
+  }
+}
+
+@media (max-width: 768px) {
+  .barre-filtres__recherche,
+  .barre-filtres__recherche .field-input,
+  .toolbar-filters .field-input,
+  .toolbar-filters select {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+  }
+}
+
 .barre-filtres__compteur {
   margin: 0;
 }

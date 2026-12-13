@@ -145,7 +145,12 @@ function toneStatut(statut?: string | null): Tone {
 
 /** En-tête de la fiche : avatar, poste, pastilles et faits clés (le nom est dans le titre de la modale ou de la page). */
 function EnTete({ c, h }: { c: Fiche; h: Hierarchie | null }) {
-  const poste = [c.poste_libelle, h?.collaborateur.intitule_role].filter(Boolean).join(' · ');
+  const partiesPoste = [c.poste_libelle?.trim(), h?.collaborateur.intitule_role?.trim()].filter(
+    (v): v is string => Boolean(v),
+  );
+  const poste = partiesPoste
+    .filter((v, idx, arr) => idx === 0 || v.toLowerCase() !== arr[0].toLowerCase())
+    .join(' · ');
   const unite = h && h.chemin.length > 0 ? h.chemin[h.chemin.length - 1] : null;
   const fn = familleNiveau(c);
   return (

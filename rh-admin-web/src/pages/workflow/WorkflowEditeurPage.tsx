@@ -448,7 +448,7 @@ export default function WorkflowEditeurPage({
   return (
     <div className="page">
       <PageHeader
-        title={`${modele.libelle} (${modele.code})`}
+        title={modele.libelle}
         lead={`Type : ${catalogue.types.find((t) => t.objet_type === modele.objet_type)?.libelle ?? 'Type inconnu'}${modele.sous_type ? ` · Sous-type : ${libelleSousTypeModele(modele.sous_type)}` : ''}${versionActive ? ` · Version v${versionActive.numero} (${libelleStatutVersion(versionActive.statut)})` : ''}`}
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

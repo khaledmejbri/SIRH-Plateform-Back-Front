@@ -248,6 +248,13 @@ public class PresenceParametresAdminService {
 			return versReglage(reglage, ligne);
 		}
 		appliquer(reglage, ligne, valeur);
+		int delaiDemande = valeurReglage(ReglagePresence.DELAI_DEMANDE_MANUEL_MINUTES, ligne);
+		int delaiDecision = valeurReglage(ReglagePresence.DELAI_DECISION_MANUEL_MINUTES, ligne);
+		if (delaiDemande >= delaiDecision) {
+			throw PresenceMetierException.badRequest("REGLAGE_HORS_BORNES",
+					"Le délai de demande manuelle (" + delaiDemande
+							+ " min) doit être strictement inférieur au délai de décision (" + delaiDecision + " min)");
+		}
 		ligne.setModifieLe(Instant.now());
 		ligne.setModifiePar(accessService.currentCompteId());
 		PresenceParametres sauve;

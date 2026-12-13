@@ -10,6 +10,7 @@ import com.hr.evaluation.domain.TemplateType;
 import com.hr.evaluation.entity.*;
 import com.hr.evaluation.kafka.EvaluationEventPublisher;
 import com.hr.evaluation.repository.*;
+import com.hr.evaluation.web.EvaluationMetierException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -391,11 +392,37 @@ public class EvaluationWorkflowService {
     }
 
     private void verifyCollaboratorCanAnswer(Evaluation evaluation) {
-        // Ownership enforced at controller layer for mobile
+        verifierEvaluationModifiable(evaluation);
+        if (evaluation.getStatut() == StatutEvaluationRh.VALIDEE_COLLABORATEUR) {
+            throw EvaluationMetierException.conflict(
+                    "EVALUATION_DEJA_VALIDEE_COLLABORATEUR",
+                    "L'évaluation a déjà été validée par le collaborateur et ne peut plus être modifiée.");
+        }
     }
 
     private void verifyManagerCanAnswer(Evaluation evaluation) {
-        // Ownership enforced at controller layer for mobile
+        verifierEvaluationModifiable(evaluation);
+        if (evaluation.getStatut() == StatutEvaluationRh.VALIDEE_SUPERIEUR) {
+            throw EvaluationMetierException.conflict(
+                    "EVALUATION_DEJA_VALIDEE_SUPERIEUR",
+                    "L'évaluation a déjà été validée par le supérieur et ne peut plus être modifiée.");
+        }
+    }
+
+    private void verifierEvaluationModifiable(Evaluation evaluation) {
+        StatutEvaluationRh statut = evaluation.getStatut();
+        if (statut == StatutEvaluationRh.VALIDEE || statut == StatutEvaluationRh.ARCHIVEE) {
+            throw EvaluationMetierException.conflict(
+                    "EVALUATION_CLOTUREE",
+                    "L'évaluation est clôturée (" + statut.name() + ") et ne peut plus être modifiée.");
+        }
+        EvaluationCampaign campaign = evaluation.getCampaign();
+        if (campaign != null && (campaign.getStatut() == EvaluationCampaignStatus.TERMINEE
+                || campaign.getStatut() == EvaluationCampaignStatus.ANNULEE)) {
+            throw EvaluationMetierException.conflict(
+                    "CAMPAGNE_CLOTUREE",
+                    "La campagne d'évaluation est clôturée (" + campaign.getStatut().name() + ").");
+        }
     }
 
     private Evaluation chargerEvaluation(UUID id) {
