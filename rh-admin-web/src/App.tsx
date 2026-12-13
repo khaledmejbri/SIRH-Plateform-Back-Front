@@ -15,6 +15,7 @@ import EquipeTempsTravailPage from './pages/equipe/EquipeTempsTravailPage';
 import FicheEquipeDetailPage from './pages/equipe/FicheEquipeDetailPage';
 import MonEquipePage from './pages/equipe/MonEquipePage';
 import LoginPage from './pages/LoginPage';
+import ActiverComptePage from './pages/ActiverComptePage';
 import HomePage from './pages/HomePage';
 import AccesRefusePage from './pages/AccesRefusePage';
 import PlaintesSuiviPage from './pages/PlaintesSuiviPage';
@@ -55,6 +56,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/activer-compte" element={<ActiverComptePage />} />
       {/* Borne écran de pointage, sans compte (D-P05) */}
       <Route path="/borne/:jeton" element={<BornePage />} />
       <Route element={<ProtectedRoute />}>

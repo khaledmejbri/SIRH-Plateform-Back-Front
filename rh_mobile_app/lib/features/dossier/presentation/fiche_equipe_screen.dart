@@ -22,6 +22,7 @@ class FicheEquipeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final fiche = ref.watch(ficheEquipeProvider(collaborateurId));
+    final regimeAsync = ref.watch(regimeCollaborateurProvider(collaborateurId));
     return Scaffold(
       backgroundColor: AppTheme.background,
       appBar: AppBar(
@@ -35,6 +36,7 @@ class FicheEquipeScreen extends ConsumerWidget {
           onRefresh: () async {
             ref.invalidate(ficheEquipeProvider(collaborateurId));
             ref.invalidate(presenceEquipeProvider(collaborateurId));
+            ref.invalidate(regimeCollaborateurProvider(collaborateurId));
           },
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
@@ -50,6 +52,7 @@ class FicheEquipeScreen extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: 12),
+              SectionRegimeTravail(asyncRegime: regimeAsync),
               _PresenceSection(collaborateurId: collaborateurId),
               const SizedBox(height: 12),
               SectionDossier(

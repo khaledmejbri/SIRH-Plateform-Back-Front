@@ -77,4 +77,57 @@ void main() {
     expect(routePourPersonne('z', {'a', 'b'}), '/annuaire/z');
     expect(routePourPersonne('z', <String>{}), '/annuaire/z');
   });
+
+  group('RegimeCollaborateur / RegimeTravailResume', () {
+    test('régime hebdomadaire : format 48 h / semaine et jours ouvrés', () {
+      final rc = RegimeCollaborateur.fromJson({
+        'est_regime_defaut': false,
+        'regime_actuel': {
+          'id': 'reg-1',
+          'code': 'REG-48H',
+          'libelle': 'Temps plein 48h',
+          'mode_calcul': 'HEBDOMADAIRE',
+          'heures_hebdomadaires': 48.0,
+          'heures_jour_reference': 8.0,
+          'jours_ouvres': ['LUNDI', 'MARDI', 'MERCREDI', 'JEUDI', 'VENDREDI', 'SAMEDI'],
+          'genere_heures_sup': true,
+          'est_defaut': false,
+        },
+      });
+      expect(rc.regimeActuel, isNotNull);
+      expect(rc.estRegimeDefaut, isFalse);
+      expect(rc.regimeActuel!.modeCalcul, ModeCalculRegime.hebdomadaire);
+      expect(rc.regimeActuel!.volumeAffiche, '48 h / semaine');
+      expect(rc.regimeActuel!.joursOuvresAffiche, 'Lun, Mar, Mer, Jeu, Ven, Sam');
+      expect(rc.regimeActuel!.genereHeuresSup, isTrue);
+    });
+
+    test('régime hebdomadaire décimal : virgule française', () {
+      final r = RegimeTravailResume.fromJson({
+        'id': 'reg-2',
+        'libelle': 'Régime 42,5h',
+        'mode_calcul': 'HEBDOMADAIRE',
+        'heures_hebdomadaires': 42.5,
+      });
+      expect(r.volumeAffiche, '42,5 h / semaine');
+    });
+
+    test('régime forfait jours : format Forfait 26 j / mois', () {
+      final rc = RegimeCollaborateur.fromJson({
+        'est_regime_defaut': true,
+        'regime_actuel': {
+          'id': 'reg-3',
+          'libelle': 'Cadre forfait jours',
+          'mode_calcul': 'FORFAIT_JOURS',
+          'forfait_jours_mensuel': 26,
+          'genere_heures_sup': false,
+          'est_defaut': true,
+        },
+      });
+      expect(rc.estRegimeDefaut, isTrue);
+      expect(rc.regimeActuel!.modeCalcul, ModeCalculRegime.forfaitJours);
+      expect(rc.regimeActuel!.volumeAffiche, 'Forfait 26 j / mois');
+      expect(rc.regimeActuel!.genereHeuresSup, isFalse);
+    });
+  });
 }

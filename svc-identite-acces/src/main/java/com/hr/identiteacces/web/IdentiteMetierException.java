@@ -42,6 +42,10 @@ public class IdentiteMetierException extends RuntimeException {
 		return new IdentiteMetierException(code, message, 409);
 	}
 
+	public static IdentiteMetierException gone(String code, String message) {
+		return new IdentiteMetierException(code, message, 410);
+	}
+
 	public static IdentiteMetierException unprocessable(String code, String message) {
 		return new IdentiteMetierException(code, message, 422);
 	}

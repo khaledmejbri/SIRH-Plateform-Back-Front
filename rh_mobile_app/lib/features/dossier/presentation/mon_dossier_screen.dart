@@ -25,10 +25,18 @@ class MonDossierScreen extends ConsumerWidget {
       body: async.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => RhErrorState.depuis(e, onRetry: () => ref.invalidate(monDossierProvider)),
-        data: (h) => RefreshIndicator(
+        data: (h) {
+          final moiId = moi?.identifiant ?? h.collaborateur?.id ?? '';
+          final regimeAsync = moiId.isEmpty
+              ? const AsyncValue<RegimeCollaborateur?>.data(null)
+              : ref.watch(regimeCollaborateurProvider(moiId));
+          return RefreshIndicator(
           onRefresh: () async {
             ref.invalidate(monDossierProvider);
             ref.invalidate(mesChampsPersoProvider);
+            if (moiId.isNotEmpty) {
+              ref.invalidate(regimeCollaborateurProvider(moiId));
+            }
           },
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
@@ -45,6 +53,7 @@ class MonDossierScreen extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: 12),
+              SectionRegimeTravail(asyncRegime: regimeAsync),
               const InformationsComplementairesSection(),
               SectionDossier(
                 titre: 'Ma place dans l’organisation',
@@ -98,7 +107,8 @@ class MonDossierScreen extends ConsumerWidget {
               ),
             ],
           ),
-        ),
+        );
+        },
       ),
     );
   }

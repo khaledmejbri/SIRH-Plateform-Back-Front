@@ -49,6 +49,7 @@ public class SocieteService {
 	private final GenerateurMotDePasse generateurMotDePasse;
 	private final CollaborateurWelcomeMailService collaborateurWelcomeMailService;
 	private final SocieteEvenementPublisher societeEvenementPublisher;
+	private final ActivationTokenService activationTokenService;
 
 	@Transactional(readOnly = true)
 	public PageResponse<SocieteResponse> listerPagines(int page, int taille) {
@@ -194,8 +195,9 @@ public class SocieteService {
 				.roles(new HashSet<>(ApplicationRoleMatrix.rolesPourProfil("ADMIN")))
 				.build();
 		admin = userRepository.saveAndFlush(admin);
+		String lienActivation = activationTokenService.creerLienActivation(admin.getId());
 
-		planifierCourrielBienvenueApresCommit(courriel, prenom, nom, matricule, motDePasse);
+		planifierCourrielBienvenueApresCommit(courriel, prenom, nom, matricule, lienActivation);
 
 		return UserResponse.builder()
 				.id(admin.getId())
@@ -207,17 +209,17 @@ public class SocieteService {
 	}
 
 	private void planifierCourrielBienvenueApresCommit(
-			String courriel, String prenom, String nom, String matricule, String motDePasse) {
+			String courriel, String prenom, String nom, String matricule, String lienActivation) {
 		if (TransactionSynchronizationManager.isSynchronizationActive()) {
 			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 				@Override
 				public void afterCommit() {
-					collaborateurWelcomeMailService.scheduleWelcomeEmail(courriel, prenom, nom, matricule, motDePasse);
+					collaborateurWelcomeMailService.scheduleWelcomeEmail(courriel, prenom, nom, matricule, lienActivation);
 				}
 			});
 			return;
 		}
-		collaborateurWelcomeMailService.scheduleWelcomeEmail(courriel, prenom, nom, matricule, motDePasse);
+		collaborateurWelcomeMailService.scheduleWelcomeEmail(courriel, prenom, nom, matricule, lienActivation);
 	}
 
 	@Transactional(readOnly = true)

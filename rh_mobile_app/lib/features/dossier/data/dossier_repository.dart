@@ -55,4 +55,22 @@ class DossierRepository {
     if (data is! Map) throw StateError('Réponse fiche d’équipe inattendue');
     return FicheEquipe.fromJson(Map<String, dynamic>.from(data));
   }
+
+  /// Régime de travail actif d'un collaborateur (D-P29..D-P36).
+  /// Repli silencieux (`null`) sur 403/404 pour les rôles sans accès lecture régimes.
+  Future<RegimeCollaborateur?> regimeCollaborateur(String collaborateurId) async {
+    if (collaborateurId.isEmpty) return null;
+    try {
+      final res = await _dio.get<dynamic>(
+        '${ApiConstants.prefixRh}/presence/collaborateurs/$collaborateurId/regimes',
+      );
+      final data = res.data;
+      if (data is! Map) return null;
+      return RegimeCollaborateur.fromJson(Map<String, dynamic>.from(data));
+    } on DioException catch (e) {
+      final code = e.response?.statusCode;
+      if (code == 403 || code == 404) return null;
+      rethrow;
+    }
+  }
 }

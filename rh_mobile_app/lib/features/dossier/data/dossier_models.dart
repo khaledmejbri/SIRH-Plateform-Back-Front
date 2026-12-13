@@ -1,5 +1,7 @@
 // Modèles « Mon dossier », annuaire et fiches d'équipe (ticket 2E, API A7 à A10, JSON snake_case).
 
+import '../../../core/format/formats.dart';
+
 String? _texte(Object? brut) {
   final t = brut?.toString().trim();
   return (t == null || t.isEmpty) ? null : t;
@@ -202,3 +204,136 @@ class FicheEquipe {
 /// (présence et retards), fiche annuaire sinon (D-N02).
 String routePourPersonne(String personneId, Set<String> idsEquipe) =>
     idsEquipe.contains(personneId) ? '/equipe/$personneId' : '/annuaire/$personneId';
+
+/// Mode de calcul du régime de travail (D-P29).
+enum ModeCalculRegime {
+  hebdomadaire,
+  forfaitJours,
+  inconnu;
+
+  static ModeCalculRegime parse(Object? brut) {
+    final v = brut?.toString().trim().toUpperCase();
+    return switch (v) {
+      'HEBDOMADAIRE' => ModeCalculRegime.hebdomadaire,
+      'FORFAIT_JOURS' => ModeCalculRegime.forfaitJours,
+      _ => ModeCalculRegime.inconnu,
+    };
+  }
+}
+
+double? _decimal(Object? brut) {
+  if (brut == null) return null;
+  if (brut is num) return brut.toDouble();
+  return double.tryParse(brut.toString().trim().replaceAll(',', '.'));
+}
+
+int? _entier(Object? brut) {
+  if (brut == null) return null;
+  if (brut is int) return brut;
+  if (brut is num) return brut.toInt();
+  return int.tryParse(brut.toString().trim());
+}
+
+const Map<String, String> _joursCourts = {
+  'LUNDI': 'Lun',
+  'MARDI': 'Mar',
+  'MERCREDI': 'Mer',
+  'JEUDI': 'Jeu',
+  'VENDREDI': 'Ven',
+  'SAMEDI': 'Sam',
+  'DIMANCHE': 'Dim',
+};
+
+/// Résumé d'un régime de travail actif (`RegimeResume` de `svc-presence`, D-P29..D-P36).
+class RegimeTravailResume {
+  final String id;
+  final String? code;
+  final String libelle;
+  final ModeCalculRegime modeCalcul;
+  final double? heuresHebdomadaires;
+  final int? forfaitJoursMensuel;
+  final double? heuresJourReference;
+  final double? plafondMensuelHeures;
+  final List<String> joursOuvres;
+  final bool genereHeuresSup;
+  final bool estDefaut;
+
+  const RegimeTravailResume({
+    required this.id,
+    this.code,
+    required this.libelle,
+    required this.modeCalcul,
+    this.heuresHebdomadaires,
+    this.forfaitJoursMensuel,
+    this.heuresJourReference,
+    this.plafondMensuelHeures,
+    this.joursOuvres = const [],
+    this.genereHeuresSup = true,
+    this.estDefaut = false,
+  });
+
+  factory RegimeTravailResume.fromJson(Map<String, dynamic> json) {
+    final joursBrut = json['jours_ouvres'];
+    final jours = joursBrut is List
+        ? joursBrut
+            .map((e) => _texte(e))
+            .whereType<String>()
+            .toList()
+        : const <String>[];
+    return RegimeTravailResume(
+      id: _texte(json['id']) ?? '',
+      code: _texte(json['code']),
+      libelle: _texte(json['libelle']) ?? 'Régime de travail',
+      modeCalcul: ModeCalculRegime.parse(json['mode_calcul']),
+      heuresHebdomadaires: _decimal(json['heures_hebdomadaires']),
+      forfaitJoursMensuel: _entier(json['forfait_jours_mensuel']),
+      heuresJourReference: _decimal(json['heures_jour_reference']),
+      plafondMensuelHeures: _decimal(json['plafond_mensuel_heures']),
+      joursOuvres: jours,
+      genereHeuresSup: json['genere_heures_sup'] != false,
+      estDefaut: json['est_defaut'] == true,
+    );
+  }
+
+  /// Ex. `48 h / semaine` ou `Forfait 26 j / mois`.
+  String get volumeAffiche {
+    if (modeCalcul == ModeCalculRegime.forfaitJours &&
+        forfaitJoursMensuel != null) {
+      return 'Forfait $forfaitJoursMensuel j / mois';
+    }
+    if (heuresHebdomadaires != null) {
+      return '${formatDecimal(heuresHebdomadaires!)} h / semaine';
+    }
+    if (forfaitJoursMensuel != null) {
+      return 'Forfait $forfaitJoursMensuel j / mois';
+    }
+    return kValeurAbsente;
+  }
+
+  /// Ex. `Lun, Mar, Mer, Jeu, Ven`.
+  String get joursOuvresAffiche => joursOuvres
+      .map((j) => _joursCourts[j.toUpperCase()] ?? j)
+      .join(', ');
+}
+
+/// Réponse de `/api/rh/v1/presence/collaborateurs/{id}/regimes`.
+class RegimeCollaborateur {
+  final RegimeTravailResume? regimeActuel;
+  final bool estRegimeDefaut;
+
+  const RegimeCollaborateur({
+    this.regimeActuel,
+    this.estRegimeDefaut = false,
+  });
+
+  factory RegimeCollaborateur.fromJson(Map<String, dynamic> json) {
+    final brut = json['regime_actuel'];
+    final regime = brut is Map
+        ? RegimeTravailResume.fromJson(Map<String, dynamic>.from(brut))
+        : null;
+    return RegimeCollaborateur(
+      regimeActuel: regime,
+      estRegimeDefaut: json['est_regime_defaut'] == true || (regime?.estDefaut ?? false),
+    );
+  }
+}

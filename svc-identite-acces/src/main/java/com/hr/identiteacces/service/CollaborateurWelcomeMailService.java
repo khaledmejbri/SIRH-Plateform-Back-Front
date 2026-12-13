@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 import java.util.concurrent.Executor;
 
 /**
- * Envoie le mot de passe initial par courriel via le microservice de notification.
+ * Envoie le lien d'activation de compte par courriel via le microservice de notification.
  */
 @Service
 public class CollaborateurWelcomeMailService {
@@ -34,7 +34,7 @@ public class CollaborateurWelcomeMailService {
 		this.mailExecutor = mailExecutor;
 	}
 
-	public void scheduleWelcomeEmail(String to, String prenom, String name, String username, String initialPassword) {
+	public void scheduleWelcomeEmail(String to, String prenom, String name, String username, String activationUrl) {
 		if (!welcomeEnabled) {
 			log.debug("Courriel bienvenue collaborateur désactivé (app.mail.collaborateur-welcome-enabled=false).");
 			return;
@@ -46,13 +46,13 @@ public class CollaborateurWelcomeMailService {
 		
 		String p = prenom != null ? prenom : "";
 		String n = name != null ? name : "";
-		mailExecutor.execute(() -> sendToKafka(to.trim(), p, n, username, initialPassword));
+		mailExecutor.execute(() -> sendToKafka(to.trim(), p, n, username, activationUrl));
 	}
 
-	private void sendToKafka(String to, String prenom, String name, String username, String initialPassword) {
+	private void sendToKafka(String to, String prenom, String name, String username, String activationUrl) {
 		try {
-			String body = buildBody(prenom, name, username, initialPassword);
-			NotificationMessage notification = new NotificationMessage("EMAIL", to, "Bienvenue — accès application mobile RH", body);
+			String body = buildBody(prenom, name, username, activationUrl);
+			NotificationMessage notification = new NotificationMessage("EMAIL", to, "Bienvenue — activation de votre compte RH", body);
 			String payload = objectMapper.writeValueAsString(notification);
 
 			kafkaTemplate.send("rh.notifications", payload);
@@ -62,21 +62,19 @@ public class CollaborateurWelcomeMailService {
 		}
 	}
 
-	private static String buildBody(String prenom, String name, String username, String initialPassword) {
+	private static String buildBody(String prenom, String name, String username, String activationUrl) {
 		return salutation(prenom, name)
 				+ """
 				Bienvenue sur la plateforme RH.
 
-				Voici vos identifiants pour accéder à l'application mobile :
+				Votre nom d'utilisateur : %s
 
-				  Nom d'utilisateur : %s
-				  Mot de passe provisoire : %s
-
-				Nous vous invitons à vous connecter et à modifier votre mot de passe lors de la première utilisation.
+				Veuillez activer votre compte et définir votre mot de passe via le lien suivant (valable 48 h) :
+				%s
 
 				Cordialement,
 				L'équipe RH
-				""".formatted(username, initialPassword);
+				""".formatted(username, activationUrl);
 	}
 
 	private static String salutation(String prenom, String name) {

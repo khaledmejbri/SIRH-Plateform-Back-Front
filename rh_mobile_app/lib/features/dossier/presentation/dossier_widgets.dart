@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/format/formats.dart';
 import '../../../core/theme/app_theme.dart';
+import '../data/dossier_models.dart';
 
 /// Carte blanche avec un titre de section.
 class SectionDossier extends StatelessWidget {
@@ -87,6 +89,53 @@ class LignePersonne extends StatelessWidget {
       subtitle: (sousTitre == null || sousTitre!.isEmpty) ? null : Text(sousTitre!),
       trailing: onTap == null ? null : const Icon(Icons.chevron_right_rounded, size: 20),
       onTap: onTap,
+    );
+  }
+}
+
+/// Carte en lecture seule affichant le régime de travail actif (D-P29..D-P36).
+/// Masquée silencieusement si non autorisée ou absente.
+class SectionRegimeTravail extends StatelessWidget {
+  const SectionRegimeTravail({
+    super.key,
+    required this.asyncRegime,
+  });
+
+  final AsyncValue<RegimeCollaborateur?> asyncRegime;
+
+  @override
+  Widget build(BuildContext context) {
+    return asyncRegime.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, __) => const SizedBox.shrink(),
+      data: (data) {
+        final regime = data?.regimeActuel;
+        if (data == null || regime == null) return const SizedBox.shrink();
+        final libelle = data.estRegimeDefaut
+            ? '${regime.libelle} (par défaut)'
+            : regime.libelle;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: SectionDossier(
+            titre: 'Régime de travail',
+            children: [
+              LigneInfo(libelle: 'Régime', valeur: libelle),
+              LigneInfo(libelle: 'Volume', valeur: regime.volumeAffiche),
+              if (regime.heuresJourReference != null)
+                LigneInfo(
+                  libelle: 'Jour de référence',
+                  valeur: '${formatDecimal(regime.heuresJourReference!)} h / jour',
+                ),
+              if (regime.joursOuvres.isNotEmpty)
+                LigneInfo(libelle: 'Jours ouvrés', valeur: regime.joursOuvresAffiche),
+              LigneInfo(
+                libelle: 'Heures sup.',
+                valeur: regime.genereHeuresSup ? 'Éligible' : 'Non éligible',
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

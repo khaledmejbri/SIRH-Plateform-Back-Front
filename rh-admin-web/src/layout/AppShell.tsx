@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { clearToken, getToken } from '../api/auth';
+import { getToken, signOut } from '../api/auth';
 import { canWriteBackoffice, isDirectionOnly, isRoWeb } from '../auth/jwtRoles';
 import NotificationBell from './NotificationBell';
 import ErrorBoundary from '../components/ErrorBoundary';
@@ -226,7 +226,7 @@ function AppShellContenu() {
 
   async function logout() {
     if (!(await garde.confirmerSortie())) return;
-    clearToken();
+    await signOut();
     navigate('/login', { replace: true });
   }
 

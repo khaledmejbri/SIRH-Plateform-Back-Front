@@ -47,6 +47,9 @@ class UserProvisioningServiceTest {
 	@Mock
 	private SocieteDefautResolver societeDefautResolver;
 
+	@Mock
+	private ActivationTokenService activationTokenService;
+
 	@InjectMocks
 	private UserProvisioningService service;
 
@@ -54,6 +57,8 @@ class UserProvisioningServiceTest {
 	void setupSocieteDefaut() {
 		org.mockito.Mockito.lenient().when(societeDefautResolver.resoudrePourTransitionAvecWarn(any()))
 				.thenReturn(Optional.of(UUID.randomUUID()));
+		org.mockito.Mockito.lenient().when(activationTokenService.creerLienActivation(any()))
+				.thenReturn("http://localhost:8090/activer-compte?token=jeton-test");
 	}
 
 	@Test
@@ -233,7 +238,7 @@ class UserProvisioningServiceTest {
 
 		UserProvisioningService serviceAvecResolver = new UserProvisioningService(
 				userRepository, passwordEncoder, collaborateurCompteCreeKafkaTemplate,
-				collaborateurWelcomeMailService, new GenerateurMotDePasse(), resolverActif);
+				collaborateurWelcomeMailService, new GenerateurMotDePasse(), resolverActif, activationTokenService);
 
 		when(userRepository.findBySocieteIdAndUsernameIgnoreCase(societeDefautId, "COL-SANS-ENTETE"))
 				.thenReturn(Optional.empty());
@@ -258,7 +263,7 @@ class UserProvisioningServiceTest {
 		when(resolverInactif.resoudrePourTransitionAvecWarn(any())).thenReturn(Optional.empty());
 		UserProvisioningService serviceSansRepli = new UserProvisioningService(
 				userRepository, passwordEncoder, collaborateurCompteCreeKafkaTemplate,
-				collaborateurWelcomeMailService, new GenerateurMotDePasse(), resolverInactif);
+				collaborateurWelcomeMailService, new GenerateurMotDePasse(), resolverInactif, activationTokenService);
 
 		assertThatThrownBy(() -> serviceSansRepli.provisionCollaborateurCompte(event))
 				.isInstanceOf(IllegalStateException.class);

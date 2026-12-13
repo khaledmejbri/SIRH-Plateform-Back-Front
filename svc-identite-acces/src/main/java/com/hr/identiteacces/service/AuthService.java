@@ -2,14 +2,21 @@ package com.hr.identiteacces.service;
 
 import com.hr.identiteacces.config.SocieteProprietes;
 import com.hr.identiteacces.domain.StatutSociete;
+import com.hr.identiteacces.dto.ActiverCompteRequest;
 import com.hr.identiteacces.dto.AuthResponse;
+import com.hr.identiteacces.dto.RefreshTokenRequest;
 import com.hr.identiteacces.dto.SigninRequest;
 import com.hr.identiteacces.dto.UserResponse;
+import com.hr.identiteacces.entity.ActivationToken;
+import com.hr.identiteacces.entity.RefreshToken;
 import com.hr.identiteacces.entity.Societe;
 import com.hr.identiteacces.entity.User;
+import com.hr.identiteacces.repository.ActivationTokenRepository;
+import com.hr.identiteacces.repository.RefreshTokenRepository;
 import com.hr.identiteacces.repository.SocieteRepository;
 import com.hr.identiteacces.repository.UserRepository;
 import com.hr.identiteacces.security.ApplicationRoleMatrix;
+import com.hr.identiteacces.security.TokenSecuriteUtil;
 import com.hr.identiteacces.web.IdentiteMetierException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,15 +40,19 @@ public class AuthService {
 	private static final String MESSAGE_IDENTIFIANTS_INVALIDES = "Identifiant ou mot de passe incorrect.";
 	private static final String MESSAGE_SOCIETE_SUSPENDUE =
 			"L'accès de votre société est suspendu. Contactez votre administrateur.";
+	private static final String MESSAGE_REFRESH_INVALIDE = "Jeton de rafraîchissement invalide ou expiré.";
 	private static final String HASH_FACTICE_REPLI =
 			"$2a$12$000000000000000000000u0000000000000000000000000000000";
 
 	private final UserRepository userRepository;
 	private final SocieteRepository societeRepository;
+	private final RefreshTokenRepository refreshTokenRepository;
+	private final ActivationTokenRepository activationTokenRepository;
 	private final PasswordEncoder passwordEncoder;
 	private final JwtEncoder jwtEncoder;
 	private final String societeDefautCode;
 	private final long accessTtlSeconds;
+	private final long refreshTtlSeconds;
 	private final String issuer;
 	private final String hashFactice;
 
@@ -49,17 +60,23 @@ public class AuthService {
 	public AuthService(
 			UserRepository userRepository,
 			SocieteRepository societeRepository,
+			RefreshTokenRepository refreshTokenRepository,
+			ActivationTokenRepository activationTokenRepository,
 			PasswordEncoder passwordEncoder,
 			JwtEncoder jwtEncoder,
 			SocieteProprietes societeProprietes,
-			@Value("${app.jwt.access-ttl-seconds:3600}") long accessTtlSeconds,
+			@Value("${app.jwt.access-ttl-seconds:900}") long accessTtlSeconds,
+			@Value("${app.jwt.refresh-ttl-seconds:604800}") long refreshTtlSeconds,
 			@Value("${spring.security.oauth2.authorizationserver.issuer:http://localhost:8080}") String issuer) {
 		this.userRepository = userRepository;
 		this.societeRepository = societeRepository;
+		this.refreshTokenRepository = refreshTokenRepository;
+		this.activationTokenRepository = activationTokenRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.jwtEncoder = jwtEncoder;
 		this.societeDefautCode = societeProprietes.getDefaut().getCode();
-		this.accessTtlSeconds = accessTtlSeconds > 0 ? accessTtlSeconds : 3600L;
+		this.accessTtlSeconds = accessTtlSeconds > 0 ? accessTtlSeconds : 900L;
+		this.refreshTtlSeconds = refreshTtlSeconds > 0 ? refreshTtlSeconds : 604800L;
 		this.issuer = (issuer == null || issuer.isBlank()) ? "http://localhost:8080" : issuer;
 		String encodeInitial = passwordEncoder != null ? passwordEncoder.encode("timing-guard-startup") : null;
 		this.hashFactice = (encodeInitial != null && !encodeInitial.isBlank())
@@ -67,7 +84,7 @@ public class AuthService {
 				: HASH_FACTICE_REPLI;
 	}
 
-	@Transactional(readOnly = true)
+	@Transactional
 	public AuthResponse signin(SigninRequest request) {
 		if (request == null || request.getUsername() == null || request.getUsername().isBlank()
 				|| request.getPassword() == null || request.getPassword().isBlank()) {
@@ -120,6 +137,82 @@ public class AuthService {
 		return construireReponse(user, societe);
 	}
 
+	@Transactional
+	public AuthResponse refresh(RefreshTokenRequest request) {
+		if (request == null || request.getRefreshToken() == null || request.getRefreshToken().isBlank()) {
+			throw IdentiteMetierException.unauthorized("JETON_RAFRAICHISSEMENT_INVALIDE", MESSAGE_REFRESH_INVALIDE);
+		}
+		String tokenHash = TokenSecuriteUtil.sha256Hex(request.getRefreshToken().trim());
+		RefreshToken rt = refreshTokenRepository.findByTokenHash(tokenHash)
+				.orElseThrow(() -> IdentiteMetierException.unauthorized(
+						"JETON_RAFRAICHISSEMENT_INVALIDE", MESSAGE_REFRESH_INVALIDE));
+
+		Instant now = Instant.now();
+		if (rt.getRevokedAt() != null || !rt.getExpiresAt().isAfter(now)) {
+			throw IdentiteMetierException.unauthorized("JETON_RAFRAICHISSEMENT_INVALIDE", MESSAGE_REFRESH_INVALIDE);
+		}
+
+		int revoques = refreshTokenRepository.revoquerSiActif(rt.getId(), now);
+		if (revoques == 0) {
+			throw IdentiteMetierException.unauthorized("JETON_RAFRAICHISSEMENT_INVALIDE", MESSAGE_REFRESH_INVALIDE);
+		}
+
+		User user = userRepository.findById(rt.getUserId())
+				.orElseThrow(() -> IdentiteMetierException.unauthorized(
+						"JETON_RAFRAICHISSEMENT_INVALIDE", MESSAGE_REFRESH_INVALIDE));
+
+		Societe societe = null;
+		if (user.getSocieteId() != null) {
+			societe = societeRepository.findById(user.getSocieteId())
+					.orElseThrow(() -> IdentiteMetierException.unauthorized(
+							"JETON_RAFRAICHISSEMENT_INVALIDE", MESSAGE_REFRESH_INVALIDE));
+			if (societe.getStatut() == StatutSociete.SUSPENDUE) {
+				throw IdentiteMetierException.unauthorized("SOCIETE_SUSPENDUE", MESSAGE_SOCIETE_SUSPENDUE);
+			}
+		} else if (user.getRoles() == null || !user.getRoles().contains("PLATEFORME")) {
+			throw IdentiteMetierException.unauthorized("JETON_RAFRAICHISSEMENT_INVALIDE", MESSAGE_REFRESH_INVALIDE);
+		}
+
+		return construireReponse(user, societe);
+	}
+
+	@Transactional
+	public void logout(RefreshTokenRequest request) {
+		if (request == null || request.getRefreshToken() == null || request.getRefreshToken().isBlank()) {
+			return;
+		}
+		String tokenHash = TokenSecuriteUtil.sha256Hex(request.getRefreshToken().trim());
+		refreshTokenRepository.revoquerParHash(tokenHash, Instant.now());
+	}
+
+	@Transactional
+	public void activerCompte(ActiverCompteRequest request) {
+		String tokenHash = TokenSecuriteUtil.sha256Hex(request.getToken().trim());
+		ActivationToken activationToken = activationTokenRepository.findByTokenHash(tokenHash)
+				.orElseThrow(() -> IdentiteMetierException.notFound(
+						"JETON_ACTIVATION_INVALIDE", "Lien d'activation invalide."));
+
+		if (activationToken.getUsedAt() != null) {
+			throw IdentiteMetierException.gone(
+					"JETON_ACTIVATION_DEJA_UTILISE", "Ce lien d'activation a déjà été utilisé.");
+		}
+		Instant now = Instant.now();
+		if (!activationToken.getExpiresAt().isAfter(now)) {
+			throw IdentiteMetierException.gone(
+					"JETON_ACTIVATION_EXPIRE", "Ce lien d'activation a expiré.");
+		}
+
+		User user = userRepository.findById(activationToken.getUserId())
+				.orElseThrow(() -> IdentiteMetierException.notFound(
+						"UTILISATEUR_INTROUVABLE", "Compte utilisateur introuvable."));
+
+		user.setPassword(passwordEncoder.encode(request.getNouveauMotDePasse()));
+		userRepository.save(user);
+
+		activationToken.setUsedAt(now);
+		activationTokenRepository.save(activationToken);
+	}
+
 	private AuthResponse construireReponse(User user, Societe societe) {
 		List<String> rolesJeton;
 		String scope;
@@ -152,10 +245,18 @@ public class AuthService {
 		}
 
 		String accessToken = jwtEncoder.encode(JwtEncoderParameters.from(claimsBuilder.build())).getTokenValue();
+		String rawRefreshToken = TokenSecuriteUtil.genererJetonOpaque();
+		RefreshToken refreshTokenEntity = RefreshToken.builder()
+				.userId(user.getId())
+				.tokenHash(TokenSecuriteUtil.sha256Hex(rawRefreshToken))
+				.expiresAt(now.plusSeconds(refreshTtlSeconds))
+				.createdAt(now)
+				.build();
+		refreshTokenRepository.save(refreshTokenEntity);
 
 		return AuthResponse.builder()
 				.accessToken(accessToken)
-				.refreshToken(null)
+				.refreshToken(rawRefreshToken)
 				.tokenType("Bearer")
 				.expiresIn(accessTtlSeconds)
 				.user(toUserResponse(user))

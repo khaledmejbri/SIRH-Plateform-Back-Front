@@ -6,6 +6,8 @@ import com.hr.identiteacces.dto.ErrorResponse;
 import com.hr.identiteacces.dto.SigninRequest;
 import com.hr.identiteacces.entity.Societe;
 import com.hr.identiteacces.entity.User;
+import com.hr.identiteacces.repository.ActivationTokenRepository;
+import com.hr.identiteacces.repository.RefreshTokenRepository;
 import com.hr.identiteacces.repository.SocieteRepository;
 import com.hr.identiteacces.repository.UserRepository;
 import com.hr.identiteacces.web.IdentiteMetierException;
@@ -46,6 +48,10 @@ class AuthServiceSocieteTest {
 	@Mock
 	private SocieteRepository societeRepository;
 	@Mock
+	private RefreshTokenRepository refreshTokenRepository;
+	@Mock
+	private ActivationTokenRepository activationTokenRepository;
+	@Mock
 	private PasswordEncoder passwordEncoder;
 	@Mock
 	private JwtEncoder jwtEncoder;
@@ -61,10 +67,13 @@ class AuthServiceSocieteTest {
 		authService = new AuthService(
 				userRepository,
 				societeRepository,
+				refreshTokenRepository,
+				activationTokenRepository,
 				passwordEncoder,
 				jwtEncoder,
 				new com.hr.identiteacces.config.SocieteProprietes(),
-				3600L,
+				900L,
+				604800L,
 				"http://localhost:8080"
 		);
 

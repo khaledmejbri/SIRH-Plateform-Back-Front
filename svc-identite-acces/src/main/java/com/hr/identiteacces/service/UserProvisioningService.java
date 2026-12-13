@@ -33,6 +33,7 @@ public class UserProvisioningService {
 	private final CollaborateurWelcomeMailService collaborateurWelcomeMailService;
 	private final GenerateurMotDePasse generateurMotDePasse;
 	private final SocieteDefautResolver societeDefautResolver;
+	private final ActivationTokenService activationTokenService;
 
 	@Autowired
 	public UserProvisioningService(
@@ -41,13 +42,15 @@ public class UserProvisioningService {
 			KafkaTemplate<String, CollaborateurCompteCreeEvent> collaborateurCompteCreeKafkaTemplate,
 			CollaborateurWelcomeMailService collaborateurWelcomeMailService,
 			GenerateurMotDePasse generateurMotDePasse,
-			SocieteDefautResolver societeDefautResolver) {
+			SocieteDefautResolver societeDefautResolver,
+			ActivationTokenService activationTokenService) {
 		this.userRepository = userRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.collaborateurCompteCreeKafkaTemplate = collaborateurCompteCreeKafkaTemplate;
 		this.collaborateurWelcomeMailService = collaborateurWelcomeMailService;
 		this.generateurMotDePasse = generateurMotDePasse != null ? generateurMotDePasse : new GenerateurMotDePasse();
 		this.societeDefautResolver = societeDefautResolver;
+		this.activationTokenService = activationTokenService;
 	}
 
 	@Transactional
@@ -99,8 +102,10 @@ public class UserProvisioningService {
 		}
 
 		Set<String> roles = resolveRoles(event.profilAcces());
-		// D-I09 : mot de passe généré ici pour un import, transmis au seul courriel de bienvenue (jamais journalisé)
-		String motDePasse = event.genereLeMotDePasse() ? generateurMotDePasse.generer() : event.motDePasseInitial();
+		// Mot de passe interne aléatoire si absent : l'utilisateur définira son mot de passe via le lien d'activation.
+		String motDePasse = (motDePasseInitialAbsent(event) || event.genereLeMotDePasse())
+				? generateurMotDePasse.generer()
+				: event.motDePasseInitial();
 		User user = User.builder()
 				.societeId(societeId)
 				.username(matricule)
@@ -111,13 +116,14 @@ public class UserProvisioningService {
 		user = userRepository.save(user);
 		log.info("Compte créé pour collaborateur {} utilisateur {} société {}",
 				event.collaborateurIdentifiant(), user.getId(), societeId);
+		String lienActivation = activationTokenService.creerLienActivation(user.getId());
 		publishCree(event.collaborateurIdentifiant(), user.getId());
 		collaborateurWelcomeMailService.scheduleWelcomeEmail(
 				event.courriel().trim(),
 				event.prenom(),
 				event.nom(),
 				matricule,
-				motDePasse);
+				lienActivation);
 	}
 
 	private UUID resoudreSocieteId() {

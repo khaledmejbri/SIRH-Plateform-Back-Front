@@ -194,11 +194,6 @@ public class ReferentielRhService {
 			}
 			c.setCompteUtilisateurId(req.getCompteUtilisateurId());
 		} else {
-			String mdp = req.getMotDePasseInitial();
-			if (mdp == null || mdp.length() < 8) {
-				throw new IllegalArgumentException(
-						"mot_de_passe_initial est obligatoire (minimum 8 caractères) pour la création automatique du compte.");
-			}
 			c.setCompteUtilisateurId(null);
 		}
 
@@ -212,7 +207,10 @@ public class ReferentielRhService {
 					saved.getPrenom(),
 					saved.getNom(),
 					profil.name(),
-					req.getMotDePasseInitial());
+					null,
+					CollaborateurCompteDemandeEvent.OPERATION_CREATION,
+					null,
+					true);
 			registerKafkaCompteDemandeAfterCommit(saved.getId().toString(), event);
 		}
 

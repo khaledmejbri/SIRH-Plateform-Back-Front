@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/auth/auth_tokens.dart';
 import '../../../core/constants/api_constants.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/storage/secure_token_storage.dart';
@@ -25,14 +26,14 @@ class AuthRepository {
           'mot_de_passe': password,
         },
       );
-      final data = response.data;
-      final token = data?['jeton_acces'] as String? ??
-          data?['access_token'] as String? ??
-          data?['accessToken'] as String?;
-      if (token == null || token.isEmpty) {
+      final tokens = AuthTokens.tryParse(response.data);
+      if (tokens == null) {
         throw const AuthException('Réponse serveur sans jeton d’accès.');
       }
-      await _storage.saveAccessToken(token);
+      await _storage.saveTokens(
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+      );
     } on DioException catch (e) {
       throw AuthException(_messageFromDio(e));
     }
@@ -42,7 +43,30 @@ class AuthRepository {
     await _storage.saveAccessToken('demo_token_${DateTime.now().millisecondsSinceEpoch}');
   }
 
-  Future<void> signOut() => _storage.clear();
+  Future<void> signOut() async {
+    try {
+      final accessToken = await _storage.readAccessToken();
+      final refreshToken = await _storage.readRefreshToken();
+      final isDemo = accessToken != null && accessToken.startsWith('demo_token_');
+      final hasSession = (accessToken != null && accessToken.isNotEmpty) ||
+          (refreshToken != null && refreshToken.isNotEmpty);
+      if (hasSession && !isDemo) {
+        try {
+          await _dio.post<dynamic>(
+            '/api/auth/logout',
+            data: (refreshToken != null && refreshToken.isNotEmpty)
+                ? {'refresh_token': refreshToken}
+                : <String, dynamic>{},
+          );
+        } catch (_) {
+          // Meilleur effort : le nettoyage local reste garanti.
+        }
+      }
+    } finally {
+      await _storage.clear();
+      CollaborateurSession.id = null;
+    }
+  }
 
   Future<bool> hasSession() async {
     final t = await _storage.readAccessToken();

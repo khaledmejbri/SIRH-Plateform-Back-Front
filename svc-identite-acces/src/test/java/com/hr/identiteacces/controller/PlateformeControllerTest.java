@@ -9,6 +9,7 @@ import com.hr.identiteacces.entity.User;
 import com.hr.identiteacces.kafka.SocieteEvenementPublisher;
 import com.hr.identiteacces.repository.SocieteRepository;
 import com.hr.identiteacces.repository.UserRepository;
+import com.hr.identiteacces.service.ActivationTokenService;
 import com.hr.identiteacces.service.AuthService;
 import com.hr.identiteacces.service.CollaborateurWelcomeMailService;
 import com.hr.identiteacces.service.GenerateurMotDePasse;
@@ -104,6 +105,9 @@ class PlateformeControllerTest {
 
 	@MockitoBean
 	private AuthService authService;
+
+	@MockitoBean
+	private ActivationTokenService activationTokenService;
 
 	@BeforeEach
 	void setUp() {

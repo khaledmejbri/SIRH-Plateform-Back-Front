@@ -77,8 +77,8 @@ public class CollaborateurCreationRequest {
 	private UUID compteUtilisateurId;
 
 	/**
-	 * Mot de passe initial défini par le RH (transmis à l'identité via Kafka uniquement).
-	 * Obligatoire si {@link #compteUtilisateurId} est absent (création automatique du compte).
+	 * Champ historique conservé pour rétrocompatibilité API : facultatif et jamais transmis sur Kafka.
+	 * Le compte créé reçoit un lien d'activation par courriel.
 	 */
 	@Size(max = 128)
 	@JsonProperty("mot_de_passe_initial")

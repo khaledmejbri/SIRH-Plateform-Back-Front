@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/auth/session_signal.dart';
 import '../../../core/libelles/libelles_service.dart';
 import '../data/auth_repository.dart';
 
@@ -22,9 +25,13 @@ class AuthState {
 }
 
 class AuthNotifier extends StateNotifier<AuthState> {
-  AuthNotifier(this._repo, {LibellesService? libelles})
-      : _libelles = libelles,
+  AuthNotifier(
+    this._repo, {
+    LibellesService? libelles,
+    SessionExpiredSignal? sessionSignal,
+  })  : _libelles = libelles,
         super(const AuthState(status: AuthStatus.unknown)) {
+    _sessionSub = sessionSignal?.stream.listen((_) => _onSessionExpired());
     _bootstrap();
   }
 
@@ -32,6 +39,21 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   /// Libellés paramétrés (lot 3) : chargés à la connexion, vidés à la déconnexion.
   final LibellesService? _libelles;
+  StreamSubscription<void>? _sessionSub;
+
+  void _onSessionExpired() {
+    _libelles?.arreter();
+    state = const AuthState(
+      status: AuthStatus.unauthenticated,
+      errorMessage: 'Votre session a expiré. Veuillez vous reconnecter.',
+    );
+  }
+
+  @override
+  void dispose() {
+    _sessionSub?.cancel();
+    super.dispose();
+  }
 
   /// Charge les libellés avant d'ouvrir l'accueil pour que les listes n'affichent pas
   /// « Valeur non reconnue ». Un échec ou un délai dépassé n'empêche pas la connexion : la
@@ -77,5 +99,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
 }
 
 final authNotifierProvider = StateNotifierProvider<AuthNotifier, AuthState>((ref) {
-  return AuthNotifier(ref.watch(authRepositoryProvider), libelles: ref.watch(libellesServiceProvider));
+  return AuthNotifier(
+    ref.watch(authRepositoryProvider),
+    libelles: ref.watch(libellesServiceProvider),
+    sessionSignal: ref.watch(sessionExpiredSignalProvider),
+  );
 });

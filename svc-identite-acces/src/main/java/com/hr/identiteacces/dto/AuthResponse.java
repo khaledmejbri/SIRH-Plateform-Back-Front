@@ -15,7 +15,7 @@ public class AuthResponse {
     @JsonProperty("jeton_acces")
     private String accessToken;
 
-    @JsonProperty("jeton_rafraichissement")
+    @JsonProperty("refresh_token")
     private String refreshToken;
 
     @JsonProperty("type_jeton")

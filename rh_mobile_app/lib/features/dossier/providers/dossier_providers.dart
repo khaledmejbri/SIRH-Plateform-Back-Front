@@ -36,6 +36,11 @@ final presenceEquipeProvider = FutureProvider.autoDispose.family<PresenceEquipe,
   return ref.watch(presenceRepositoryProvider).presenceEquipe(id);
 });
 
+final regimeCollaborateurProvider = FutureProvider.autoDispose.family<RegimeCollaborateur?, String>((ref, id) {
+  if (id.isEmpty) return Future.value(null);
+  return ref.watch(dossierRepositoryProvider).regimeCollaborateur(id);
+});
+
 /// Ouvre la bonne fiche pour une personne : équipe (présence, retards) si l'appelant en est le valideur,
 /// sinon annuaire. Si la liste d'équipe est indisponible, l'annuaire sert de repli.
 Future<void> ouvrirPersonne(BuildContext context, WidgetRef ref, String personneId) async {
