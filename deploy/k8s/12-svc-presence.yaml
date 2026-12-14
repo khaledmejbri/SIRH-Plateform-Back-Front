@@ -18,6 +18,8 @@ metadata:
   namespace: sirh
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: svc-presence
@@ -73,8 +75,9 @@ spec:
           livenessProbe:
             tcpSocket:
               port: 8086
-            initialDelaySeconds: 60
+            initialDelaySeconds: 180
             periodSeconds: 15
+            failureThreshold: 5
           resources:
             requests:
               cpu: 75m
