@@ -1,0 +1,239 @@
+name: CI/CD SIRH — Tests, Scan, Build GHCR & Déploiement k3s
+
+on:
+  push:
+    branches:
+      - UAT
+      - delivery
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  qualite-et-tests:
+    name: Tests unitaires, Vulnérabilités & Sonar (non-bloquant au démarrage)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Tests unitaires Backend (Maven)
+        continue-on-error: true
+        run: mvn -B test
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: rh-admin-web/package-lock.json
+
+      - name: Tests & TypeScript Web (React)
+        continue-on-error: true
+        working-directory: rh-admin-web
+        run: |
+          npm ci --no-audit --no-fund
+          npx tsc --noEmit -p .
+          npx vitest run
+
+      - name: Setup Flutter 3.29.2
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.29.2"
+          channel: stable
+          cache: true
+
+      - name: Analyze & Tests Mobile (Flutter)
+        continue-on-error: true
+        working-directory: rh_mobile_app
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test
+
+      - name: Analyse SonarQube / SonarCloud
+        if: env.SONAR_TOKEN != ''
+        continue-on-error: true
+        uses: SonarSource/sonarqube-scan-action@v4
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+  build-and-push-backend:
+    name: Build & Push ${{ matrix.service }} (GHCR privé)
+    needs: qualite-et-tests
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - eureka-server
+          - gateway
+          - svc-identite-acces
+          - svc-referentiel-rh
+          - svc-evaluation
+          - svc-presence
+          - svc-notification
+          - svc-workflow
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Préparer nom d'image en minuscules
+        id: meta
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=${{ env.REGISTRY }}/${OWNER_LOWER}/sirh-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
+
+      - name: Build & Push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.services
+          target: ${{ matrix.service }}
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:uat
+            ${{ steps.meta.outputs.image }}:${{ github.sha }}
+          cache-from: type=gha,scope=sirh-${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=sirh-${{ matrix.service }}
+
+      - name: Scan vulnérabilités Trivy (non-bloquant)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "${{ steps.meta.outputs.image }}:${{ github.sha }}"
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+  build-and-push-web:
+    name: Build & Push web (GHCR privé)
+    needs: qualite-et-tests
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Préparer nom d'image en minuscules
+        id: meta
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=${{ env.REGISTRY }}/${OWNER_LOWER}/sirh-web" >> "$GITHUB_OUTPUT"
+
+      - name: Build & Push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.web
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:uat
+            ${{ steps.meta.outputs.image }}:${{ github.sha }}
+          cache-from: type=gha,scope=sirh-web
+          cache-to: type=gha,mode=max,scope=sirh-web
+
+      - name: Scan vulnérabilités Trivy (non-bloquant)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "${{ steps.meta.outputs.image }}:${{ github.sha }}"
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+  deploy-k3s-azure:
+    name: Déploiement Kubernetes (k3s) sur Azure
+    needs:
+      - build-and-push-backend
+      - build-and-push-web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Préparer les manifestes avec le tag SHA et l'owner GitHub
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          mkdir -p /tmp/sirh-k8s
+          cp -r deploy/k8s/* /tmp/sirh-k8s/
+          rm -f /tmp/sirh-k8s/01-secrets.example.yaml
+          sed -i "s|ghcr.io/khaledmejbri/|ghcr.io/${OWNER_LOWER}/|g" /tmp/sirh-k8s/*.yaml
+          sed -i "s|:uat|:${{ github.sha }}|g" /tmp/sirh-k8s/*.yaml
+
+      - name: Copier et appliquer sur le serveur Azure (k3s)
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_USER: ${{ secrets.AZURE_USER }}
+          AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GHCR_PULL_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "$AZURE_HOST" ] || [ -z "$AZURE_USER" ] || [ -z "$AZURE_SSH_KEY" ]; then
+            echo "Secrets AZURE_HOST / AZURE_USER / AZURE_SSH_KEY non configurés : déploiement ignoré."
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          echo "$AZURE_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$AZURE_HOST" >> ~/.ssh/known_hosts
+
+          ssh -i ~/.ssh/id_deploy "${AZURE_USER}@${AZURE_HOST}" "mkdir -p ~/sirh-k8s"
+          scp -i ~/.ssh/id_deploy -r /tmp/sirh-k8s/* "${AZURE_USER}@${AZURE_HOST}:~/sirh-k8s/"
+
+          ssh -i ~/.ssh/id_deploy "${AZURE_USER}@${AZURE_HOST}" "GHCR_USER='${GHCR_USER}' GHCR_TOKEN='${GHCR_TOKEN}' bash -s" <<'EOF'
+            set -euo pipefail
+            export KUBECONFIG="$HOME/.kube/config"
+            kubectl apply -f ~/sirh-k8s/00-namespace.yaml
+            kubectl -n sirh create secret docker-registry ghcr-secret \
+              --docker-server=ghcr.io \
+              --docker-username="$GHCR_USER" \
+              --docker-password="$GHCR_TOKEN" \
+              --dry-run=client -o yaml | kubectl apply -f -
+            for f in ~/sirh-k8s/[0-9]*.yaml; do
+              kubectl apply -f "$f"
+            done
+            kubectl -n sirh rollout status deployment/eureka-server --timeout=180s
+            kubectl -n sirh rollout status deployment/gateway --timeout=180s
+            kubectl -n sirh rollout status deployment/web --timeout=120s
+            kubectl -n sirh get pods
+            bash ~/sirh-k8s/scripts/03-url-tunnel.sh || true
+          EOF

@@ -1,0 +1,72 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: sirh
+spec:
+  selector:
+    app: gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: sirh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      labels:
+        app: gateway
+    spec:
+      imagePullSecrets:
+        - name: ghcr-secret
+      initContainers:
+        - name: wait-eureka
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z eureka-server 8761; do sleep 3; done"]
+      containers:
+        - name: gateway
+          image: ghcr.io/khaledmejbri/sirh-gateway:uat
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: sirh-env
+          env:
+            - name: JAVA_OPTS
+              value: "-Xms96m -Xmx256m -XX:+UseSerialGC -Deureka.client.service-url.defaultZone=http://eureka-server:8761/eureka/"
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: sirh-secrets
+                  key: POSTGRES_USER
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sirh-secrets
+                  key: POSTGRES_PASSWORD
+          readinessProbe:
+            tcpSocket:
+              port: 8080
+            initialDelaySeconds: 25
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 8080
+            initialDelaySeconds: 60
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi

@@ -1,0 +1,36 @@
+# Tunnel Cloudflare Quick Tunnel (sans nom de domaine requis).
+# L'URL publique https://<random>.trycloudflare.com est visible via :
+#   bash deploy/k8s/scripts/03-url-tunnel.sh
+#
+# Quand un nom de domaine Cloudflare sera disponible, remplacer args par :
+#   args: ["tunnel", "--no-autoupdate", "run", "--token", "$(CLOUDFLARE_TUNNEL_TOKEN)"]
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudflared
+  namespace: sirh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cloudflared
+  template:
+    metadata:
+      labels:
+        app: cloudflared
+    spec:
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared:2025.2.1
+          args:
+            - tunnel
+            - --no-autoupdate
+            - --url
+            - http://web:80
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi

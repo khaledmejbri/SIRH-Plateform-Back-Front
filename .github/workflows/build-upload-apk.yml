@@ -1,0 +1,128 @@
+name: Build Mobile APK & Upload MinIO
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "URL HTTPS publique Cloudflare (laisser vide pour utiliser vars.UAT_API_BASE_URL)"
+        required: false
+        default: ""
+  push:
+    branches:
+      - UAT
+      - delivery
+    paths:
+      - "rh_mobile_app/**"
+      - ".github/workflows/build-upload-apk.yml"
+
+jobs:
+  build-and-upload-apk:
+    name: Build Flutter APK & Push vers MinIO (k3s)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17 (requis par Android Gradle)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter 3.29.2
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.29.2"
+          channel: stable
+          cache: true
+
+      - name: Get Flutter packages
+        working-directory: rh_mobile_app
+        run: flutter pub get
+
+      - name: Vérifier le modèle facial
+        working-directory: rh_mobile_app
+        run: |
+          MODELE=assets/models/mobilefacenet.tflite
+          SOMME=assets/models/mobilefacenet.sha256
+          if [ ! -f "$MODELE" ]; then
+            echo "AVERTISSEMENT : $MODELE absent : vérification faciale indisponible dans ce build."
+            exit 0
+          fi
+          ATTENDU=$(tr -d '[:space:]' < "$SOMME" 2>/dev/null || true)
+          if [ -z "$ATTENDU" ] || [ "$ATTENDU" = "A_RENSEIGNER" ]; then
+            echo "AVERTISSEMENT : somme SHA-256 attendue non renseignée."
+            exit 0
+          fi
+          REEL=$(sha256sum "$MODELE" | cut -d' ' -f1)
+          if [ "$REEL" != "$ATTENDU" ]; then
+            echo "ERREUR : SHA-256 du modèle ($REEL) différente de $ATTENDU."
+            exit 1
+          fi
+
+      - name: Analyze & Unit tests (non-bloquant au démarrage)
+        continue-on-error: true
+        working-directory: rh_mobile_app
+        run: |
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test
+
+      - name: Build APK Release
+        working-directory: rh_mobile_app
+        env:
+          INPUT_URL: ${{ github.event.inputs.api_base_url }}
+          VAR_URL: ${{ vars.UAT_API_BASE_URL }}
+        run: |
+          API_URL="${INPUT_URL:-$VAR_URL}"
+          API_URL="${API_URL:-https://sirh-demo.duckdns.org}"
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          flutter build apk --release \
+            --obfuscate --split-debug-info=build/symboles \
+            --build-name=1.0.0 \
+            --build-number="${{ github.run_number }}" \
+            --dart-define="API_BASE_URL=${API_URL}" \
+            --dart-define=SERVEUR_EDITABLE=true
+          cp build/app/outputs/flutter-apk/app-release.apk "build/RH-Connect-${SHORT_SHA}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "build/RH-Connect-latest.apk"
+
+      - name: Upload APK vers MinIO sur k3s Azure
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_USER: ${{ secrets.AZURE_USER }}
+          AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
+        run: |
+          if [ -z "$AZURE_HOST" ] || [ -z "$AZURE_USER" ] || [ -z "$AZURE_SSH_KEY" ]; then
+            echo "Secrets AZURE_HOST / AZURE_USER / AZURE_SSH_KEY non configurés : upload MinIO ignoré."
+            exit 1
+          fi
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          mkdir -p ~/.ssh
+          echo "$AZURE_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$AZURE_HOST" >> ~/.ssh/known_hosts
+
+          scp -i ~/.ssh/id_deploy \
+            "rh_mobile_app/build/RH-Connect-${SHORT_SHA}.apk" \
+            "rh_mobile_app/build/RH-Connect-latest.apk" \
+            "${AZURE_USER}@${AZURE_HOST}:/tmp/"
+
+          ssh -i ~/.ssh/id_deploy "${AZURE_USER}@${AZURE_HOST}" "SHORT_SHA=${SHORT_SHA}" 'bash -s' <<'EOF'
+            set -euo pipefail
+            export KUBECONFIG="$HOME/.kube/config"
+            MINIO_USER=$(kubectl -n sirh get secret sirh-secrets -o jsonpath='{.data.MINIO_ROOT_USER}' | base64 -d)
+            MINIO_PASS=$(kubectl -n sirh get secret sirh-secrets -o jsonpath='{.data.MINIO_ROOT_PASSWORD}' | base64 -d)
+            kubectl -n sirh delete pod "mc-cp-${SHORT_SHA}" --ignore-not-found
+            kubectl -n sirh run "mc-cp-${SHORT_SHA}" --image=pgsty/mc:latest --restart=Never -- sleep 120
+            kubectl -n sirh wait --for=condition=Ready "pod/mc-cp-${SHORT_SHA}" --timeout=60s
+            kubectl -n sirh cp "/tmp/RH-Connect-${SHORT_SHA}.apk" "mc-cp-${SHORT_SHA}:/tmp/RH-Connect-${SHORT_SHA}.apk"
+            kubectl -n sirh cp "/tmp/RH-Connect-latest.apk" "mc-cp-${SHORT_SHA}:/tmp/RH-Connect-latest.apk"
+            kubectl -n sirh exec "mc-cp-${SHORT_SHA}" -- sh -c "
+              mc alias set sirh http://minio:9000 '$MINIO_USER' '$MINIO_PASS'
+              mc mb --ignore-existing sirh/sirh-apk
+              mc anonymous set download sirh/sirh-apk
+              mc cp /tmp/RH-Connect-${SHORT_SHA}.apk sirh/sirh-apk/RH-Connect-${SHORT_SHA}.apk
+              mc cp /tmp/RH-Connect-latest.apk sirh/sirh-apk/RH-Connect-latest.apk
+            "
+            kubectl -n sirh delete pod "mc-cp-${SHORT_SHA}" --ignore-not-found
+            rm -f "/tmp/RH-Connect-${SHORT_SHA}.apk" "/tmp/RH-Connect-latest.apk"
+          EOF

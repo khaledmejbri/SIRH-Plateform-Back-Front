@@ -1,3 +1,4 @@
 # Secrets et données de démonstration : ne jamais committer
 .env
 donnees/
+k8s/01-secrets.yaml
