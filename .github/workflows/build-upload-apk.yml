@@ -18,6 +18,7 @@ on:
 jobs:
   build-and-upload-apk:
     name: Build Flutter APK & Push vers MinIO (k3s)
+    environment: AZUR
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
