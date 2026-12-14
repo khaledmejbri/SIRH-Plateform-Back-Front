@@ -108,7 +108,8 @@ jobs:
         id: meta
         run: |
           OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          echo "image=${{ env.REGISTRY }}/${OWNER_LOWER}/sirh-uat-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
+          REPO_LOWER=$(echo "${{ github.event.repository.name }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=${{ env.REGISTRY }}/${OWNER_LOWER}/${REPO_LOWER}-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
 
       - name: Build & Push Docker image
         uses: docker/build-push-action@v6
@@ -156,7 +157,8 @@ jobs:
         id: meta
         run: |
           OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          echo "image=${{ env.REGISTRY }}/${OWNER_LOWER}/sirh-uat-web" >> "$GITHUB_OUTPUT"
+          REPO_LOWER=$(echo "${{ github.event.repository.name }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=${{ env.REGISTRY }}/${OWNER_LOWER}/${REPO_LOWER}-web" >> "$GITHUB_OUTPUT"
 
       - name: Build & Push Docker image
         uses: docker/build-push-action@v6
@@ -182,6 +184,7 @@ jobs:
 
   deploy-k3s-azure:
     name: Déploiement Kubernetes (k3s) sur Azure
+    if: github.repository == 'khaledmejbri/RH_Plateform'
     environment: AZUR
     needs:
       - build-and-push-backend
@@ -194,10 +197,11 @@ jobs:
       - name: Préparer les manifestes avec le tag SHA et l'owner GitHub
         run: |
           OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          REPO_LOWER=$(echo "${{ github.event.repository.name }}" | tr '[:upper:]' '[:lower:]')
           mkdir -p /tmp/sirh-k8s
           cp -r deploy/k8s/* /tmp/sirh-k8s/
           rm -f /tmp/sirh-k8s/01-secrets.example.yaml
-          sed -i "s|ghcr.io/khaledmejbri/|ghcr.io/${OWNER_LOWER}/|g" /tmp/sirh-k8s/*.yaml
+          sed -i "s|ghcr.io/khaledmejbri/sirh-uat-|ghcr.io/${OWNER_LOWER}/${REPO_LOWER}-|g" /tmp/sirh-k8s/*.yaml
           sed -i "s|:uat|:${{ github.sha }}|g" /tmp/sirh-k8s/*.yaml
 
       - name: Copier et appliquer sur le serveur Azure (k3s)
