@@ -96,7 +96,7 @@ spec:
         - name: ghcr-secret
       containers:
         - name: web
-          image: ghcr.io/khaledmejbri/sirh-web:uat
+          image: ghcr.io/khaledmejbri/sirh-uat-web:uat
           ports:
             - containerPort: 80
           volumeMounts:

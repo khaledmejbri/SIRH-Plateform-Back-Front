@@ -34,7 +34,7 @@ spec:
           command: ["sh", "-c", "until nc -z eureka-server 8761; do sleep 3; done"]
       containers:
         - name: gateway
-          image: ghcr.io/khaledmejbri/sirh-gateway:uat
+          image: ghcr.io/khaledmejbri/sirh-uat-gateway:uat
           ports:
             - containerPort: 8080
           envFrom:

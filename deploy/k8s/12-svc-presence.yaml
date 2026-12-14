@@ -34,7 +34,7 @@ spec:
           command: ["sh", "-c", "until nc -z postgres 5432 && nc -z kafka 9092 && nc -z eureka-server 8761; do sleep 3; done"]
       containers:
         - name: svc-presence
-          image: ghcr.io/khaledmejbri/sirh-svc-presence:uat
+          image: ghcr.io/khaledmejbri/sirh-uat-svc-presence:uat
           ports:
             - containerPort: 8086
           envFrom:

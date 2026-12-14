@@ -30,7 +30,7 @@ spec:
         - name: ghcr-secret
       containers:
         - name: eureka-server
-          image: ghcr.io/khaledmejbri/sirh-eureka-server:uat
+          image: ghcr.io/khaledmejbri/sirh-uat-eureka-server:uat
           ports:
             - containerPort: 8761
           env:

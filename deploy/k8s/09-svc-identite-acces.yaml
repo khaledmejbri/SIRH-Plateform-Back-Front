@@ -34,7 +34,7 @@ spec:
           command: ["sh", "-c", "until nc -z postgres 5432 && nc -z kafka 9092 && nc -z eureka-server 8761; do sleep 3; done"]
       containers:
         - name: svc-identite-acces
-          image: ghcr.io/khaledmejbri/sirh-svc-identite-acces:uat
+          image: ghcr.io/khaledmejbri/sirh-uat-svc-identite-acces:uat
           ports:
             - containerPort: 8081
           envFrom:

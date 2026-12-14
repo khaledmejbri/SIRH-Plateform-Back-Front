@@ -108,7 +108,7 @@ jobs:
         id: meta
         run: |
           OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          echo "image=${{ env.REGISTRY }}/${OWNER_LOWER}/sirh-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
+          echo "image=${{ env.REGISTRY }}/${OWNER_LOWER}/sirh-uat-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
 
       - name: Build & Push Docker image
         uses: docker/build-push-action@v6
@@ -156,7 +156,7 @@ jobs:
         id: meta
         run: |
           OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          echo "image=${{ env.REGISTRY }}/${OWNER_LOWER}/sirh-web" >> "$GITHUB_OUTPUT"
+          echo "image=${{ env.REGISTRY }}/${OWNER_LOWER}/sirh-uat-web" >> "$GITHUB_OUTPUT"
 
       - name: Build & Push Docker image
         uses: docker/build-push-action@v6
