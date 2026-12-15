@@ -165,7 +165,7 @@ export default function EquipeEvaluationDetailPage({
 
   useEffect(() => {
     if (detail) {
-      document.title = `${detail.collaborateurNom} — ${detail.campagneNom} — RH-Évènement`;
+      document.title = `${detail.collaborateurNom} — ${detail.campagneNom} — RH-Connect`;
     }
   }, [detail]);
 

@@ -208,7 +208,7 @@ function AppShellContenu() {
       /^\/app\/(collaborateurs(?!\/(import|historique-imports))|formations|plaintes|demandes-administratives|documents-administratifs|heures-sup|evaluations|organisation|pointage\/(sites|manuels))\/.+/.test(location.pathname)
       || /^\/app\/equipe\/evaluations\/.+/.test(location.pathname)
       || /^\/app\/equipe\/(?!temps-travail|regimes|pointages|demandes|evaluations).+/.test(location.pathname);
-    if (!estFiche) document.title = `${libelleEntree(actif) ?? 'Accueil'} — RH-Évènement`;
+    if (!estFiche) document.title = `${libelleEntree(actif) ?? 'Accueil'} — RH-Connect`;
   }, [actif, location.pathname]);
 
   // Tiroir (petits écrans) : Échap le ferme et rend le focus au bouton.
@@ -292,7 +292,7 @@ function AppShellContenu() {
               style={{ width: 34, height: 34, objectFit: 'contain', borderRadius: 8 }}
             />
             <div>
-              <div className="shell__brand-title">{roOnly ? 'Espace Responsable d’équipe' : 'Plateforme RH'}</div>
+              <div className="shell__brand-title">{roOnly ? 'Espace Responsable d’équipe' : 'RH-Connect'}</div>
               <div className="shell__brand-sub">
                 {roOnly ? 'Gestion d’équipe' : direction ? 'Consultation' : 'Administration'}
               </div>

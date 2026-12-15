@@ -31,7 +31,7 @@ export default function FichePage({ type }: { type: DetailType }) {
   useEffect(() => { setTitre(''); }, [id, type]);
   const definir = useCallback((t: string) => setTitre(t), []);
   useEffect(() => {
-    document.title = `${titre || TITRE_PAR_DEFAUT[type]} — RH-Évènement`;
+    document.title = `${titre || TITRE_PAR_DEFAUT[type]} — RH-Connect`;
   }, [titre, type]);
 
   if (type === 'plainte' && !peutVoirPlaintes()) return <AccesRefusePage />;

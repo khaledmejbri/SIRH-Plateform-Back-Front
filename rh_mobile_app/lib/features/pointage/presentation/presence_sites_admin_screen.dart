@@ -58,7 +58,7 @@ class _PresenceSitesAdminScreenState
               child: Padding(
                 padding: EdgeInsets.all(24),
                 child: Text(
-                  'Aucun site de pointage. Créez-en un depuis la Plateforme RH.',
+                  'Aucun site de pointage. Créez-en un depuis RH-Connect.',
                   textAlign: TextAlign.center,
                 ),
               ),

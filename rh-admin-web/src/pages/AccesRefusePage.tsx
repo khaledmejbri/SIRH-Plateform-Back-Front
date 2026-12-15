@@ -29,7 +29,7 @@ export default function AccesRefusePage() {
         </p>
       ) : !portal ? (
         <p className="muted">
-          La Plateforme RH est réservée aux comptes RH, Direction, Admin et Responsables d’équipe.
+          RH-Connect est réservée aux comptes RH, Direction, Admin et Responsables d’équipe.
           Utilisez RH Connect (mobile) pour vos demandes.
           {roles !== 'aucun' ? ` (rôles JWT : ${roles})` : null}
         </p>

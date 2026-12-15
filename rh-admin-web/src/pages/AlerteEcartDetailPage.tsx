@@ -69,7 +69,7 @@ export default function AlerteEcartDetailPage() {
   );
 
   useEffect(() => {
-    document.title = 'Alerte d’écart — RH-Évènement';
+    document.title = 'Alerte d’écart — RH-Connect';
   }, []);
 
   useEffect(() => {

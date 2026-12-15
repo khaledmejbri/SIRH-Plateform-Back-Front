@@ -14,7 +14,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    document.title = 'Connexion — RH-Évènement';
+    document.title = 'Connexion — RH-Connect';
   }, []);
 
   useEffect(() => {
@@ -52,7 +52,7 @@ export default function LoginPage() {
             style={{ width: 44, height: 44, objectFit: 'contain', borderRadius: 10 }}
           />
           <div>
-            <div className="login-brand__name">RH-Évènement</div>
+            <div className="login-brand__name">RH-Connect</div>
             <div className="login-brand__sub">Espace d’administration</div>
           </div>
         </div>

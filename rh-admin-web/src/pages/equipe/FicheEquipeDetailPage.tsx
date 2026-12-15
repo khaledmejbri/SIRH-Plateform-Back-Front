@@ -199,7 +199,7 @@ export default function FicheEquipeDetailPage({
 
   useEffect(() => {
     if (fiche?.annuaire.nom_complet) {
-      document.title = `${fiche.annuaire.nom_complet} — Mon équipe — RH-Évènement`;
+      document.title = `${fiche.annuaire.nom_complet} — Mon équipe — RH-Connect`;
     }
   }, [fiche?.annuaire.nom_complet]);
 

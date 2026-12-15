@@ -12,7 +12,7 @@ export default function ActiverComptePage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    document.title = 'Activation du compte — RH-Évènement';
+    document.title = 'Activation du compte — RH-Connect';
   }, []);
 
   async function onSubmit(e: FormEvent) {
@@ -62,7 +62,7 @@ export default function ActiverComptePage() {
         <div className="login-brand">
           <div className="shell__logo" aria-hidden />
           <div>
-            <div className="login-brand__name">RH-Évènement</div>
+            <div className="login-brand__name">RH-Connect</div>
             <div className="login-brand__sub">Activation de compte</div>
           </div>
         </div>
