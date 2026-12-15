@@ -111,13 +111,11 @@ jobs:
           ssh -i ~/.ssh/id_deploy "${AZURE_USER}@${AZURE_HOST}" "SHORT_SHA=${SHORT_SHA}" 'bash -s' <<'EOF'
             set -euo pipefail
             export KUBECONFIG="$HOME/.kube/config"
-            MINIO_USER=$(kubectl -n sirh get secret sirh-secrets -o jsonpath='{.data.MINIO_ROOT_USER}' | base64 -d)
-            MINIO_PASS=$(kubectl -n sirh get secret sirh-secrets -o jsonpath='{.data.MINIO_ROOT_PASSWORD}' | base64 -d)
             kubectl -n sirh delete pod "mc-upload-${SHORT_SHA}" --ignore-not-found
             kubectl -n sirh run "mc-upload-${SHORT_SHA}" \
               --image=pgsty/mc:latest \
               --restart=Never \
-              --overrides='{"spec":{"volumes":[{"name":"apk-dir","hostPath":{"path":"/tmp/sirh-apk","type":"Directory"}}],"containers":[{"name":"mc-upload-'${SHORT_SHA}'","image":"pgsty/mc:latest","command":["sh","-c","mc alias set sirh http://minio:9000 \"'"$MINIO_USER"'\" \"'"$MINIO_PASS"'\" && mc mb --ignore-existing sirh/sirh-apk && mc anonymous set download sirh/sirh-apk && mc cp /apk/RH-Connect-'${SHORT_SHA}'.apk sirh/sirh-apk/RH-Connect-'${SHORT_SHA}'.apk && mc cp /apk/RH-Connect-latest.apk sirh/sirh-apk/RH-Connect-latest.apk"],"volumeMounts":[{"name":"apk-dir","mountPath":"/apk","readOnly":true}]}]}}'
+              --overrides='{"spec":{"volumes":[{"name":"apk-dir","hostPath":{"path":"/tmp/sirh-apk","type":"Directory"}}],"containers":[{"name":"mc-upload-'${SHORT_SHA}'","image":"pgsty/mc:latest","env":[{"name":"MINIO_ROOT_USER","valueFrom":{"secretKeyRef":{"name":"sirh-secrets","key":"MINIO_ROOT_USER"}}},{"name":"MINIO_ROOT_PASSWORD","valueFrom":{"secretKeyRef":{"name":"sirh-secrets","key":"MINIO_ROOT_PASSWORD"}}}],"command":["sh","-c","mc alias set sirh http://minio:9000 \"$MINIO_ROOT_USER\" \"$MINIO_ROOT_PASSWORD\" && mc mb --ignore-existing sirh/sirh-apk && mc anonymous set download sirh/sirh-apk && mc cp /apk/RH-Connect-'${SHORT_SHA}'.apk sirh/sirh-apk/RH-Connect-'${SHORT_SHA}'.apk && mc cp /apk/RH-Connect-latest.apk sirh/sirh-apk/RH-Connect-latest.apk"],"volumeMounts":[{"name":"apk-dir","mountPath":"/apk","readOnly":true}]}]}}'
             kubectl -n sirh wait --for=jsonpath='{.status.phase}'=Succeeded "pod/mc-upload-${SHORT_SHA}" --timeout=120s
             kubectl -n sirh delete pod "mc-upload-${SHORT_SHA}" --ignore-not-found
             rm -rf /tmp/sirh-apk
