@@ -46,7 +46,11 @@ export default function LoginPage() {
     <div className="login-page">
       <main className="login-card">
         <div className="login-brand">
-          <div className="shell__logo" aria-hidden />
+          <img
+            src="/logo-hrc.png"
+            alt="HRConnect"
+            style={{ width: 44, height: 44, objectFit: 'contain', borderRadius: 10 }}
+          />
           <div>
             <div className="login-brand__name">RH-Évènement</div>
             <div className="login-brand__sub">Espace d’administration</div>

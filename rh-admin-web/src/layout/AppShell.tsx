@@ -285,7 +285,12 @@ function AppShellContenu() {
 
         <aside className={`shell__sidebar ${sidebarOpen ? 'shell__sidebar--open' : ''}`}>
           <div className="shell__brand">
-            <div className="shell__logo" aria-hidden />
+            <img
+              src="/favicon.png"
+              alt=""
+              aria-hidden
+              style={{ width: 34, height: 34, objectFit: 'contain', borderRadius: 8 }}
+            />
             <div>
               <div className="shell__brand-title">{roOnly ? 'Espace Responsable d’équipe' : 'Plateforme RH'}</div>
               <div className="shell__brand-sub">

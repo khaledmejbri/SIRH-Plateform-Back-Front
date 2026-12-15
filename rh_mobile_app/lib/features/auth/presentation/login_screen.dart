@@ -170,15 +170,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       onLongPress: (kDebugMode || serveurEditable)
                           ? () => setState(() => _serveurVisible = !_serveurVisible)
                           : null,
-                      child: Container(
-                        width: 72,
-                        height: 72,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(20),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: Image.asset(
+                          'assets/images/logo-hrc.png',
+                          width: 72,
+                          height: 72,
+                          fit: BoxFit.contain,
+                          semanticLabel: 'RH Connect',
                         ),
-                        child: const Icon(Icons.groups_2_rounded,
-                            size: 40, color: Colors.white, semanticLabel: 'RH Connect'),
                       ),
                     ),
                     const SizedBox(height: 16),
