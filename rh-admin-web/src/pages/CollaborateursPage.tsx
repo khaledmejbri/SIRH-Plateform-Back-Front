@@ -39,6 +39,7 @@ import {
 } from '../api/valeursPersoApi';
 import { ApiMetierError } from '../api/metierApi';
 import MenuLigne from '../components/MenuLigne';
+import AffectationRegimeModal from '../components/AffectationRegimeModal';
 import DetailLink from '../detail/DetailLink';
 
 const PROFIL_DEFAUT = 'COLLABORATEUR' as const;
@@ -56,6 +57,7 @@ export default function CollaborateursPage() {
   const lectureSeule = useLectureSeule();
   const [tab, setTab] = useState<'liste' | 'form'>('liste');
   const [editing, setEditing] = useState<CollaborateurRow | null>(null);
+  const [collabRegimeModal, setCollabRegimeModal] = useState<{ id: string; nom: string } | null>(null);
   const [unites, setUnites] = useState<Unite[]>([]);
   const [pageRows, setPageRows] = useState<CollaborateurRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -482,9 +484,24 @@ export default function CollaborateursPage() {
                         <td>{r.compte_utilisateur_id ? <StatusBadge referentiel="STATUT_COLLABORATEUR" statut="VALIDE" label="Lié" /> : '—'}</td>
                         <td>
                           {lectureSeule ? (
-                            <span className="muted small">Lecture seule</span>
+                            <div className="page__head-actions">
+                              <button
+                                type="button"
+                                className="btn btn--ghost btn--sm"
+                                onClick={() => setCollabRegimeModal({ id: r.identifiant, nom: `${r.prenom} ${nomCollaborateur(r)}`.trim() })}
+                              >
+                                Régime
+                              </button>
+                            </div>
                           ) : (
                             <div className="page__head-actions">
+                              <button
+                                type="button"
+                                className="btn btn--ghost btn--sm"
+                                onClick={() => setCollabRegimeModal({ id: r.identifiant, nom: `${r.prenom} ${nomCollaborateur(r)}`.trim() })}
+                              >
+                                Régime
+                              </button>
                               <button type="button" className="btn btn--secondary btn--sm" onClick={() => openEditer(r)}>
                                 Modifier
                               </button>
@@ -698,6 +715,17 @@ export default function CollaborateursPage() {
             </button>
           </div>
         </form>
+      )}
+      {collabRegimeModal && (
+        <AffectationRegimeModal
+          collaborateurId={collabRegimeModal.id}
+          collaborateurNom={collabRegimeModal.nom}
+          lectureSeule={lectureSeule}
+          onClose={() => setCollabRegimeModal(null)}
+          onModifie={() => {
+            setMsg(`Régime de travail mis à jour pour ${collabRegimeModal.nom}.`);
+          }}
+        />
       )}
     </div>
   );

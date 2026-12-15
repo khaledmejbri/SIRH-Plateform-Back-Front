@@ -1,16 +1,20 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { getToken } from '../../api/auth';
+import { canWriteBackoffice } from '../../auth/jwtRoles';
 import {
   getAlertesDuCollaborateur, getCollaborateurFiche, getDemandesDuCollaborateur, getDocumentsDuCollaborateur,
   getEvaluationsDuCollaborateur, getFormationsDuCollaborateur, getHierarchie, getPlaintesDuCollaborateur,
   getPresenceCollaborateur, type DemandeFormationCiblee, type Hierarchie,
 } from '../../api/detailApi';
 import { getDemandesHeuresSup } from '../../api/heuresSupApi';
+import { getHistoriqueRegimeCollaborateur } from '../../api/regimesApi';
 import { libelleProfilAcces } from '../../api/rhClient';
 import { libelleNiveauSeniorite } from '../../api/evaluationCatalog';
+import AffectationRegimeModal from '../../components/AffectationRegimeModal';
 import { Chip, Icon, StatusBadge, type IconName, type Tone } from '../../components/ui';
 import {
-  formatDate, formatDateHeure, formatDuree, formatHeuresMinutes, formatNote, nomComplet, TIRET,
+  formatDate, formatDateHeure, formatDuree, formatHeuresMinutes, formatNombre, formatNote, jourIso, nomComplet, TIRET,
 } from '../../utils/format';
 import { intituleDemande, periodeDemande } from '../../utils/demandes';
 import { libelle, libelleNiveauAlerte, libelleTypeFormation } from '../../utils/libelles';
@@ -28,8 +32,10 @@ import type { PersonneResume, UniteResume } from '../../api/detailApi';
 
 type Props = { id: string; nom?: string; onglet?: string; onOnglet: (o: string) => void };
 
-export default function CollaborateurContenu({ id, onglet, onOnglet }: Props) {
+export default function CollaborateurContenu({ id, nom, onglet, onOnglet }: Props) {
   const plaintes = peutVoirPlaintes();
+  const lectureSeule = !canWriteBackoffice(getToken());
+  const [regimeModalOuvert, setRegimeModalOuvert] = useState(false);
   const defs = [
     { id: 'profil', label: 'Profil' },
     { id: 'conges', label: 'Congés' },
@@ -51,6 +57,7 @@ export default function CollaborateurContenu({ id, onglet, onOnglet }: Props) {
     const p = periode31();
     return getPresenceCollaborateur(id, p.du, p.au);
   }, [id], actif === 'pointages' || actif === 'temps');
+  const regime = useChargement(() => getHistoriqueRegimeCollaborateur(id), [id], actif === 'profil' || actif === 'temps');
 
   const f = fiche.etat.statut === 'ok' ? fiche.etat.data : null;
   useTitre(f ? nomComplet(f) : null);
@@ -95,6 +102,49 @@ export default function CollaborateurContenu({ id, onglet, onOnglet }: Props) {
                   <Champ label="Droits d’accès">{c.profil_acces ? libelleProfilAcces(c.profil_acces) : null}</Champ>
                 </Champs>
               </Section>
+              <Section titre="Régime de travail" icone="clock">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                  {regime.etat.statut === 'ok' ? (() => {
+                    const r = regime.etat.data;
+                    const auj = jourIso();
+                    const prochaine = [...r.affectations]
+                      .filter((a) => a.date_debut > auj)
+                      .sort((a, b) => a.date_debut.localeCompare(b.date_debut))[0];
+                    const volume = r.regime_actuel.mode_calcul === 'FORFAIT_JOURS'
+                      ? `Forfait ${r.regime_actuel.forfait_jours_mensuel ?? 26} j`
+                      : `${formatNombre(r.regime_actuel.heures_hebdomadaires, 2)} h/sem`;
+                    return (
+                      <Champs>
+                        <Champ label="Régime actuel">
+                          <span>
+                            {r.regime_actuel.libelle} ({volume})
+                            {r.est_regime_defaut ? <> <Chip tone="info">Par défaut</Chip></> : null}
+                          </span>
+                        </Champ>
+                        {prochaine ? (
+                          <Champ label="Prochaine affectation">
+                            {prochaine.regime_libelle} — du {formatDate(prochaine.date_debut)}
+                            {prochaine.date_fin ? ` au ${formatDate(prochaine.date_fin)}` : ''}
+                          </Champ>
+                        ) : null}
+                      </Champs>
+                    );
+                  })() : regime.etat.statut === 'chargement' ? (
+                    <span className="muted small">Chargement du régime…</span>
+                  ) : (
+                    <span className="muted small">Régime indisponible.</span>
+                  )}
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm"
+                      onClick={() => setRegimeModalOuvert(true)}
+                    >
+                      {lectureSeule ? 'Consulter le régime' : 'Changer le régime'}
+                    </button>
+                  </div>
+                </div>
+              </Section>
               <ChampsPersoCarte id={id} />
             </div>
           )}
@@ -113,6 +163,15 @@ export default function CollaborateurContenu({ id, onglet, onOnglet }: Props) {
       )}
       {actif === 'delegations' && <DelegationsOnglet id={id} />}
     </Onglets>
+    {regimeModalOuvert && (
+      <AffectationRegimeModal
+        collaborateurId={id}
+        collaborateurNom={f ? nomComplet(f) : nom}
+        lectureSeule={lectureSeule}
+        onClose={() => setRegimeModalOuvert(false)}
+        onModifie={regime.recharger}
+      />
+    )}
     </>
   );
 }
