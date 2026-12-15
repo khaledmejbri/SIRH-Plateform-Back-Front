@@ -272,12 +272,22 @@ public class PresencePointageService {
 				? site.getRayonMetres()
 				: properties.getGeofence().defaultRadius(site.getTypeLieu());
 
-		// D-P01 : précision obligatoire et au plus égale au rayon (sinon la position ne prouve rien)
+		// D-P01 / D-P37 : coordonnées valides + précision obligatoire, finie, >= 0 et au plus égale au rayon
 		double precisionMax = Math.min(rayon, properties.getGeofence().getMaxAccuracyMetres());
-		if (request.accuracyMetres() == null || request.accuracyMetres() > precisionMax) {
-			String detail = request.accuracyMetres() == null
+		if (request.latitude() == null || request.longitude() == null
+				|| !Double.isFinite(request.latitude()) || !Double.isFinite(request.longitude())) {
+			return persistRejet(collaborateurId, type, request, serverTs,
+					PointageStatut.REJETE_PRECISION_GPS,
+					"Position GPS invalide, activez la localisation et réessayez",
+					site.getId(), credentialId, null);
+		}
+		if (request.accuracyMetres() == null || !Double.isFinite(request.accuracyMetres())
+				|| request.accuracyMetres() < 0 || request.accuracyMetres() > precisionMax) {
+			String detail = request.accuracyMetres() == null || !Double.isFinite(request.accuracyMetres())
 					? "précision non fournie"
-					: String.format(Locale.FRANCE, "±%.0f m > %.0f m", request.accuracyMetres(), precisionMax);
+					: (request.accuracyMetres() < 0
+							? "précision invalide"
+							: String.format(Locale.FRANCE, "±%.0f m > %.0f m", request.accuracyMetres(), precisionMax));
 			return persistRejet(collaborateurId, type, request, serverTs,
 					PointageStatut.REJETE_PRECISION_GPS,
 					"Signal GPS trop faible (" + detail + "), placez-vous à découvert et réessayez",
@@ -289,10 +299,19 @@ public class PresencePointageService {
 				request.latitude(), request.longitude());
 
 		if (!haversineService.withinRadius(distance, rayon)) {
-			return persistRejet(collaborateurId, type, request, serverTs,
-					PointageStatut.REJETE_HORS_ZONE,
-					"Hors zone de pointage (" + String.format(Locale.FRANCE, "%.1f", distance) + " m > " + rayon + " m)",
-					site.getId(), credentialId, distance);
+			int seuilTropLoin = Math.max(rayon, properties.getGeofence().getSeuilTropLoinMetres());
+			boolean tropLoin = distance > seuilTropLoin;
+			String dist = LibellesPresence.distanceLisible(distance);
+			String motif = tropLoin
+					? "Vous êtes trop loin du point de pointage (" + dist + " pour une zone de " + rayon + " m)."
+					: "Vous êtes hors du périmètre de pointage (" + dist + " pour une zone de " + rayon
+							+ " m). Rapprochez-vous du point de pointage et réessayez.";
+			PresencePointage saved = persistRejetEntity(collaborateurId, type, request, serverTs,
+					PointageStatut.REJETE_HORS_ZONE, motif, site.getId(), credentialId, distance);
+			if (tropLoin) {
+				alerteEchecs.apresRefusTropLoin(saved, site, rayon, seuilTropLoin);
+			}
+			return avecManuel(saved, toResponse(saved));
 		}
 
 		// Horaire du site (D-P12.b) : après le GPS, avant le visage. Rejet neutre : ni étape visage, ni compteur D-P10.a.
@@ -475,6 +494,21 @@ public class PresencePointageService {
 			UUID siteId,
 			UUID credentialId,
 			Double distance) {
+		PresencePointage saved = persistRejetEntity(
+				collaborateurId, type, request, serverTs, statut, motif, siteId, credentialId, distance);
+		return avecManuel(saved, toResponse(saved));
+	}
+
+	private PresencePointage persistRejetEntity(
+			String collaborateurId,
+			PointageType type,
+			CreatePointageRequest request,
+			Instant serverTs,
+			PointageStatut statut,
+			String motif,
+			UUID siteId,
+			UUID credentialId,
+			Double distance) {
 		PresencePointage pointage = basePointage(collaborateurId, type, request, serverTs);
 		pointage.setSiteId(siteId);
 		pointage.setQrCredentialId(credentialId);
@@ -485,7 +519,7 @@ public class PresencePointageService {
 		log.info("Pointage {} collab={} motif={}", statut, collaborateurId, motif);
 		// D-P20 : ne lève jamais d'exception, le refus reste enregistré et la réponse part quoi qu'il arrive
 		alerteEchecs.apresRefus(saved);
-		return avecManuel(saved, toResponse(saved));
+		return saved;
 	}
 
 	private PresencePointage basePointage(

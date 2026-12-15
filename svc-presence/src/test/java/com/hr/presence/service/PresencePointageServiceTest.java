@@ -161,8 +161,11 @@ class PresencePointageServiceTest {
 
 		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
 		assertThat(resp.distanceMetres()).isGreaterThan(50.0);
-		// D-L01.c : virgule décimale française
-		assertThat(resp.motifRejet()).matches("Hors zone de pointage \\(\\d+,\\d m > \\d+ m\\)");
+		// D-P37 / D-L01.c : virgule décimale française et message « trop loin » au-delà du seuil (50 m)
+		assertThat(resp.motifRejet())
+				.matches("Vous êtes trop loin du point de pointage \\(\\d+,\\d m pour une zone de 50 m\\)\\.");
+		verify(alerteEchecs).apresRefusTropLoin(any(PresencePointage.class), org.mockito.ArgumentMatchers.eq(site),
+				org.mockito.ArgumentMatchers.eq(50), org.mockito.ArgumentMatchers.eq(50));
 	}
 
 	@Test
@@ -826,5 +829,142 @@ class PresencePointageServiceTest {
 		PointageResponse rejetFacial = serviceAvecEvents.pointer("collab-1", requete(36.8065, 5.0, false));
 		assertThat(rejetFacial.statut()).isEqualTo(PointageStatut.REJETE_VISAGE_NON_RECONNU);
 		org.mockito.Mockito.verifyNoInteractions(publisher);
+	}
+
+	// ---- D-P37 : rayon minimal 5 m, 2 niveaux hors périmètre (proche vs trop loin), alerte RO ----
+
+	@Test
+	void rayon5m_dansLePerimetre_valide() {
+		site.setRayonMetres(5);
+		qrEtSiteValides();
+		double lat3m = 36.8065 + (3.0 / 111_320.0);
+
+		PointageResponse resp = pointageService.pointer("collab-1", requete(lat3m, 4.0, false));
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.VALIDE);
+		assertThat(resp.distanceMetres()).isLessThanOrEqualTo(5.0);
+		org.mockito.Mockito.verifyNoInteractions(alerteEchecs);
+	}
+
+	@Test
+	void rayon5m_precisionSuperieureA5m_rejetePrecisionGps() {
+		site.setRayonMetres(5);
+		qrEtSiteValides();
+
+		PointageResponse resp = pointageService.pointer("collab-1", requete(36.8065, 8.0, false));
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_PRECISION_GPS);
+		assertThat(resp.motifRejet()).contains("±8 m > 5 m");
+		verify(alerteEchecs).apresRefus(any(PresencePointage.class));
+		verify(alerteEchecs, org.mockito.Mockito.never()).apresRefusTropLoin(any(), any(),
+				org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
+	}
+
+	@Test
+	void precisionNegativeOuNaN_rejetePrecisionGps() {
+		qrEtSiteValides();
+
+		PointageResponse neg = pointageService.pointer("collab-1", requete(36.8065, -2.0, false));
+		assertThat(neg.statut()).isEqualTo(PointageStatut.REJETE_PRECISION_GPS);
+		assertThat(neg.motifRejet()).contains("précision invalide");
+
+		PointageResponse nan = pointageService.pointer("collab-1", requete(36.8065, Double.NaN, false));
+		assertThat(nan.statut()).isEqualTo(PointageStatut.REJETE_PRECISION_GPS);
+		assertThat(nan.motifRejet()).contains("précision non fournie");
+	}
+
+	@Test
+	void horsPerimetreProche_10mPourRayon5m_demandeDeSeRapprocher_sansAlerteTropLoin() {
+		site.setRayonMetres(5);
+		qrEtSiteValides();
+		double lat10m = 36.8065 + (10.0 / 111_320.0);
+
+		PointageResponse resp = pointageService.pointer("collab-1", requete(lat10m, 4.0, false));
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
+		assertThat(resp.distanceMetres()).isBetween(8.0, 12.0);
+		assertThat(resp.motifRejet())
+				.contains("Vous êtes hors du périmètre de pointage")
+				.contains("pour une zone de 5 m")
+				.contains("Rapprochez-vous du point de pointage");
+		verify(alerteEchecs).apresRefus(any(PresencePointage.class));
+		verify(alerteEchecs, org.mockito.Mockito.never()).apresRefusTropLoin(any(), any(),
+				org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
+	}
+
+	@Test
+	void horsPerimetreBorne50m_exactementSousSeuil_pasDAlerteTropLoin() {
+		site.setRayonMetres(5);
+		qrEtSiteValides();
+		// ~49 m : strictement > 5 m mais <= 50 m (seuil trop loin par défaut)
+		double lat49m = 36.8065 + (49.0 / 111_320.0);
+
+		PointageResponse resp = pointageService.pointer("collab-1", requete(lat49m, 4.0, false));
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
+		assertThat(resp.motifRejet()).contains("Rapprochez-vous du point de pointage");
+		verify(alerteEchecs, org.mockito.Mockito.never()).apresRefusTropLoin(any(), any(),
+				org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
+	}
+
+	@Test
+	void horsPerimetreTropLoin_2_5km_formateEnKmEtAlerteRo() {
+		site.setRayonMetres(30);
+		qrEtSiteValides();
+		double lat2500m = 36.8065 + (2500.0 / 111_320.0);
+
+		PointageResponse resp = pointageService.pointer("collab-1", requete(lat2500m, 10.0, false));
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
+		assertThat(resp.motifRejet())
+				.contains("Vous êtes trop loin du point de pointage")
+				.contains("km pour une zone de 30 m");
+		verify(alerteEchecs).apresRefus(any(PresencePointage.class));
+		verify(alerteEchecs).apresRefusTropLoin(any(PresencePointage.class),
+				org.mockito.ArgumentMatchers.eq(site),
+				org.mockito.ArgumentMatchers.eq(30),
+				org.mockito.ArgumentMatchers.eq(50));
+	}
+
+	@Test
+	void siteRayon80m_superieurAuSeuil50m_seuilEffectifEst80m() {
+		site.setRayonMetres(80);
+		qrEtSiteValides();
+		// ~95 m : > max(80, 50) = 80 m -> trop loin + alerte RO avec seuilEffectif=80
+		double lat95m = 36.8065 + (95.0 / 111_320.0);
+
+		PointageResponse resp = pointageService.pointer("collab-1", requete(lat95m, 10.0, false));
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
+		assertThat(resp.motifRejet()).contains("Vous êtes trop loin du point de pointage");
+		verify(alerteEchecs).apresRefusTropLoin(any(PresencePointage.class),
+				org.mockito.ArgumentMatchers.eq(site),
+				org.mockito.ArgumentMatchers.eq(80),
+				org.mockito.ArgumentMatchers.eq(80));
+	}
+
+	@Test
+	void rejeuIdempotent_refusTropLoin_neRappellePasLAlerteRo() {
+		PresencePointage existing = new PresencePointage();
+		existing.setId(UUID.randomUUID());
+		existing.setCollaborateurId("collab-1");
+		existing.setStatut(PointageStatut.REJETE_HORS_ZONE);
+		existing.setType(com.hr.presence.domain.PointageType.ENTREE);
+		existing.setServerTs(now);
+		existing.setSiteId(site.getId());
+		existing.setDistanceMetres(1800.0);
+		existing.setMotifRejet("Vous êtes trop loin du point de pointage (1,8 km pour une zone de 5 m).");
+		existing.setIdempotencyKey("idem-trop-loin");
+		when(pointageRepository.findByCollaborateurIdAndIdempotencyKey("collab-1", "idem-trop-loin"))
+				.thenReturn(Optional.of(existing));
+
+		CreatePointageRequest req = new CreatePointageRequest(
+				validToken, "ENTREE", 36.82, 10.1815, 5.0, now, "device-1", "idem-trop-loin", false);
+
+		PointageResponse resp = pointageService.pointer("collab-1", req);
+
+		assertThat(resp.id()).isEqualTo(existing.getId());
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
+		org.mockito.Mockito.verifyNoInteractions(alerteEchecs);
 	}
 }

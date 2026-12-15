@@ -206,4 +206,113 @@ class AlerteEchecsPointageServiceTest {
 		assertThatCode(() -> service.apresRefus(refus(PointageStatut.REJETE_HORS_ZONE))).doesNotThrowAnyException();
 		verifyNoInteractions(eventPublisher);
 	}
+
+	// ---- D-P37 : alerte immédiate au RO en cas de pointage trop loin (> seuil) ----
+
+	private PresencePointage refusTropLoin(double distanceMetres) {
+		PresencePointage p = new PresencePointage();
+		p.setId(UUID.randomUUID());
+		p.setCollaborateurId(ficheId.toString());
+		p.setType(com.hr.presence.domain.PointageType.ENTREE);
+		p.setStatut(PointageStatut.REJETE_HORS_ZONE);
+		p.setServerTs(MAINTENANT);
+		p.setSiteId(UUID.randomUUID());
+		p.setDistanceMetres(distanceMetres);
+		p.setLatitude(36.8065);
+		p.setLongitude(10.1815);
+		return p;
+	}
+
+	@Test
+	void refusTropLoin_notifieUniquementLeRoSansCoordonneesGps() {
+		PresencePointage r = refusTropLoin(2500.0);
+		when(pointageRepository.existsByCollaborateurIdAndSiteIdAndStatutAndDistanceMetresGreaterThanAndServerTsGreaterThanEqualAndIdNot(
+				anyString(), any(), eq(PointageStatut.REJETE_HORS_ZONE), eq(50.0), any(), eq(r.getId())))
+				.thenReturn(false);
+		when(referentielClient.monValideurPointage()).thenReturn(new ValideurPointage(
+				ficheId, UUID.randomUUID(), "Sarra Khemiri", UUID.randomUUID(), responsableCompte, "Omar Belhadj"));
+
+		service.apresRefusTropLoin(r, site, 5, 50);
+
+		ArgumentCaptor<String> corps = ArgumentCaptor.forClass(String.class);
+		ArgumentCaptor<ObjetNotification> objet = ArgumentCaptor.forClass(ObjetNotification.class);
+		verify(eventPublisher).notifier(eq(responsableCompte.toString()),
+				eq("Pointage refusé (trop loin) — Sarra Khemiri"), corps.capture(), objet.capture());
+		verify(eventPublisher, never()).notifier(eq(PresenceEventPublisher.DESTINATAIRE_RH),
+				anyString(), anyString(), any(ObjetNotification.class));
+		assertThat(corps.getValue())
+				.contains("Sarra Khemiri")
+				.contains("d'entrée trop loin du site « Agence Lac » à 14:32")
+				.contains("2,5 km pour une zone de 5 m")
+				.doesNotContain("36.8065")
+				.doesNotContain("10.1815");
+		assertThat(objet.getValue().type()).isEqualTo(ObjetNotification.COLLABORATEUR);
+		assertThat(objet.getValue().evenement()).isEqualTo("POINTAGE_TROP_LOIN");
+		assertThat(objet.getValue().id()).isEqualTo(ficheId);
+	}
+
+	@Test
+	void refusTropLoin_cooldownAntiSpam_ignoreSecondeTentativeDansLes15Min() {
+		PresencePointage r = refusTropLoin(180.0);
+		when(pointageRepository.existsByCollaborateurIdAndSiteIdAndStatutAndDistanceMetresGreaterThanAndServerTsGreaterThanEqualAndIdNot(
+				anyString(), any(), eq(PointageStatut.REJETE_HORS_ZONE), eq(50.0), any(), eq(r.getId())))
+				.thenReturn(true);
+
+		service.apresRefusTropLoin(r, site, 30, 50);
+
+		verifyNoInteractions(eventPublisher, referentielClient);
+	}
+
+	@Test
+	void refusTropLoin_autoNotificationEvitee_replieSurRh() {
+		PresencePointage r = refusTropLoin(120.0);
+		UUID compteCollab = UUID.randomUUID();
+		when(pointageRepository.existsByCollaborateurIdAndSiteIdAndStatutAndDistanceMetresGreaterThanAndServerTsGreaterThanEqualAndIdNot(
+				anyString(), any(), eq(PointageStatut.REJETE_HORS_ZONE), eq(50.0), any(), eq(r.getId())))
+				.thenReturn(false);
+		when(referentielClient.monValideurPointage()).thenReturn(new ValideurPointage(
+				ficheId, compteCollab, "Chef Auto", ficheId, compteCollab, "Chef Auto"));
+
+		service.apresRefusTropLoin(r, site, 5, 50);
+
+		verify(eventPublisher).notifier(eq(PresenceEventPublisher.DESTINATAIRE_RH),
+				eq("Pointage refusé (trop loin) — Chef Auto"), anyString(), any(ObjetNotification.class));
+		verify(eventPublisher, never()).notifier(eq(compteCollab.toString()),
+				anyString(), anyString(), any(ObjetNotification.class));
+	}
+
+	@Test
+	void refusTropLoin_sansValideurOuReferentielEnErreur_replieSurRhSansException() {
+		PresencePointage r = refusTropLoin(85.0);
+		when(pointageRepository.existsByCollaborateurIdAndSiteIdAndStatutAndDistanceMetresGreaterThanAndServerTsGreaterThanEqualAndIdNot(
+				anyString(), any(), eq(PointageStatut.REJETE_HORS_ZONE), eq(50.0), any(), eq(r.getId())))
+				.thenReturn(false);
+		when(referentielClient.monValideurPointage()).thenThrow(new IllegalStateException("ref KO"));
+
+		assertThatCode(() -> service.apresRefusTropLoin(r, site, 5, 50)).doesNotThrowAnyException();
+
+		verify(eventPublisher).notifier(eq(PresenceEventPublisher.DESTINATAIRE_RH),
+				eq("Pointage refusé (trop loin) — Un collaborateur"), anyString(), any(ObjetNotification.class));
+	}
+
+	@Test
+	void refusTropLoin_distanceInferieureOuEgaleAuSeuil_nEmetRien() {
+		PresencePointage r = refusTropLoin(50.0);
+		service.apresRefusTropLoin(r, site, 5, 50);
+		verifyNoInteractions(pointageRepository, referentielClient, eventPublisher);
+	}
+
+	@Test
+	void refusTropLoin_kafkaEnErreur_nePropagePasDException() {
+		PresencePointage r = refusTropLoin(90.0);
+		when(pointageRepository.existsByCollaborateurIdAndSiteIdAndStatutAndDistanceMetresGreaterThanAndServerTsGreaterThanEqualAndIdNot(
+				anyString(), any(), eq(PointageStatut.REJETE_HORS_ZONE), eq(50.0), any(), eq(r.getId())))
+				.thenReturn(false);
+		when(referentielClient.monValideurPointage()).thenReturn(new ValideurPointage(
+				ficheId, UUID.randomUUID(), "Sarra Khemiri", UUID.randomUUID(), responsableCompte, "Omar Belhadj"));
+		doThrow(new IllegalStateException("kafka KO")).when(eventPublisher)
+				.notifier(anyString(), anyString(), anyString(), any(ObjetNotification.class));
+
+		assertThatCode(() -> service.apresRefusTropLoin(r, site, 5, 50)).doesNotThrowAnyException();
+	}
 }

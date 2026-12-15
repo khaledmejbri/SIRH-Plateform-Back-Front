@@ -28,7 +28,7 @@ export const TYPES_LIEU: { value: TypeLieu; label: string; rayonDefaut: number; 
 
 export type ModeQr = 'PAPIER' | 'ECRAN';
 
-export const RAYON_MIN = 10;
+export const RAYON_MIN = 5;
 export const RAYON_MAX = 100;
 
 export type PresenceSite = {

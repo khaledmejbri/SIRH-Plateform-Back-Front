@@ -72,8 +72,11 @@ class PresenceSiteServiceTypeLieuTest {
 	}
 
 	@Test
-	void rayonHorsBornes_refuse() {
-		assertThatThrownBy(() -> service.create(new CreateSiteRequest("X", "X", null, null, "EXTERIEUR", 5)))
+	void rayon5m_accepte_et_rayonHorsBornes_refuse() {
+		SiteResponse minOk = service.create(new CreateSiteRequest("MIN", "Porte Nord", null, null, "EXTERIEUR", 5));
+		assertThat(minOk.rayonMetres()).isEqualTo(5);
+
+		assertThatThrownBy(() -> service.create(new CreateSiteRequest("X", "X", null, null, "EXTERIEUR", 4)))
 				.isInstanceOf(PresenceMetierException.class);
 		assertThatThrownBy(() -> service.create(new CreateSiteRequest("Y", "Y", null, null, "EXTERIEUR", 150)))
 				.isInstanceOf(PresenceMetierException.class);

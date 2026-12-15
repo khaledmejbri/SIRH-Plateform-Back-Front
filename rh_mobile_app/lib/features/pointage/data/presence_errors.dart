@@ -2,6 +2,17 @@ import 'package:dio/dio.dart';
 
 import 'presence_models.dart';
 
+/// Formate une distance de pointage en français : « 10,0 m » sous 1 km, « 2,5 km » à partir de 1 km (D-P37).
+String formatDistancePointage(double metres) {
+  if (!metres.isFinite || metres < 0) return '—';
+  if (metres >= 1000) {
+    final km = (metres / 1000).toStringAsFixed(1).replaceAll('.', ',');
+    return '$km km';
+  }
+  final m = metres.toStringAsFixed(1).replaceAll('.', ',');
+  return '$m m';
+}
+
 /// Libellés métier pour les statuts `REJETE_*` (R-P07…R-P12).
 String messageMotifPointage(String? statut, {String? motifServeur}) {
   final fromServer = motifServeur?.trim();

@@ -76,9 +76,9 @@ class PresenceParametresAdminServiceTest {
 	@CsvSource({
 			"delai_grace_retard_minutes,-1,false", "delai_grace_retard_minutes,0,true", "delai_grace_retard_minutes,60,true",
 			"delai_grace_retard_minutes,61,false",
-			"rayon_defaut_exterieur_metres,9,false", "rayon_defaut_exterieur_metres,10,true",
+			"rayon_defaut_exterieur_metres,4,false", "rayon_defaut_exterieur_metres,5,true",
 			"rayon_defaut_exterieur_metres,100,true", "rayon_defaut_exterieur_metres,101,false",
-			"rayon_defaut_interieur_metres,9,false", "rayon_defaut_interieur_metres,10,true",
+			"rayon_defaut_interieur_metres,4,false", "rayon_defaut_interieur_metres,5,true",
 			"rayon_defaut_interieur_metres,100,true", "rayon_defaut_interieur_metres,101,false",
 			"seuil_pointages_manuels_mois,0,false", "seuil_pointages_manuels_mois,1,true",
 			"seuil_pointages_manuels_mois,31,true", "seuil_pointages_manuels_mois,32,false",

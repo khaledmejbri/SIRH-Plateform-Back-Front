@@ -20,7 +20,7 @@ public record CreateSiteRequest(
 		/** EXTERIEUR (défaut) ou INTERIEUR — D-P01. */
 		@JsonProperty("type_lieu") String typeLieu,
 
-		/** Optionnel : défaut selon le type de lieu ; 10 à 100 m. */
+		/** Optionnel : défaut selon le type de lieu ; 5 à 100 m (D-P37). */
 		@JsonProperty("rayon_metres") Integer rayonMetres
 ) {
 }

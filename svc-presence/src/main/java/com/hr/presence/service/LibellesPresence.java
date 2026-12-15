@@ -89,6 +89,21 @@ public final class LibellesPresence {
 		return new DecimalFormat("#,##0.0", symboles).format(valeur) + " m";
 	}
 
+	/** Distance lisible pour les messages utilisateur et alertes RO (D-P37) : « 10,0 m » sous 1 km, « 2,5 km » dès 1 km. */
+	public static String distanceLisible(double metres) {
+		if (!Double.isFinite(metres) || metres < 0) {
+			return "";
+		}
+		DecimalFormatSymbols symboles = new DecimalFormatSymbols(Locale.FRANCE);
+		symboles.setGroupingSeparator(' ');
+		symboles.setDecimalSeparator(',');
+		DecimalFormat fmt = new DecimalFormat("#,##0.0", symboles);
+		if (metres >= 1000.0) {
+			return fmt.format(metres / 1000.0) + " km";
+		}
+		return fmt.format(metres) + " m";
+	}
+
 	/** Instant en heure de Tunis : « 10/11 à 08:02 » (D-P23). */
 	public static String jourHeure(Instant instant) {
 		return JOUR_HEURE.format(instant);

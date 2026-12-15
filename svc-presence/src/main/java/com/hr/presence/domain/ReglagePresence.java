@@ -11,8 +11,8 @@ public enum ReglagePresence {
 
 	SEUIL_POINTAGES_MANUELS_MOIS("seuil_pointages_manuels_mois", "Seuil de pointages manuels par mois", 1, 31, "NOMBRE", 3),
 	DELAI_GRACE_RETARD_MINUTES("delai_grace_retard_minutes", "Délai de grâce des retards", 0, 60, "MINUTES", 0),
-	RAYON_DEFAUT_EXTERIEUR_METRES("rayon_defaut_exterieur_metres", "Rayon par défaut d'un site extérieur", 10, 100, "METRES", 20),
-	RAYON_DEFAUT_INTERIEUR_METRES("rayon_defaut_interieur_metres", "Rayon par défaut d'un site intérieur", 10, 100, "METRES", 50),
+	RAYON_DEFAUT_EXTERIEUR_METRES("rayon_defaut_exterieur_metres", "Rayon par défaut d'un site extérieur", 5, 100, "METRES", 20),
+	RAYON_DEFAUT_INTERIEUR_METRES("rayon_defaut_interieur_metres", "Rayon par défaut d'un site intérieur", 5, 100, "METRES", 50),
 	/** D-P22 : plafond de distance et de précision d'un refus rattrapable ; celui en vigueur à la création s'applique. */
 	PLAFOND_DISTANCE_MANUEL_METRES("plafond_distance_manuel_metres", "Plafond de distance pour un pointage manuel", 100, 1000, "METRES", 300),
 	/** D-P23.a : délai pour demander un pointage manuel après le refus. */

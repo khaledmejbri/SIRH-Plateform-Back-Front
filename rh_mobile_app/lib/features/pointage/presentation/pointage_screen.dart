@@ -34,7 +34,8 @@ class PointageScreen extends ConsumerStatefulWidget {
 
 enum _PointageStep { scan, type, submitting, result }
 
-class _PointageScreenState extends ConsumerState<PointageScreen> {
+class _PointageScreenState extends ConsumerState<PointageScreen>
+    with WidgetsBindingObserver {
   _PointageStep _step = _PointageStep.scan;
   String? _qrToken;
   TypePointage? _type;
@@ -43,6 +44,8 @@ class _PointageScreenState extends ConsumerState<PointageScreen> {
   bool _demandeEnvoyee = false;
   String? _error;
   bool _busy = false;
+  bool _localisationDesactivee = false;
+  bool _forcerGpsFrais = false;
 
   /// Fin du blocage après 3 échecs faciaux (D-P10), venue de `GET /moi`, du 3e rejet ou d'un 409.
   DateTime? _bloqueJusqua;
@@ -58,8 +61,78 @@ class _PointageScreenState extends ConsumerState<PointageScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _verifierLocalisation();
     _loadSuggestion();
     _chargerEtatFacial();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _verifierLocalisation();
+    }
+  }
+
+  Future<void> _verifierLocalisation() async {
+    final etat = await PresenceGps.etatService();
+    if (!mounted) return;
+    final desactivee = etat == EtatServiceLocalisation.desactive;
+    if (desactivee != _localisationDesactivee) {
+      setState(() {
+        _localisationDesactivee = desactivee;
+        if (!desactivee && _error != null && _error!.contains('localisation')) {
+          _error = null;
+        }
+      });
+    }
+  }
+
+  Future<void> _ouvrirReglagesLocalisation() async {
+    final ouvert = await PresenceGps.ouvrirReglagesLocalisation();
+    if (!mounted) return;
+    if (!ouvert) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Impossible d’ouvrir les réglages automatiquement. Activez la localisation dans les paramètres du téléphone.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _proposerActivationLocalisation() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Localisation désactivée'),
+        content: const Text(
+          'La localisation (GPS) doit être activée sur votre téléphone pour pouvoir pointer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Annuler'),
+          ),
+          FilledButton.icon(
+            key: const Key('btn_dialog_ouvrir_localisation'),
+            onPressed: () async {
+              Navigator.of(dialogContext).pop();
+              await _ouvrirReglagesLocalisation();
+            },
+            icon: const Icon(Icons.location_on_rounded),
+            label: const Text('Ouvrir la localisation'),
+          ),
+        ],
+      ),
+    );
   }
 
   bool get _estBloque => _bloqueJusqua != null && _bloqueJusqua!.isAfter(DateTime.now());
@@ -138,8 +211,14 @@ class _PointageScreenState extends ConsumerState<PointageScreen> {
           child: Column(
             children: [
               const FacialPointageBanner(),
+              if (_localisationDesactivee) ...[
+                _LocalisationDesactiveeBanner(
+                  onOuvrir: _ouvrirReglagesLocalisation,
+                ),
+                const SizedBox(height: 16),
+              ],
               _StepIndicator(step: _stepIndex),
-              const SizedBox(height: 32),
+              const SizedBox(height: 24),
               Expanded(child: _buildContent()),
             ],
           ),
@@ -248,94 +327,104 @@ class _PointageScreenState extends ConsumerState<PointageScreen> {
   }
 
   Widget _buildTypeChoice() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Type de pointage',
-          style: Theme.of(context)
-              .textTheme
-              .titleMedium
-              ?.copyWith(fontWeight: FontWeight.w700),
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 12),
-        _buildFenetre(),
-        const SizedBox(height: 8),
-        Text(
-          'Votre position GPS sera envoyée au serveur (contrôle ≤ 50 m).',
-          style: Theme.of(context).textTheme.bodySmall,
-          textAlign: TextAlign.center,
-        ),
-        if (_suggestion != null) ...[
-          const SizedBox(height: 12),
-          Text(
-            _suggestion == TypePointage.sortie
-                ? 'Suggestion : SORTIE (dernier pointage = ENTREE)'
-                : 'Suggestion : ENTREE (dernier pointage = SORTIE)',
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: AppTheme.primary,
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: IntrinsicHeight(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Type de pointage',
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                  textAlign: TextAlign.center,
                 ),
-            textAlign: TextAlign.center,
-          ),
-        ],
-        const SizedBox(height: 28),
-        Row(
-          children: [
-            Expanded(
-              child: _TypeButton(
-                label: 'Entrée',
-                icon: Icons.login_rounded,
-                selected: _type == TypePointage.entree,
-                suggested: _suggestion == TypePointage.entree,
-                onTap: () => setState(() => _type = TypePointage.entree),
-              ),
+                const SizedBox(height: 12),
+                _buildFenetre(),
+                const SizedBox(height: 8),
+                Text(
+                  'Votre position GPS sera envoyée au serveur (contrôle dans le périmètre du site).',
+                  style: Theme.of(context).textTheme.bodySmall,
+                  textAlign: TextAlign.center,
+                ),
+                if (_suggestion != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    _suggestion == TypePointage.sortie
+                        ? 'Suggestion : SORTIE (dernier pointage = ENTREE)'
+                        : 'Suggestion : ENTREE (dernier pointage = SORTIE)',
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          color: AppTheme.primary,
+                        ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                const SizedBox(height: 28),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _TypeButton(
+                        label: 'Entrée',
+                        icon: Icons.login_rounded,
+                        selected: _type == TypePointage.entree,
+                        suggested: _suggestion == TypePointage.entree,
+                        onTap: () => setState(() => _type = TypePointage.entree),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _TypeButton(
+                        label: 'Sortie',
+                        icon: Icons.logout_rounded,
+                        selected: _type == TypePointage.sortie,
+                        suggested: _suggestion == TypePointage.sortie,
+                        onTap: () => setState(() => _type = TypePointage.sortie),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    _error!,
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(color: AppTheme.error),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                const Spacer(),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: _type == null || _busy ? null : _submitPointage,
+                  icon: const Icon(Icons.my_location_rounded),
+                  label: const Text('Pointer avec ma position'),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() {
+                            _step = _PointageStep.scan;
+                            _qrToken = null;
+                            _type = null;
+                            _error = null;
+                            _fenetre = null;
+                            _fenetreErreur = null;
+                            _fenetreEnChargement = false;
+                          }),
+                  child: const Text('Rescanner'),
+                ),
+              ],
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _TypeButton(
-                label: 'Sortie',
-                icon: Icons.logout_rounded,
-                selected: _type == TypePointage.sortie,
-                suggested: _suggestion == TypePointage.sortie,
-                onTap: () => setState(() => _type = TypePointage.sortie),
-              ),
-            ),
-          ],
-        ),
-        if (_error != null) ...[
-          const SizedBox(height: 16),
-          Text(
-            _error!,
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
-                ?.copyWith(color: AppTheme.error),
-            textAlign: TextAlign.center,
           ),
-        ],
-        const Spacer(),
-        FilledButton.icon(
-          onPressed: _type == null || _busy ? null : _submitPointage,
-          icon: const Icon(Icons.my_location_rounded),
-          label: const Text('Pointer avec ma position'),
         ),
-        const SizedBox(height: 8),
-        TextButton(
-          onPressed: _busy
-              ? null
-              : () => setState(() {
-                    _step = _PointageStep.scan;
-                    _qrToken = null;
-                    _type = null;
-                    _error = null;
-                    _fenetre = null;
-                    _fenetreErreur = null;
-                    _fenetreEnChargement = false;
-                  }),
-          child: const Text('Rescanner'),
-        ),
-      ],
+      ),
     );
   }
 
@@ -377,7 +466,7 @@ class _PointageScreenState extends ConsumerState<PointageScreen> {
             if (tsLabel != null) 'Heure serveur : $tsLabel',
             if (result?.siteLibelle != null) 'Site : ${result!.siteLibelle}',
             if (result?.distanceMetres != null)
-              'Distance : ${result!.distanceMetres!.toStringAsFixed(1)} m',
+              'Distance : ${formatDistancePointage(result!.distanceMetres!)}',
             if (result?.sansVerificationFaciale == true)
               'Pointage enregistré sans vérification faciale.',
           ].whereType<String>().join('\n')
@@ -387,7 +476,7 @@ class _PointageScreenState extends ConsumerState<PointageScreen> {
               motifServeur: result?.motifRejet,
             ),
             if (result?.distanceMetres != null)
-              'Distance mesurée : ${result!.distanceMetres!.toStringAsFixed(1)} m',
+              'Distance mesurée : ${formatDistancePointage(result!.distanceMetres!)}',
             if (echecFacial && echecs != null && blocage == null) 'Échec facial $echecs sur 3.',
             if (blocage != null) 'Pointage bloqué après 3 échecs faciaux.',
           ].join('\n');
@@ -481,6 +570,17 @@ class _PointageScreenState extends ConsumerState<PointageScreen> {
 
   Future<void> _startQrScan(BuildContext context) async {
     setState(() => _error = null);
+    final etatLoc = await PresenceGps.etatService();
+    if (!mounted) return;
+    if (etatLoc == EtatServiceLocalisation.desactive) {
+      setState(() => _localisationDesactivee = true);
+      await _proposerActivationLocalisation();
+      return;
+    }
+    if (_localisationDesactivee) {
+      setState(() => _localisationDesactivee = false);
+    }
+    if (!context.mounted) return;
     final result = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -567,15 +667,22 @@ class _PointageScreenState extends ConsumerState<PointageScreen> {
       _step = _PointageStep.submitting;
     });
 
-    final gps = await PresenceGps.obtain();
+    final gps = await PresenceGps.obtain(fresh: _forcerGpsFrais);
     if (!mounted) return;
     if (gps.position == null) {
       setState(() {
         _busy = false;
         _step = _PointageStep.type;
         _error = gps.error ?? 'GPS requis pour pointer.';
+        if (gps.locationDisabled) _localisationDesactivee = true;
       });
+      if (gps.locationDisabled) {
+        await _proposerActivationLocalisation();
+      }
       return;
+    }
+    if (_localisationDesactivee) {
+      setState(() => _localisationDesactivee = false);
     }
 
     final pos = gps.position!;
@@ -647,6 +754,8 @@ class _PointageScreenState extends ConsumerState<PointageScreen> {
         _busy = false;
         _result = result;
         _step = _PointageStep.result;
+        _forcerGpsFrais = result.statut == PointageStatut.rejeteHorsZone ||
+            result.statut == PointageStatut.rejetePrecisionGps;
         // Seul le serveur dit si le refus est rattrapable par un pointage manuel (D-P22.a).
         if (result.manuelPossible && result.id != null) {
           _dernierRejetId = result.id;
@@ -830,33 +939,82 @@ class _StepCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 96,
+              height: 96,
+              decoration: BoxDecoration(color: iconBg, shape: BoxShape.circle),
+              child: Icon(icon, size: 48, color: iconColor),
+            ),
+            const SizedBox(height: 24),
+            Text(
+              title,
+              style: Theme.of(context)
+                  .textTheme
+                  .titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              subtitle,
+              style: Theme.of(context).textTheme.bodySmall,
+              textAlign: TextAlign.center,
+            ),
+            if (extra != null) ...[const SizedBox(height: 12), extra!],
+            const SizedBox(height: 36),
+            SizedBox(width: double.infinity, child: action),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LocalisationDesactiveeBanner extends StatelessWidget {
+  const _LocalisationDesactiveeBanner({required this.onOuvrir});
+
+  final VoidCallback onOuvrir;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('banner_localisation_desactivee'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppTheme.warningSurface,
+        borderRadius: BorderRadius.circular(AppTheme.radius),
+        border: Border.all(color: AppTheme.warning.withValues(alpha: 0.35)),
+      ),
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            width: 96,
-            height: 96,
-            decoration: BoxDecoration(color: iconBg, shape: BoxShape.circle),
-            child: Icon(icon, size: 48, color: iconColor),
+          Row(
+            children: [
+              const Icon(Icons.location_off_rounded, color: AppTheme.warning),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Localisation désactivée. Activez le GPS sur votre téléphone pour pouvoir pointer.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: AppTheme.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 24),
-          Text(
-            title,
-            style: Theme.of(context)
-                .textTheme
-                .titleMedium
-                ?.copyWith(fontWeight: FontWeight.w700),
-            textAlign: TextAlign.center,
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            key: const Key('btn_ouvrir_localisation'),
+            onPressed: onOuvrir,
+            icon: const Icon(Icons.location_on_rounded, size: 18),
+            label: const Text('Ouvrir la localisation'),
           ),
-          const SizedBox(height: 8),
-          Text(
-            subtitle,
-            style: Theme.of(context).textTheme.bodySmall,
-            textAlign: TextAlign.center,
-          ),
-          if (extra != null) ...[const SizedBox(height: 12), extra!],
-          const SizedBox(height: 36),
-          SizedBox(width: double.infinity, child: action),
         ],
       ),
     );

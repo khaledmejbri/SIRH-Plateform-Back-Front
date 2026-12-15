@@ -2,6 +2,7 @@ package com.example.rh_mobile_app
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -10,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -25,10 +27,22 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "isLocationEnabled" -> {
                         val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-                        result.success(
-                            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
-                                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER),
-                        )
+                        result.success(isLocationServiceEnabled(lm))
+                    }
+                    // D-P37 : ouvre directement les réglages de localisation Android.
+                    "openLocationSettings" -> {
+                        val opened = try {
+                            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                            true
+                        } catch (_: Exception) {
+                            try {
+                                startActivity(Intent(Settings.ACTION_SETTINGS))
+                                true
+                            } catch (_: Exception) {
+                                false
+                            }
+                        }
+                        result.success(opened)
                     }
                     // fresh = true : ignore la dernière position connue (pose du site par moyenne, D-P03)
                     "getCurrentPosition" -> obtainPosition(result, call.argument<Boolean>("fresh") == true)
@@ -62,6 +76,15 @@ class MainActivity : FlutterActivity() {
             product.contains("vbox")
     }
 
+    @Suppress("DEPRECATION")
+    private fun isLocationServiceEnabled(lm: LocationManager): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lm.isLocationEnabled
+        } else {
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+
     private fun obtainPosition(result: MethodChannel.Result, fresh: Boolean = false) {
         val fine = ContextCompat.checkSelfPermission(
             this,
@@ -77,9 +100,7 @@ class MainActivity : FlutterActivity() {
         }
 
         val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER) &&
-            !lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
-        ) {
+        if (!isLocationServiceEnabled(lm)) {
             result.error("DISABLED", "GPS désactivé", null)
             return
         }
@@ -95,8 +116,8 @@ class MainActivity : FlutterActivity() {
             }
         }.maxByOrNull { it.time }
 
-        // Dernière position récente (< 2 min) : réponse immédiate.
-        if (!fresh && last != null && System.currentTimeMillis() - last.time < 120_000) {
+        // Dernière position très récente (< 15 s) : évite un cache périmé quand l'utilisateur se rapproche (D-P37).
+        if (!fresh && last != null && System.currentTimeMillis() - last.time < 15_000) {
             result.success(locationMap(last))
             return
         }
@@ -134,7 +155,7 @@ class MainActivity : FlutterActivity() {
                     lm.removeUpdates(listener)
                 } catch (_: Exception) {
                 }
-                if (last != null && !fresh) {
+                if (last != null && !fresh && System.currentTimeMillis() - last.time < 60_000) {
                     result.success(locationMap(last))
                 } else {
                     result.error(

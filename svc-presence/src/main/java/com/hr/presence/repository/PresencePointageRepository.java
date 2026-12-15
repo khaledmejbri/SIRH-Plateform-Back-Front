@@ -31,6 +31,10 @@ public interface PresencePointageRepository extends JpaRepository<PresencePointa
 	long countByCollaborateurIdAndStatutInAndServerTsGreaterThanEqualAndServerTsLessThan(
 			String collaborateurId, java.util.Collection<PointageStatut> statuts, Instant debut, Instant fin);
 
+	/** Anti-spam alerte immédiate « trop loin » (D-P37) : un refus similaire existe déjà dans la fenêtre cooldown. */
+	boolean existsByCollaborateurIdAndSiteIdAndStatutAndDistanceMetresGreaterThanAndServerTsGreaterThanEqualAndIdNot(
+			String collaborateurId, UUID siteId, PointageStatut statut, double seuilTropLoin, Instant depuis, UUID excludeId);
+
 	Page<PresencePointage> findByCollaborateurIdOrderByServerTsDesc(String collaborateurId, Pageable pageable);
 
 	/**

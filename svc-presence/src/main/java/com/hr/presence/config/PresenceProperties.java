@@ -318,11 +318,15 @@ public class PresenceProperties {
 		private int defaultRadiusMetres = 50;
 		/** Plafond absolu de précision acceptée ; la règle D-P01 exige en plus précision ≤ rayon du site. */
 		private double maxAccuracyMetres = 100;
-		/** Rayons par défaut et bornes (D-P01). */
+		/** Rayons par défaut et bornes (D-P01, D-P37). */
 		private int defaultRadiusExterieurMetres = 20;
 		private int defaultRadiusInterieurMetres = 50;
-		private int minRadiusMetres = 10;
+		private int minRadiusMetres = 5;
 		private int maxRadiusMetres = 100;
+		/** Seuil au-delà duquel un refus hors zone est jugé « trop loin » et déclenche une alerte RO (D-P37). */
+		private int seuilTropLoinMetres = 50;
+		/** Anti-spam en minutes par (collaborateur, site) sur l'alerte immédiate « trop loin » (D-P37, 0 = désactivé). */
+		private int alerteTropLoinCooldownMinutes = 15;
 		/** Précision exigée à la pose de l'emplacement du site (D-P03). */
 		private double anchorAccuracyExterieurMetres = 10;
 		private double anchorAccuracyInterieurMetres = 25;
@@ -401,6 +405,22 @@ public class PresenceProperties {
 
 		public void setMaxAccuracyMetres(double maxAccuracyMetres) {
 			this.maxAccuracyMetres = maxAccuracyMetres;
+		}
+
+		public int getSeuilTropLoinMetres() {
+			return seuilTropLoinMetres;
+		}
+
+		public void setSeuilTropLoinMetres(int seuilTropLoinMetres) {
+			this.seuilTropLoinMetres = Math.max(1, seuilTropLoinMetres);
+		}
+
+		public int getAlerteTropLoinCooldownMinutes() {
+			return alerteTropLoinCooldownMinutes;
+		}
+
+		public void setAlerteTropLoinCooldownMinutes(int alerteTropLoinCooldownMinutes) {
+			this.alerteTropLoinCooldownMinutes = Math.max(0, alerteTropLoinCooldownMinutes);
 		}
 	}
 

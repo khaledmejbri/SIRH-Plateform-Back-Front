@@ -36,6 +36,17 @@ import UIKit
       switch call.method {
       case "isLocationEnabled":
         result(CLLocationManager.locationServicesEnabled())
+      case "openLocationSettings":
+        DispatchQueue.main.async {
+          guard let url = URL(string: UIApplication.openSettingsURLString),
+                UIApplication.shared.canOpenURL(url) else {
+            result(false)
+            return
+          }
+          UIApplication.shared.open(url, options: [:]) { success in
+            result(success)
+          }
+        }
       case "getCurrentPosition":
         // fresh = true : ignore la dernière position en cache (pose du site par moyenne, D-P03)
         let args = call.arguments as? [String: Any]

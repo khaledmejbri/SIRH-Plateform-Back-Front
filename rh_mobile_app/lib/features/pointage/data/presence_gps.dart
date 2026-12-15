@@ -18,15 +18,51 @@ class GpsFix {
   final bool isMock;
 }
 
-/// GPS appareil : permission_handler + canal natif Android `rh_connect/location`.
+/// État du service de localisation de l’appareil (D-P37).
+enum EtatServiceLocalisation { active, desactive, nonSupporte }
+
+/// GPS appareil : permission_handler + canal natif Android/iOS `rh_connect/location`.
 class PresenceGps {
   PresenceGps._();
 
   static const _channel = MethodChannel('rh_connect/location');
 
+  static const _msgLocalisationDesactivee =
+      'La localisation est désactivée. Activez le GPS pour pointer.';
+
+  /// Vérifie si le service de localisation (GPS) du téléphone est activé (D-P37).
+  static Future<EtatServiceLocalisation> etatService() async {
+    try {
+      final serviceOk = await _channel.invokeMethod<bool>('isLocationEnabled');
+      return serviceOk == true
+          ? EtatServiceLocalisation.active
+          : EtatServiceLocalisation.desactive;
+    } on MissingPluginException {
+      return EtatServiceLocalisation.nonSupporte;
+    } on PlatformException catch (e) {
+      if (e.code == 'DISABLED') {
+        return EtatServiceLocalisation.desactive;
+      }
+      return EtatServiceLocalisation.nonSupporte;
+    }
+  }
+
+  /// Ouvre les réglages de localisation du téléphone (D-P37).
+  static Future<bool> ouvrirReglagesLocalisation() async {
+    try {
+      final opened = await _channel.invokeMethod<bool>('openLocationSettings');
+      return opened == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   /// Position courante ou message d’erreur métier (jamais silent success).
   /// [fresh] : ignore la dernière position en cache (mesures successives de la pose du site).
-  static Future<({GpsFix? position, String? error})> obtain({
+  static Future<({GpsFix? position, String? error, bool locationDisabled})>
+      obtain({
     bool fresh = false,
   }) async {
     try {
@@ -34,8 +70,8 @@ class PresenceGps {
       if (serviceOk != true) {
         return (
           position: null,
-          error:
-              'La localisation est désactivée. Activez le GPS pour pointer.',
+          error: _msgLocalisationDesactivee,
+          locationDisabled: true,
         );
       }
     } on MissingPluginException {
@@ -43,19 +79,21 @@ class PresenceGps {
         position: null,
         error:
             'Localisation indisponible sur cette plateforme. Utilisez un iPhone ou un Android.',
+        locationDisabled: false,
       );
     } on PlatformException catch (e) {
       if (e.code == 'DISABLED') {
         return (
           position: null,
-          error:
-              'La localisation est désactivée. Activez le GPS pour pointer.',
+          error: _msgLocalisationDesactivee,
+          locationDisabled: true,
         );
       }
       return (
         position: null,
         error: e.message ??
             'Impossible d’obtenir la position GPS. Réessayez à l’extérieur.',
+        locationDisabled: false,
       );
     }
 
@@ -68,6 +106,7 @@ class PresenceGps {
         position: null,
         error:
             'Localisation définitivement refusée. Autorisez-la dans les réglages de l’appareil.',
+        locationDisabled: false,
       );
     }
     if (!status.isGranted) {
@@ -75,6 +114,7 @@ class PresenceGps {
         position: null,
         error:
             'Autorisation de localisation refusée. Activez-la dans les réglages.',
+        locationDisabled: false,
       );
     }
 
@@ -88,18 +128,23 @@ class PresenceGps {
           position: null,
           error:
               'Impossible d’obtenir la position GPS. Réessayez à l’extérieur.',
+          locationDisabled: false,
         );
       }
       final lat = (raw['latitude'] as num?)?.toDouble();
       final lon = (raw['longitude'] as num?)?.toDouble();
-      if (lat == null || lon == null) {
+      if (lat == null || lon == null || !lat.isFinite || !lon.isFinite) {
         return (
           position: null,
           error:
               'Impossible d’obtenir la position GPS. Réessayez à l’extérieur.',
+          locationDisabled: false,
         );
       }
-      final accuracy = (raw['accuracyMeters'] as num?)?.toDouble();
+      final rawAccuracy = (raw['accuracyMeters'] as num?)?.toDouble();
+      final accuracy = (rawAccuracy != null && rawAccuracy.isFinite && rawAccuracy >= 0)
+          ? rawAccuracy
+          : null;
       return (
         position: GpsFix(
           latitude: lat,
@@ -108,25 +153,28 @@ class PresenceGps {
           isMock: raw['isMock'] == true,
         ),
         error: null,
+        locationDisabled: false,
       );
     } on PlatformException catch (e) {
       if (e.code == 'DISABLED') {
         return (
           position: null,
-          error:
-              'La localisation est désactivée. Activez le GPS pour pointer.',
+          error: _msgLocalisationDesactivee,
+          locationDisabled: true,
         );
       }
       return (
         position: null,
         error: e.message ??
             'Impossible d’obtenir la position GPS. Réessayez à l’extérieur.',
+        locationDisabled: false,
       );
     } catch (_) {
       return (
         position: null,
         error:
             'Impossible d’obtenir la position GPS. Réessayez à l’extérieur.',
+        locationDisabled: false,
       );
     }
   }
