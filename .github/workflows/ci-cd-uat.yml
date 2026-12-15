@@ -240,5 +240,6 @@ jobs:
             kubectl -n sirh rollout status deployment/gateway --timeout=180s
             kubectl -n sirh rollout status deployment/web --timeout=120s
             kubectl -n sirh get pods
-            bash ~/sirh-k8s/scripts/03-url-tunnel.sh || true
+            echo "Plateforme RH : https://rh-connect.duckdns.org"
+            echo "APK           : https://rh-connect.duckdns.org/apk/RH-Connect-latest.apk"
           EOF
