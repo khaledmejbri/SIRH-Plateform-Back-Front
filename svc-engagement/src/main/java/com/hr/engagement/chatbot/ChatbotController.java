@@ -93,12 +93,13 @@ public class ChatbotController {
 				() -> chatbotService.envoyerMessage(societeId, compteId, nom, roles, request));
 	}
 
-	@PostMapping(value = "/messages/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+	@PostMapping(value = "/messages/stream", produces = "text/event-stream;charset=UTF-8")
 	public SseEmitter envoyerMessageStream(
 			@RequestHeader(value = IdempotencyService.ENTETE_IDEMPOTENCY_KEY, required = false) String idempotencyKey,
 			@Valid @RequestBody EnvoyerMessageRequest request,
 			Authentication auth,
 			HttpServletResponse response) {
+		response.setCharacterEncoding("UTF-8");
 		response.setHeader("X-Accel-Buffering", "no");
 		response.setHeader("Cache-Control", "no-cache, no-transform");
 

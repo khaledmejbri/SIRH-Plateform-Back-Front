@@ -617,7 +617,11 @@ export interface ChatbotStreamMeta {
 export interface ChatbotStreamDone {
   conversationId: string;
   messageId?: string;
-  messageAssistant?: { id?: string };
+  messageAssistant?: {
+    id?: string;
+    contenu?: string;
+    actions?: ChatbotActionDto[];
+  };
 }
 
 /**

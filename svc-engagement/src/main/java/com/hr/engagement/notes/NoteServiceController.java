@@ -58,8 +58,9 @@ public class NoteServiceController {
 		return service.listerPubliees(compteId, categorie, q, epingleeUniquement, page, taille);
 	}
 
-	@GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+	@GetMapping(value = "/stream", produces = "text/event-stream;charset=UTF-8")
 	public SseEmitter stream(HttpServletResponse response) {
+		response.setCharacterEncoding("UTF-8");
 		response.setHeader("X-Accel-Buffering", "no");
 		response.setHeader("Cache-Control", "no-cache, no-transform");
 		return sseHubService.abonner(SocieteContexte.courante());

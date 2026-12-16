@@ -143,38 +143,51 @@ export default function ChatbotWidget() {
           onMeta: (meta) => {
             if (meta.conversationId) setConversationId(meta.conversationId);
             const assistantId = meta.messageId ?? meta.assistantMessageId;
-            if (assistantId) {
+            if (assistantId && assistantId !== realAssistantId) {
+              const ancienId = realAssistantId;
+              realAssistantId = assistantId;
               setMessages((prev) =>
                 prev.map((m) =>
-                  m.id === realAssistantId
+                  m.id === ancienId
                     ? { ...m, id: assistantId, conversationId: meta.conversationId || m.conversationId }
                     : m,
                 ),
               );
-              realAssistantId = assistantId;
             }
           },
           onDelta: (delta) => {
+            const cibleId = realAssistantId;
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === realAssistantId ? { ...m, contenu: m.contenu + delta } : m,
+                m.id === cibleId ? { ...m, contenu: m.contenu + delta } : m,
               ),
             );
           },
           onActions: (actions) => {
+            const cibleId = realAssistantId;
             setMessages((prev) =>
-              prev.map((m) => (m.id === realAssistantId ? { ...m, actions } : m)),
+              prev.map((m) => (m.id === cibleId ? { ...m, actions } : m)),
             );
           },
           onDone: (done) => {
             if (done.conversationId) setConversationId(done.conversationId);
-            const idFinal = done.messageAssistant?.id ?? done.messageId;
-            if (idFinal && idFinal !== realAssistantId) {
-              setMessages((prev) =>
-                prev.map((m) => (m.id === realAssistantId ? { ...m, id: idFinal } : m)),
-              );
-              realAssistantId = idFinal;
-            }
+            const ancienId = realAssistantId;
+            const idFinal = done.messageAssistant?.id ?? done.messageId ?? ancienId;
+            const contenuFinal = done.messageAssistant?.contenu;
+            const actionsFinales = done.messageAssistant?.actions;
+            realAssistantId = idFinal;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === ancienId
+                  ? {
+                      ...m,
+                      id: idFinal,
+                      contenu: m.contenu || contenuFinal || '',
+                      actions: m.actions && m.actions.length > 0 ? m.actions : (actionsFinales ?? m.actions),
+                    }
+                  : m,
+              ),
+            );
           },
         },
         { signal: controller.signal },
