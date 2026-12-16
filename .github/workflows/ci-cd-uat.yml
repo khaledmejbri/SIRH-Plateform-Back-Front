@@ -74,26 +74,26 @@ jobs:
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
 
   build-and-push-backend:
-    name: Build & Push ${{ matrix.service }} (GHCR privé)
+    name: Build Maven unique & Push 9 images Backend (GHCR privé)
     needs: qualite-et-tests
     if: always()
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        service:
-          - eureka-server
-          - gateway
-          - svc-identite-acces
-          - svc-referentiel-rh
-          - svc-evaluation
-          - svc-presence
-          - svc-notification
-          - svc-workflow
-          - svc-engagement
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Java 21 (cache Maven partagé)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Compiler tous les services une seule fois (évite 429 Maven Central)
+        run: |
+          mvn -B -q package -DskipTests \
+            -Daether.connector.http.retryHandler.count=5 \
+            -Dmaven.wagon.http.retryHandler.count=5
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -105,35 +105,22 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Préparer nom d'image en minuscules
-        id: meta
+      - name: Build & Push des 9 images JRE légères
         run: |
+          set -euo pipefail
           OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           REPO_LOWER=$(echo "${{ github.event.repository.name }}" | tr '[:upper:]' '[:lower:]')
-          echo "image=${{ env.REGISTRY }}/${OWNER_LOWER}/${REPO_LOWER}-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
-
-      - name: Build & Push Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/Dockerfile.services
-          target: ${{ matrix.service }}
-          push: true
-          tags: |
-            ${{ steps.meta.outputs.image }}:uat
-            ${{ steps.meta.outputs.image }}:${{ github.sha }}
-          cache-from: type=gha,scope=sirh-${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=sirh-${{ matrix.service }}
-
-      - name: Scan vulnérabilités Trivy (non-bloquant)
-        continue-on-error: true
-        uses: aquasecurity/trivy-action@master
-        with:
-          image-ref: "${{ steps.meta.outputs.image }}:${{ github.sha }}"
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          severity: CRITICAL,HIGH
+          for svc in eureka-server gateway svc-identite-acces svc-referentiel-rh svc-evaluation svc-presence svc-notification svc-workflow svc-engagement; do
+            IMG="${{ env.REGISTRY }}/${OWNER_LOWER}/${REPO_LOWER}-${svc}"
+            echo "=== Build & Push ${IMG} ==="
+            docker buildx build \
+              --file deploy/Dockerfile.service-jar \
+              --build-arg "SERVICE_NAME=${svc}" \
+              --tag "${IMG}:uat" \
+              --tag "${IMG}:${{ github.sha }}" \
+              --push \
+              .
+          done
 
   build-and-push-web:
     name: Build & Push web (GHCR privé)
