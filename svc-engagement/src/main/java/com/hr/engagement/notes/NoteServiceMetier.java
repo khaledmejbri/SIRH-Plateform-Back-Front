@@ -3,11 +3,14 @@ package com.hr.engagement.notes;
 import com.hr.commun.societe.SocieteContexte;
 import com.hr.engagement.notes.NoteDtos.*;
 import com.hr.engagement.web.EngagementMetierException;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,7 +20,9 @@ import org.springframework.web.multipart.MultipartFile;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -60,9 +65,11 @@ public class NoteServiceMetier {
 	@Transactional(readOnly = true)
 	public PageResponse<NoteResponse> listerPubliees(
 			UUID compteId, CategorieNote categorie, String q, boolean epingleeUniquement, int page, int taille) {
-		Pageable pageable = PageRequest.of(Math.max(0, page), Math.min(50, Math.max(1, taille)));
-		String recherche = (q != null && !q.isBlank()) ? q.trim() : null;
-		Page<NoteService> result = noteRepo.rechercherPubliees(categorie, epingleeUniquement, recherche, pageable);
+		Sort tri = Sort.by(Sort.Order.desc("epinglee"), Sort.Order.desc("publieeLe"), Sort.Order.desc("creeLe"));
+		Pageable pageable = PageRequest.of(Math.max(0, page), Math.min(50, Math.max(1, taille)), tri);
+		Specification<NoteService> spec = construireSpecification(
+				StatutNote.PUBLIEE, categorie, epingleeUniquement ? Boolean.TRUE : null, null, q);
+		Page<NoteService> result = noteRepo.findAll(spec, pageable);
 		return mapperPage(result, compteId);
 	}
 
@@ -216,11 +223,40 @@ public class NoteServiceMetier {
 	@Transactional(readOnly = true)
 	public PageResponse<NoteResponse> listerAdmin(
 			UUID compteId, boolean estRhOuAdmin, StatutNote statut, CategorieNote categorie, String q, int page, int taille) {
-		Pageable pageable = PageRequest.of(Math.max(0, page), Math.min(50, Math.max(1, taille)));
-		String recherche = (q != null && !q.isBlank()) ? q.trim() : null;
+		Sort tri = Sort.by(Sort.Order.desc("epinglee"), Sort.Order.desc("creeLe"));
+		Pageable pageable = PageRequest.of(Math.max(0, page), Math.min(50, Math.max(1, taille)), tri);
 		UUID filtreAuteur = estRhOuAdmin ? null : compteId;
-		Page<NoteService> result = noteRepo.rechercherAdmin(statut, categorie, filtreAuteur, recherche, pageable);
+		Specification<NoteService> spec = construireSpecification(statut, categorie, null, filtreAuteur, q);
+		Page<NoteService> result = noteRepo.findAll(spec, pageable);
 		return mapperPage(result, compteId);
+	}
+
+	private static Specification<NoteService> construireSpecification(
+			StatutNote statut, CategorieNote categorie, Boolean epinglee, UUID auteurCompteId, String q) {
+		return (root, query, cb) -> {
+			List<Predicate> predicats = new ArrayList<>();
+			if (statut != null) {
+				predicats.add(cb.equal(root.get("statut"), statut));
+			}
+			if (categorie != null) {
+				predicats.add(cb.equal(root.get("categorie"), categorie));
+			}
+			if (Boolean.TRUE.equals(epinglee)) {
+				predicats.add(cb.isTrue(root.get("epinglee")));
+			}
+			if (auteurCompteId != null) {
+				predicats.add(cb.equal(root.get("auteurCompteId"), auteurCompteId));
+			}
+			if (q != null && !q.isBlank()) {
+				String motif = "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
+				predicats.add(cb.or(
+						cb.like(cb.lower(root.get("titre")), motif),
+						cb.like(cb.lower(root.get("contenu")), motif),
+						cb.like(cb.lower(root.get("numero")), motif)
+				));
+			}
+			return cb.and(predicats.toArray(new Predicate[0]));
+		};
 	}
 
 	@Transactional

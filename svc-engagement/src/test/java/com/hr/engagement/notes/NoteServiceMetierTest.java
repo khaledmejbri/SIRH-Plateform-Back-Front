@@ -11,7 +11,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -122,6 +126,42 @@ class NoteServiceMetierTest {
 		assertThatThrownBy(() -> service.telechargerImage(noteId, directionId, false))
 				.isInstanceOf(EngagementMetierException.class)
 				.satisfies(ex -> assertThat(((EngagementMetierException) ex).getHttpStatus()).isEqualTo(403));
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void listerPublieesEtAdminAvecFiltresNullEtNonNull() {
+		UUID compteId = UUID.randomUUID();
+		NoteService note = new NoteService();
+		note.setId(UUID.randomUUID());
+		note.setNumero("NDS-202612-0001");
+		note.setTitre("Note test");
+		note.setContenu("Contenu");
+		note.setCategorie(CategorieNote.RH);
+		note.setStatut(StatutNote.PUBLIEE);
+		note.setAuteurCompteId(compteId);
+		note.setAuteurNom("DRH");
+		note.setAuteurRole("RH");
+
+		when(noteRepo.findAll(any(Specification.class), any(Pageable.class)))
+				.thenReturn(new PageImpl<>(List.of(note)));
+		when(likeRepo.findByNoteIdInAndCompteId(any(), any())).thenReturn(List.of());
+		when(lectureRepo.findByNoteIdInAndCompteId(any(), any())).thenReturn(List.of());
+
+		PageResponse<NoteResponse> pubNull = service.listerPubliees(compteId, null, null, false, 0, 20);
+		assertThat(pubNull.contenu()).hasSize(1);
+		assertThat(pubNull.contenu().get(0).numero()).isEqualTo("NDS-202612-0001");
+
+		PageResponse<NoteResponse> pubFiltre = service.listerPubliees(
+				compteId, CategorieNote.RH, "note", true, 0, 10);
+		assertThat(pubFiltre.contenu()).hasSize(1);
+
+		PageResponse<NoteResponse> adminNull = service.listerAdmin(compteId, true, null, null, null, 0, 20);
+		assertThat(adminNull.contenu()).hasSize(1);
+
+		PageResponse<NoteResponse> adminDir = service.listerAdmin(
+				compteId, false, StatutNote.BROUILLON, CategorieNote.DIRECTION, "test", 0, 20);
+		assertThat(adminDir.contenu()).hasSize(1);
 	}
 
 	@Test
