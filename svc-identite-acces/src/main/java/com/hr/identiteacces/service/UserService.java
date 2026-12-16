@@ -51,6 +51,13 @@ public class UserService {
 		return userRepository.findUsernamesParMinusculesEtSociete(societeId, identifiantsMinuscules);
 	}
 
+	/** Identifiants des comptes actifs appartenant à la société courante (notifications / engagement). */
+	@Transactional(readOnly = true)
+	public List<UUID> listerIdsActifsPourSociete() {
+		UUID societeId = resoudreSocieteId("GET /internal/identite/v1/comptes/actifs-ids");
+		return userRepository.findIdsBySocieteId(societeId);
+	}
+
 	private UUID resoudreSocieteId(String origine) {
 		Optional<UUID> courante = SocieteContexte.couranteOuVide()
 				.filter(id -> !SocieteContexte.AUCUNE.equals(id));

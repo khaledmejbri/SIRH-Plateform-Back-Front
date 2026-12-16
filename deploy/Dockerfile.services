@@ -16,11 +16,12 @@ COPY svc-referentiel-rh/pom.xml svc-referentiel-rh/
 COPY svc-evaluation/pom.xml svc-evaluation/
 COPY svc-presence/pom.xml svc-presence/
 COPY svc-notification/pom.xml svc-notification/
+COPY svc-engagement/pom.xml svc-engagement/
 RUN --mount=type=cache,target=/root/.m2 mvn -B -q dependency:go-offline || true
 COPY . .
 RUN --mount=type=cache,target=/root/.m2 mvn -B -q package -DskipTests \
  && mkdir /jars \
- && for m in eureka-server gateway svc-identite-acces svc-referentiel-rh svc-evaluation svc-presence svc-notification svc-workflow; do \
+ && for m in eureka-server gateway svc-identite-acces svc-referentiel-rh svc-evaluation svc-presence svc-notification svc-workflow svc-engagement; do \
       cp "$m/target/$m-0.0.1-SNAPSHOT.jar" "/jars/$m.jar"; \
     done
 
@@ -55,3 +56,6 @@ COPY --from=build /jars/svc-notification.jar app.jar
 
 FROM runtime AS svc-workflow
 COPY --from=build /jars/svc-workflow.jar app.jar
+
+FROM runtime AS svc-engagement
+COPY --from=build /jars/svc-engagement.jar app.jar

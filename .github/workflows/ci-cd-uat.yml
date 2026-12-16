@@ -90,6 +90,7 @@ jobs:
           - svc-presence
           - svc-notification
           - svc-workflow
+          - svc-engagement
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -233,12 +234,19 @@ jobs:
               --docker-username="$GHCR_USER" \
               --docker-password="$GHCR_TOKEN" \
               --dry-run=client -o yaml | kubectl apply -f -
+            if kubectl -n sirh get statefulset/postgres >/dev/null 2>&1; then
+              kubectl -n sirh rollout status statefulset/postgres --timeout=120s
+              kubectl -n sirh exec statefulset/postgres -- sh -c 'psql -U "$POSTGRES_USER" -d postgres -tc "SELECT 1 FROM pg_database WHERE datname = '\''engagement_db'\''" | grep -q 1 || psql -U "$POSTGRES_USER" -d postgres -c "CREATE DATABASE engagement_db;"'
+            fi
             for f in ~/sirh-k8s/[0-9]*.yaml; do
               kubectl apply -f "$f"
             done
             kubectl -n sirh rollout status deployment/eureka-server --timeout=180s
             kubectl -n sirh rollout status deployment/gateway --timeout=180s
+            kubectl -n sirh rollout status deployment/svc-engagement --timeout=180s
             kubectl -n sirh rollout status deployment/web --timeout=120s
+            kubectl -n sirh rollout restart deployment/caddy
+            kubectl -n sirh rollout status deployment/caddy --timeout=120s
             kubectl -n sirh get pods
             echo "Plateforme RH : https://rh-connect.duckdns.org"
             echo "APK           : https://rh-connect.duckdns.org/apk/RH-Connect-latest.apk"

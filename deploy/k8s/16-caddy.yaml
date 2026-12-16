@@ -18,14 +18,23 @@ metadata:
 data:
   Caddyfile: |
     rh-connect.duckdns.org {
-        encode gzip
+        @notSse not path */stream
+        encode @notSse gzip
         header {
             -Server
             X-Content-Type-Options "nosniff"
             X-Frame-Options "SAMEORIGIN"
             Referrer-Policy "strict-origin-when-cross-origin"
         }
-        reverse_proxy web:80
+        @sse path */stream
+        handle @sse {
+            reverse_proxy web:80 {
+                flush_interval -1
+            }
+        }
+        handle {
+            reverse_proxy web:80
+        }
     }
 ---
 apiVersion: v1

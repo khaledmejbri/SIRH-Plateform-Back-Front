@@ -26,6 +26,9 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 	@Query("select distinct u from User u join u.roles r where u.societeId = :societeId and r = :role")
 	List<User> findBySocieteIdAndRolesContaining(@Param("societeId") UUID societeId, @Param("role") String role);
 
+	@Query("select u.id from User u where u.societeId = :societeId")
+	List<UUID> findIdsBySocieteId(@Param("societeId") UUID societeId);
+
 	@Query("select u from User u where u.societeId = :societeId and lower(u.username) = lower(:username)")
 	Optional<User> findBySocieteIdAndUsernameIgnoreCase(
 			@Param("societeId") UUID societeId,

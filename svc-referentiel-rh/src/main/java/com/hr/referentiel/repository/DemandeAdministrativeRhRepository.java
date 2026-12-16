@@ -20,6 +20,10 @@ public interface DemandeAdministrativeRhRepository extends JpaRepository<Demande
 
 	List<DemandeAdministrativeRh> findByDemandeurIdOrderByCreeLeDesc(UUID demandeurId);
 
+	List<DemandeAdministrativeRh> findTop5ByDemandeurIdOrderByCreeLeDesc(UUID demandeurId);
+
+	long countByDemandeurIdAndStatutIn(UUID demandeurId, Collection<StatutDemandeAdministrativeRh> statuts);
+
 	/** @deprecated Préférer {@link #findByValideurAttenduIdAndStatutOrderByCreeLeDesc} (manager nœud). */
 	List<DemandeAdministrativeRh> findByDemandeurSuperieurIdAndStatutOrderByCreeLeDesc(
 			UUID superieurId, StatutDemandeAdministrativeRh statut);

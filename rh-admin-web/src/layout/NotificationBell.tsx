@@ -33,9 +33,31 @@ function badge(n: number): string {
 
 const EVENEMENTS_TACHES_RO = new Set(['WF_TACHE_CREEE', 'WF_RELANCE', 'WF_ESCALADE']);
 const OBJETS_DEMANDE_M01_RO = new Set(['DEMANDE', 'CONGE', 'AUTORISATION_SORTIE', 'ORDRE_MISSION']);
+const EVENEMENTS_NOTE_SERVICE = new Set(['NOTE_SERVICE_PUBLIEE', 'NOTE_SERVICE_COMMENTAIRE']);
+
+/** Routage des notifications Notes de service (M03) vers `/app/notes-service`. */
+export function routeNotificationEngagement(
+  n: Pick<NotificationDto, 'evenement' | 'objet_type' | 'objet_id' | 'contenu'>,
+): string | null {
+  const evt = (n.evenement ?? '').trim().toUpperCase();
+  const type = (n.objet_type ?? '').trim().toUpperCase();
+  const contenuType = (parseContenuNotification(n.contenu)?.type ?? '').trim().toUpperCase();
+  if (
+    EVENEMENTS_NOTE_SERVICE.has(evt)
+    || EVENEMENTS_NOTE_SERVICE.has(contenuType)
+    || type === 'NOTE_SERVICE'
+  ) {
+    const id = n.objet_id?.trim() || '';
+    return id ? `/app/notes-service?noteId=${encodeURIComponent(id)}` : '/app/notes-service';
+  }
+  return null;
+}
 
 /** Routage intelligent d'une notification pour le Portail Web RO (D-P34, jamais de route back-office). */
-export function routeNotificationRo(n: Pick<NotificationDto, 'evenement' | 'objet_type' | 'objet_id'>): string {
+export function routeNotificationRo(n: Pick<NotificationDto, 'evenement' | 'objet_type' | 'objet_id' | 'contenu'>): string {
+  const cibleEngagement = routeNotificationEngagement(n);
+  if (cibleEngagement) return cibleEngagement;
+
   const evt = (n.evenement ?? '').trim().toUpperCase();
   const type = (n.objet_type ?? '').trim().toUpperCase();
   const id = n.objet_id?.trim() || '';
@@ -171,6 +193,13 @@ export default function NotificationBell() {
     if (isRoWeb(getToken())) {
       setOuvert(false);
       navigate(routeNotificationRo(n));
+      return;
+    }
+    const cibleEngagement = routeNotificationEngagement(n);
+    if (cibleEngagement) {
+      if (!(await garde.confirmerSortie())) return;
+      setOuvert(false);
+      navigate(cibleEngagement);
       return;
     }
     const cibleWorkflow = routeNotificationWorkflow(n);

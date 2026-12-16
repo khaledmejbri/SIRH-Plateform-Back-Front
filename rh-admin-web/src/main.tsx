@@ -7,6 +7,7 @@ import { ConfirmProvider } from './components/ConfirmDialog';
 import './app.css';
 import './design-system.css';
 import './detail/detail.css';
+import './engagement.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -77,7 +77,8 @@ describe('AppShell & Routes Portail Web RO (D-P34)', () => {
       referentiels: {},
     });
 
-    expect(MENU_RO).toHaveLength(4);
+    expect(MENU_RO).toHaveLength(5);
+    expect(entreeActive('/app/notes-service', '')).toBe('notes-service');
     expect(entreeActive('/app/equipe', '')).toBe('equipe-liste');
     expect(entreeActive('/app/equipe/123', '')).toBe('equipe-liste');
     expect(entreeActive('/app/equipe/pointages', '')).toBe('equipe-pointages');

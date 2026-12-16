@@ -3,6 +3,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { getToken, signOut } from '../api/auth';
 import { canWriteBackoffice, isDirectionOnly, isRoWeb } from '../auth/jwtRoles';
 import NotificationBell from './NotificationBell';
+import ChatbotWidget from '../components/ChatbotWidget';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { DetailProvider } from '../detail/DetailProvider';
 import { demarrerParametres, rafraichirParametres, useParametres } from '../utils/parametresStore';
@@ -30,6 +31,7 @@ type Menu =
 /** Menu par ordre d'usage (D-N03). */
 export const MENU: Menu[] = [
   { kind: 'lien', id: 'accueil', to: '/app/accueil', label: 'Accueil', icon: IconHome },
+  { kind: 'lien', id: 'notes-service', to: '/app/notes-service', label: 'Notes de service', icon: IconMegaphone },
   { kind: 'lien', id: 'taches', to: '/app/taches', label: 'Mes tâches', icon: IconCheckSquare },
   {
     kind: 'groupe', id: 'workflows', label: 'Workflows', icon: IconWorkflow, enfants: [
@@ -73,6 +75,7 @@ export const MENU: Menu[] = [
 /** Menu dédié au Portail Web RO / Responsable d'équipe (D-P34). */
 export const MENU_RO: Menu[] = [
   { kind: 'lien', id: 'equipe-liste', to: '/app/equipe', label: 'Mon équipe', icon: IconUsers },
+  { kind: 'lien', id: 'notes-service', to: '/app/notes-service', label: 'Notes de service', icon: IconMegaphone },
   {
     kind: 'groupe', id: 'equipe-presence', label: 'Présence & Temps', icon: IconQr, enfants: [
       { id: 'equipe-pointages', to: '/app/equipe/pointages', label: 'Pointages & Heures sup' },
@@ -123,6 +126,7 @@ export function entreeActive(pathname: string, search: string): string {
   if (p.startsWith('/app/workflows/instances')) return 'workflows-instances';
   if (p.startsWith('/app/workflows/delegations')) return 'workflows-delegations';
   if (p.startsWith('/app/taches')) return 'taches';
+  if (p.startsWith('/app/notes-service')) return 'notes-service';
   if (p.startsWith('/app/accueil')) return 'accueil';
   return '';
 }
@@ -364,6 +368,7 @@ function AppShellContenu() {
           </main>
         </div>
       </div>
+      <ChatbotWidget />
     </DetailProvider>
   );
 }
@@ -400,4 +405,7 @@ function IconCheckSquare({ className }: { className?: string }) {
 }
 function IconWorkflow({ className }: { className?: string }) {
   return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"><path d="M6 3v12M18 9a3 3 0 100-6 3 3 0 000 6zM6 21a3 3 0 100-6 3 3 0 000 6zM18 9a9 9 0 01-9 9" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+}
+function IconMegaphone({ className }: { className?: string }) {
+  return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"><path d="M3 11v2a1 1 0 001 1h2l4 5h2l-2-5h3l7 4V6l-7 4H4a1 1 0 00-1 1z" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }

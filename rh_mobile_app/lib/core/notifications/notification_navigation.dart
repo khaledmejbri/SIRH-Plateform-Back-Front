@@ -16,6 +16,9 @@ String? routePourNotification(AppNotification n) {
     switch (ev) {
       case 'POINTAGE_EQUIPE_EFFECTUE':
         return '/equipe/pointages';
+      case 'NOTE_SERVICE_PUBLIEE':
+      case 'NOTE_SERVICE_COMMENTAIRE':
+        return '/feed';
       case 'WF_TACHE_CREEE':
       case 'WF_RELANCE':
       case 'WF_ESCALADE':
@@ -69,6 +72,8 @@ String? _routeParObjetType(AppNotification n) {
         return '/conges/solde';
       case 'HEURES_SUP':
         return '/heures-sup/moi';
+      case 'NOTE_SERVICE':
+        return '/feed';
       case 'COLLABORATEUR':
         // Alerte d'échecs de pointage (D-P20) : le responsable ouvre la fiche d'équipe du collaborateur.
         return idValide ? '/equipe/$id' : '/equipe';

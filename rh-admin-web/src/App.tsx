@@ -40,6 +40,7 @@ import DelegationsPage from './pages/workflow/DelegationsPage';
 import SoldesCongePage from './pages/SoldesCongePage';
 import ImportPage from './pages/imports/ImportPage';
 import FichePage from './detail/FichePage';
+import NotesServicePage from './pages/NotesServicePage';
 
 function AccueilRedirect() {
   return <Navigate to={homeRouteForToken(getToken())} replace />;
@@ -64,6 +65,7 @@ export default function App() {
           <Route path="/app/acces-refuse" element={<AccesRefusePage />} />
           <Route path="/app/accueil" element={<HomeOrRoRedirect />} />
           <Route path="/app/taches" element={<MesTachesPage />} />
+          <Route path="/app/notes-service" element={<NotesServicePage />} />
           <Route path="/app/workflows/delegations" element={<DelegationsPage />} />
           <Route element={<RequireRoAccess />}>
             <Route path="/app/equipe" element={<MonEquipePage />} />

@@ -156,6 +156,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ],
       ),
       body: const _DashboardPage(),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => context.push('/assistant'),
+        backgroundColor: AppTheme.primary,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.smart_toy_rounded),
+        label: const Text('Assistant RH'),
+      ),
     );
   }
 
@@ -360,6 +367,14 @@ class _DashboardPage extends ConsumerWidget {
                 crossAxisSpacing: 12,
                 childAspectRatio: 1.45,
                 children: [
+                  _ServiceCard(
+                    title: 'Notes de service',
+                    subtitle: 'Actualités RH',
+                    icon: Icons.campaign_rounded,
+                    iconBg: AppTheme.primarySurface,
+                    iconColor: AppTheme.primary,
+                    onTap: () => context.push('/feed'),
+                  ),
                   _ServiceCard(
                     title: 'Pointage',
                     subtitle: 'Scanner QR',

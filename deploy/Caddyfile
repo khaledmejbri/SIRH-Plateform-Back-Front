@@ -2,12 +2,21 @@
 # DOMAINE=sirh-demo.duckdns.org  → certificat obtenu et renouvelé tout seul (ports 80 et 443 ouverts)
 # DOMAINE=:80                    → HTTP simple (test local, ou derrière un Cloudflare Tunnel qui fournit le HTTPS)
 {$DOMAINE} {
-	encode gzip
+	@notSse not path */stream
+	encode @notSse gzip
 	header {
 		-Server
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "SAMEORIGIN"
 		Referrer-Policy "strict-origin-when-cross-origin"
 	}
-	reverse_proxy web:80
+	@sse path */stream
+	handle @sse {
+		reverse_proxy web:80 {
+			flush_interval -1
+		}
+	}
+	handle {
+		reverse_proxy web:80
+	}
 }

@@ -1,0 +1,98 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: svc-engagement
+  namespace: sirh
+spec:
+  selector:
+    app: svc-engagement
+  ports:
+    - name: http
+      port: 8088
+      targetPort: 8088
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: svc-engagement
+  namespace: sirh
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: svc-engagement
+  template:
+    metadata:
+      labels:
+        app: svc-engagement
+    spec:
+      imagePullSecrets:
+        - name: ghcr-secret
+      initContainers:
+        - name: wait-deps
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z postgres 5432 && nc -z kafka 9092 && nc -z eureka-server 8761 && nc -z minio 9000; do sleep 3; done"]
+      containers:
+        - name: svc-engagement
+          image: ghcr.io/khaledmejbri/sirh-uat-svc-engagement:uat
+          ports:
+            - containerPort: 8088
+          envFrom:
+            - configMapRef:
+                name: sirh-env
+          env:
+            - name: JAVA_OPTS
+              value: "-Xms128m -Xmx320m -XX:+UseSerialGC -Deureka.client.service-url.defaultZone=http://eureka-server:8761/eureka/"
+            - name: SPRING_DATASOURCE_URL
+              value: "jdbc:postgresql://postgres:5432/engagement_db"
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: sirh-secrets
+                  key: POSTGRES_USER
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sirh-secrets
+                  key: POSTGRES_PASSWORD
+            - name: APP_INTERNALAPI_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: sirh-secrets
+                  key: INTERNAL_API_TOKEN
+            - name: ENGAGEMENT_MINIO_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sirh-secrets
+                  key: MINIO_ROOT_USER
+            - name: ENGAGEMENT_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sirh-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: ENGAGEMENT_CHATBOT_LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sirh-secrets
+                  key: CHATBOT_LLM_API_KEY
+                  optional: true
+          readinessProbe:
+            tcpSocket:
+              port: 8088
+            initialDelaySeconds: 30
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 8088
+            initialDelaySeconds: 180
+            periodSeconds: 15
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 75m
+              memory: 320Mi
+            limits:
+              cpu: 600m
+              memory: 512Mi

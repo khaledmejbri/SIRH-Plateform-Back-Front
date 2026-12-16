@@ -47,6 +47,10 @@ spring:
               uri: lb://svc-workflow
               predicates:
                 - Path=/api/rh/v1/workflow/**,/api/rh/v1/admin/workflow/**
+            - id: svc-engagement
+              uri: lb://svc-engagement
+              predicates:
+                - Path=/api/rh/v1/notes/**,/api/rh/v1/admin/notes/**,/api/rh/v1/chatbot/**,/api/rh/v1/admin/chatbot/**
             - id: svc-identite-acces-plateforme
               uri: lb://svc-identite-acces
               predicates:

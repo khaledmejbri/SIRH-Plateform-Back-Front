@@ -44,5 +44,6 @@
 		<module>svc-evaluation</module>
 		<module>svc-presence</module>
 		<module>svc-notification</module>
+		<module>svc-engagement</module>
 	</modules>
 </project>

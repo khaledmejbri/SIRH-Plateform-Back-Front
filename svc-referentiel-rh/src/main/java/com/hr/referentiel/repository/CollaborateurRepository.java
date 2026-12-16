@@ -49,6 +49,10 @@ public interface CollaborateurRepository extends JpaRepository<Collaborateur, UU
 
 	Optional<Collaborateur> findByCompteUtilisateurId(UUID compteUtilisateurId);
 
+	@EntityGraph(attributePaths = {"unite"})
+	@Query("select c from Collaborateur c where c.compteUtilisateurId = :compteId")
+	Optional<Collaborateur> findAvecUniteByCompteUtilisateurId(@Param("compteId") UUID compteId);
+
 	/**
 	 * Trouve le Chef de Département (profil_acces=RESPONSABLE) d'une unité parente (département).
 	 * Utilisé pour notifier le chef après validation RO → RRH.

@@ -120,4 +120,5 @@ spec:
               done
               mc mb --ignore-existing sirh/sirh-apk
               mc anonymous set download sirh/sirh-apk
-              echo "Bucket sirh-apk prêt (lecture publique)."
+              mc mb --ignore-existing sirh/sirh-notes
+              echo "Buckets sirh-apk (lecture publique) et sirh-notes (privé) prêts."
