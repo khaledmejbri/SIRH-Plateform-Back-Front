@@ -35,9 +35,20 @@
   display: inline-flex;
 }
 
-.notes-search .input {
+.notes-search .field-input {
   width: 100%;
-  padding-left: 36px;
+  padding-left: 38px;
+  margin-bottom: 0;
+  background: var(--color-background);
+}
+
+.notes-toolbar .field-input {
+  margin-bottom: 0;
+}
+
+.notes-toolbar__select {
+  width: auto;
+  min-width: 180px;
 }
 
 .notes-cat-pills {
@@ -284,48 +295,101 @@
   display: flex;
   gap: var(--space-sm);
   align-items: flex-end;
-  padding-top: 4px;
+  padding-top: 6px;
 }
 
-.note-comment__form textarea {
+.note-comment__form .field-input {
   flex: 1;
-  min-height: 42px;
+  min-height: 44px;
+  margin-bottom: 0;
+  background: var(--color-card);
   resize: vertical;
+  font-size: 0.9rem;
+  line-height: 1.45;
 }
 
-/* ─── Modale publication Note de service ─────────────────────────────────── */
+/* ─── Modale publication Note de service (Prod-Ready) ────────────────────── */
 
-.note-modal {
-  max-width: 680px;
-  width: min(680px, calc(100vw - 32px));
+.note-modal.modal {
+  max-width: 700px;
+  width: min(700px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  padding: 0;
+  box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.25);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .note-modal__head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 12px;
+  gap: 16px;
+  padding: 20px 24px 16px;
   border-bottom: 1px solid var(--color-border);
-  margin-bottom: 16px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+
+.note-modal__title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.note-modal__icon-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .note-modal__subtitle {
-  margin: 4px 0 0;
-  font-size: 0.86rem;
+  margin: 3px 0 0;
+  font-size: 0.85rem;
   color: var(--color-muted-foreground);
+}
+
+.note-modal__form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.note-modal__scroll {
+  padding: 20px 24px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .note-modal__grid {
   display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 14px;
+  grid-template-columns: minmax(0, 2fr) minmax(190px, 1fr);
+  gap: 16px;
+  align-items: start;
 }
 
 @media (max-width: 640px) {
   .note-modal__grid {
     grid-template-columns: 1fr;
   }
+}
+
+.note-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .note-field-head {
@@ -335,16 +399,72 @@
   gap: 8px;
 }
 
+.note-field .field-label {
+  margin-bottom: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--color-heading);
+  letter-spacing: 0.03em;
+}
+
+.note-field .field-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 0;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1.5px solid var(--color-border);
+  background: var(--color-card);
+  color: var(--color-foreground);
+  font-family: inherit;
+  font-size: 0.93rem;
+  line-height: 1.5;
+  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease), background 0.15s var(--ease);
+}
+
+.note-field .field-input::placeholder {
+  color: #94a3b8;
+}
+
+.note-field .field-input:hover {
+  border-color: #cbd5e1;
+}
+
+.note-field .field-input:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+  background: #ffffff;
+}
+
+.note-field textarea.field-input {
+  min-height: 148px;
+  resize: vertical;
+  line-height: 1.6;
+}
+
 .note-field-count {
-  font-size: 0.76rem;
+  font-size: 0.75rem;
+  font-weight: 500;
   color: var(--color-muted-foreground);
+  background: var(--color-muted);
+  padding: 2px 8px;
+  border-radius: 999px;
 }
 
 .note-dropzone {
-  border: 1.5px dashed var(--color-input-border);
-  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 112px;
+  box-sizing: border-box;
+  border: 1.5px dashed #cbd5e1;
+  border-radius: 12px;
   background: var(--color-background);
-  padding: 16px;
+  padding: 18px 16px;
   text-align: center;
   transition: border-color 0.15s var(--ease), background 0.15s var(--ease);
   cursor: pointer;
@@ -356,28 +476,47 @@
   background: var(--color-primary-soft);
 }
 
+.note-dropzone__icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  color: var(--color-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-sm);
+}
+
+.note-dropzone__title {
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--color-primary);
+}
+
 .note-dropzone__hint {
-  margin: 4px 0 0;
-  font-size: 0.8rem;
+  margin: 0;
+  font-size: 0.78rem;
   color: var(--color-muted-foreground);
 }
 
 .note-image-preview {
   position: relative;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-muted);
-  padding: 8px;
+  border-radius: 12px;
+  background: var(--color-background);
+  padding: 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .note-image-preview img {
   max-height: 200px;
   max-width: 100%;
-  border-radius: 6px;
+  border-radius: 8px;
   object-fit: contain;
 }
 
@@ -394,8 +533,7 @@
 .note-options-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-top: 4px;
+  gap: 12px;
 }
 
 @media (max-width: 560px) {
@@ -408,16 +546,26 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  border: 1.5px solid var(--color-border);
+  border-radius: 10px;
   background: var(--color-background);
   cursor: pointer;
-  transition: border-color 0.15s var(--ease), background 0.15s var(--ease);
+  transition: border-color 0.15s var(--ease), background 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+
+.note-option-card input[type='checkbox'] {
+  accent-color: var(--color-primary);
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  cursor: pointer;
 }
 
 .note-option-card:hover {
-  border-color: var(--color-primary);
+  border-color: #93c5fd;
+  background: #ffffff;
 }
 
 .note-option-card--checked {
@@ -437,6 +585,42 @@
   font-size: 0.78rem;
   color: var(--color-muted-foreground);
   margin-top: 2px;
+  line-height: 1.35;
+}
+
+.note-modal__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 24px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-background);
+}
+
+.note-modal__footer-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.chatbot-panel__footer .field-input {
+  flex: 1;
+  margin-bottom: 0;
+  padding: 10px 14px;
+  border-radius: 999px;
+  border: 1.5px solid var(--color-border);
+  background: var(--color-background);
+  font-size: 0.9rem;
+}
+
+.chatbot-panel__footer .field-input:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
 }
 
 .sse-pill {
@@ -468,7 +652,7 @@
   position: fixed;
   right: 22px;
   bottom: 22px;
-  z-index: 900;
+  z-index: 80;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -492,7 +676,7 @@
   position: fixed;
   right: 22px;
   bottom: 78px;
-  z-index: 900;
+  z-index: 80;
   width: min(410px, calc(100vw - 32px));
   height: min(580px, calc(100vh - 110px));
   background: var(--color-card);

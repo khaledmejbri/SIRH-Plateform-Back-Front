@@ -513,7 +513,7 @@ export default function NotesServicePage() {
             </span>
             <input
               type="search"
-              className="input"
+              className="field-input"
               placeholder="Rechercher par titre, numéro ou contenu…"
               aria-label="Rechercher une note de service"
               value={recherche}
@@ -532,7 +532,7 @@ export default function NotesServicePage() {
             </label>
           ) : (
             <select
-              className="input"
+              className="field-input notes-toolbar__select"
               aria-label="Filtrer par statut"
               value={statutAdmin}
               onChange={(e) => setStatutAdmin(e.target.value as '' | StatutNote)}
@@ -749,7 +749,7 @@ export default function NotesServicePage() {
 
                     <form className="note-comment__form" onSubmit={(e) => void envoyerCommentaire(e, note.id)}>
                       <textarea
-                        className="input"
+                        className="field-input"
                         rows={2}
                         placeholder="Ajouter un commentaire…"
                         aria-label="Ajouter un commentaire"
@@ -775,250 +775,284 @@ export default function NotesServicePage() {
         </div>
       )}
 
-      {/* Modale Création / Édition (UI/UX Pro Max) */}
+      {/* Modale Création / Édition (Prod-Ready) */}
       {modalEdition.ouverte ? (
-        <DialogPanel
-          label={modalEdition.note ? 'Modifier la note de service' : 'Nouvelle note de service'}
-          className="note-modal"
-          onClose={() => !saving && setModalEdition({ ouverte: false, note: null })}
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => !saving && setModalEdition({ ouverte: false, note: null })}
         >
-          <div className="note-modal__head">
-            <div>
-              <h2 id="note-modal-title" className="modal__title" style={{ margin: 0 }}>
-                {modalEdition.note ? 'Modifier la note de service' : 'Publier une note de service'}
-              </h2>
-              <p className="note-modal__subtitle">
-                Rédigez une communication claire pour l’ensemble des collaborateurs.
-              </p>
-            </div>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              aria-label="Fermer la fenêtre"
-              disabled={saving}
-              onClick={() => setModalEdition({ ouverte: false, note: null })}
-            >
-              <Icon name="x" size={18} />
-            </button>
-          </div>
-
-          <form
-            onSubmit={(e: FormEvent) => {
-              e.preventDefault();
-              void enregistrerNote(false);
-            }}
-            className="modal__body"
+          <DialogPanel
+            label={modalEdition.note ? 'Modifier la note de service' : 'Nouvelle note de service'}
+            className="modal note-modal"
+            onClose={() => !saving && setModalEdition({ ouverte: false, note: null })}
           >
-            {formErr ? <div className="alert alert--error" role="alert">{formErr}</div> : null}
-
-            <div className="note-modal__grid">
-              <div className="field">
-                <div className="note-field-head">
-                  <label htmlFor="note-titre" className="field-label">Titre *</label>
-                  <span className="note-field-count">{formTitre.length}/200</span>
-                </div>
-                <input
-                  id="note-titre"
-                  type="text"
-                  className="input"
-                  placeholder="Ex. : Nouveau dispositif de télétravail 2026"
-                  maxLength={200}
-                  value={formTitre}
-                  onChange={(e) => setFormTitre(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="field">
-                <label htmlFor="note-categorie" className="field-label">Catégorie</label>
-                <select
-                  id="note-categorie"
-                  className="input"
-                  value={formCategorie}
-                  onChange={(e) => setFormCategorie(e.target.value as CategorieNote)}
-                >
-                  {CATEGORIES.map((c) => (
-                    <option key={c.valeur} value={c.valeur}>
-                      {c.libelle}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="field">
-              <div className="note-field-head">
-                <label htmlFor="note-contenu" className="field-label">Contenu *</label>
-                <span className="note-field-count">{formContenu.length} caractères</span>
-              </div>
-              <textarea
-                id="note-contenu"
-                className="input"
-                rows={6}
-                placeholder="Saisissez le message détaillé de votre note de service…"
-                value={formContenu}
-                onChange={(e) => setFormContenu(e.target.value)}
-                required
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="note-image" className="field-label">
-                Illustration optionnelle
-              </label>
-              {previewImageUrl && formImage ? (
-                <div className="note-image-preview">
-                  <img src={previewImageUrl} alt="Aperçu de l’illustration sélectionnée" />
-                  <div className="note-image-preview__bar">
-                    <span>
-                      {formImage.name} ({(formImage.size / 1024).toFixed(0)} Ko)
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--sm"
-                      onClick={() => setFormImage(null)}
-                    >
-                      <Icon name="trash" size={14} /> Retirer
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <label
-                  htmlFor="note-image"
-                  className={`note-dropzone${dragImageActif ? ' note-dropzone--drag' : ''}`}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragImageActif(true);
-                  }}
-                  onDragLeave={() => setDragImageActif(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDragImageActif(false);
-                    const file = e.dataTransfer.files?.[0] ?? null;
-                    if (file) setFormImage(file);
-                  }}
-                >
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
-                    <Icon name="paperclip" size={20} />
-                    <span style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--color-primary)' }}>
-                      Cliquez pour choisir une image ou glissez-la ici
-                    </span>
-                    <p className="note-dropzone__hint">JPEG, PNG ou WebP · max 5 Mo</p>
-                  </div>
-                  <input
-                    id="note-image"
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    style={{ display: 'none' }}
-                    onChange={(e) => setFormImage(e.target.files?.[0] ?? null)}
-                  />
-                </label>
-              )}
-            </div>
-
-            <div className="note-options-grid">
-              <label className={`note-option-card${formEpinglee ? ' note-option-card--checked' : ''}`}>
-                <input
-                  type="checkbox"
-                  checked={formEpinglee}
-                  onChange={(e) => setFormEpinglee(e.target.checked)}
-                />
-                <span>
-                  <span className="note-option-card__title">Épingler en haut du fil</span>
-                  <span className="note-option-card__desc">
-                    Maintient la note en tête des actualités.
-                  </span>
+            <div className="note-modal__head">
+              <div className="note-modal__title-row">
+                <span className="note-modal__icon-badge" aria-hidden="true">
+                  <Icon name={modalEdition.note ? 'edit' : 'file'} size={20} />
                 </span>
-              </label>
-
-              <label className={`note-option-card${formAccuseRequis ? ' note-option-card--checked' : ''}`}>
-                <input
-                  type="checkbox"
-                  checked={formAccuseRequis}
-                  onChange={(e) => setFormAccuseRequis(e.target.checked)}
-                />
-                <span>
-                  <span className="note-option-card__title">Accusé de lecture requis</span>
-                  <span className="note-option-card__desc">
-                    Enregistre les confirmations de lecture.
-                  </span>
-                </span>
-              </label>
-            </div>
-
-            <div className="modal__actions">
+                <div>
+                  <h2 id="note-modal-title" className="modal__title" style={{ margin: 0 }}>
+                    {modalEdition.note ? 'Modifier la note de service' : 'Publier une note de service'}
+                  </h2>
+                  <p className="note-modal__subtitle">
+                    Rédigez une communication claire pour l’ensemble des collaborateurs.
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
-                className="btn btn--secondary"
+                className="modal__close"
+                aria-label="Fermer la fenêtre"
                 disabled={saving}
                 onClick={() => setModalEdition({ ouverte: false, note: null })}
               >
-                Annuler
+                <Icon name="x" size={18} />
               </button>
-              {modalEdition.note ? (
-                <button type="submit" className="btn btn--primary" disabled={saving}>
-                  {saving ? 'Enregistrement…' : 'Enregistrer les modifications'}
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn--secondary"
-                    disabled={saving}
-                    onClick={() => void enregistrerNote(false)}
-                  >
-                    {saving ? 'Enregistrement…' : 'Enregistrer en brouillon'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn--primary"
-                    disabled={saving}
-                    onClick={() => void enregistrerNote(true)}
-                  >
-                    <Icon name="send" size={15} /> {saving ? 'Publication…' : 'Publier maintenant'}
-                  </button>
-                </>
-              )}
             </div>
-          </form>
-        </DialogPanel>
+
+            <form
+              onSubmit={(e: FormEvent) => {
+                e.preventDefault();
+                void enregistrerNote(false);
+              }}
+              className="note-modal__form"
+            >
+              <div className="note-modal__scroll">
+                {formErr ? <div className="alert alert--error" role="alert">{formErr}</div> : null}
+
+                <div className="note-modal__grid">
+                  <div className="note-field">
+                    <div className="note-field-head">
+                      <label htmlFor="note-titre" className="field-label">Titre *</label>
+                      <span className="note-field-count">{formTitre.length} / 200</span>
+                    </div>
+                    <input
+                      id="note-titre"
+                      type="text"
+                      className="field-input"
+                      placeholder="Ex. : Nouveau dispositif de télétravail 2026"
+                      maxLength={200}
+                      value={formTitre}
+                      onChange={(e) => setFormTitre(e.target.value)}
+                      required
+                    />
+                  </div>
+
+                  <div className="note-field">
+                    <label htmlFor="note-categorie" className="field-label">Catégorie</label>
+                    <select
+                      id="note-categorie"
+                      className="field-input"
+                      value={formCategorie}
+                      onChange={(e) => setFormCategorie(e.target.value as CategorieNote)}
+                    >
+                      {CATEGORIES.map((c) => (
+                        <option key={c.valeur} value={c.valeur}>
+                          {c.libelle}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="note-field">
+                  <div className="note-field-head">
+                    <label htmlFor="note-contenu" className="field-label">Contenu *</label>
+                    <span className="note-field-count">{formContenu.length} caractères</span>
+                  </div>
+                  <textarea
+                    id="note-contenu"
+                    className="field-input field-input--area"
+                    rows={6}
+                    placeholder="Saisissez le message détaillé de votre note de service (contexte, date d’effet, consignes)…"
+                    value={formContenu}
+                    onChange={(e) => setFormContenu(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="note-field">
+                  <span className="field-label">Illustration optionnelle</span>
+                  {previewImageUrl && formImage ? (
+                    <div className="note-image-preview">
+                      <img src={previewImageUrl} alt="Aperçu de l’illustration sélectionnée" />
+                      <div className="note-image-preview__bar">
+                        <span>
+                          {formImage.name} ({(formImage.size / 1024).toFixed(0)} Ko)
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          onClick={() => setFormImage(null)}
+                        >
+                          <Icon name="trash" size={14} /> Retirer
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <label
+                      htmlFor="note-image"
+                      className={`note-dropzone${dragImageActif ? ' note-dropzone--drag' : ''}`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragImageActif(true);
+                      }}
+                      onDragLeave={() => setDragImageActif(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDragImageActif(false);
+                        const file = e.dataTransfer.files?.[0] ?? null;
+                        if (file) setFormImage(file);
+                      }}
+                    >
+                      <span className="note-dropzone__icon" aria-hidden="true">
+                        <Icon name="paperclip" size={18} />
+                      </span>
+                      <span className="note-dropzone__title">
+                        Cliquez pour choisir une image ou glissez-la ici
+                      </span>
+                      <p className="note-dropzone__hint">JPEG, PNG ou WebP · max 5 Mo</p>
+                      <input
+                        id="note-image"
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        style={{ display: 'none' }}
+                        onChange={(e) => setFormImage(e.target.files?.[0] ?? null)}
+                      />
+                    </label>
+                  )}
+                </div>
+
+                <div className="note-options-grid">
+                  <label className={`note-option-card${formEpinglee ? ' note-option-card--checked' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={formEpinglee}
+                      onChange={(e) => setFormEpinglee(e.target.checked)}
+                    />
+                    <span>
+                      <span className="note-option-card__title">Épingler en haut du fil</span>
+                      <span className="note-option-card__desc">
+                        Maintient la note en tête des actualités.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label className={`note-option-card${formAccuseRequis ? ' note-option-card--checked' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={formAccuseRequis}
+                      onChange={(e) => setFormAccuseRequis(e.target.checked)}
+                    />
+                    <span>
+                      <span className="note-option-card__title">Accusé de lecture requis</span>
+                      <span className="note-option-card__desc">
+                        Enregistre les confirmations de lecture.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="note-modal__footer">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  disabled={saving}
+                  onClick={() => setModalEdition({ ouverte: false, note: null })}
+                >
+                  Annuler
+                </button>
+                <div className="note-modal__footer-right">
+                  {modalEdition.note ? (
+                    <button type="submit" className="btn btn--primary" disabled={saving}>
+                      {saving ? 'Enregistrement…' : 'Enregistrer les modifications'}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn--secondary"
+                        disabled={saving}
+                        onClick={() => void enregistrerNote(false)}
+                      >
+                        {saving ? 'Enregistrement…' : 'Enregistrer en brouillon'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--primary"
+                        disabled={saving}
+                        onClick={() => void enregistrerNote(true)}
+                      >
+                        <Icon name="send" size={15} /> {saving ? 'Publication…' : 'Publier maintenant'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </form>
+          </DialogPanel>
+        </div>
       ) : null}
 
       {/* Modale Suivi des accusés de lecture */}
       {modalLectures.note ? (
-        <DialogPanel
-          label={`Suivi des accusés de lecture — ${modalLectures.note.numero}`}
-          onClose={() => setModalLectures({ note: null, lectures: [], loading: false, erreur: null })}
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => setModalLectures({ note: null, lectures: [], loading: false, erreur: null })}
         >
-          <h2 id="lectures-modal-title" className="modal__title">
-            Suivi des accusés de lecture — {modalLectures.note.numero}
-          </h2>
-          <div className="modal__body">
-            {modalLectures.loading ? (
-              <LoadingState />
-            ) : modalLectures.erreur ? (
-              <ErrorAlert>{modalLectures.erreur}</ErrorAlert>
-            ) : modalLectures.lectures.length === 0 ? (
-              <p className="note-card__meta">Aucun accusé de lecture enregistré pour le moment.</p>
-            ) : (
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Collaborateur</th>
-                    <th>Lu le</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {modalLectures.lectures.map((l) => (
-                    <tr key={l.compteId}>
-                      <td>{l.nomComplet || 'Collaborateur'}</td>
-                      <td>{formatDateHeure(l.luLe)}</td>
+          <DialogPanel
+            label={`Suivi des accusés de lecture — ${modalLectures.note.numero}`}
+            className="modal note-modal"
+            onClose={() => setModalLectures({ note: null, lectures: [], loading: false, erreur: null })}
+          >
+            <div className="note-modal__head">
+              <div>
+                <h2 id="lectures-modal-title" className="modal__title" style={{ margin: 0 }}>
+                  Suivi des accusés de lecture — {modalLectures.note.numero}
+                </h2>
+                <p className="note-modal__subtitle">{modalLectures.note.titre}</p>
+              </div>
+              <button
+                type="button"
+                className="modal__close"
+                aria-label="Fermer"
+                onClick={() => setModalLectures({ note: null, lectures: [], loading: false, erreur: null })}
+              >
+                <Icon name="x" size={18} />
+              </button>
+            </div>
+            <div className="note-modal__scroll">
+              {modalLectures.loading ? (
+                <LoadingState />
+              ) : modalLectures.erreur ? (
+                <ErrorAlert>{modalLectures.erreur}</ErrorAlert>
+              ) : modalLectures.lectures.length === 0 ? (
+                <p className="note-card__meta">Aucun accusé de lecture enregistré pour le moment.</p>
+              ) : (
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Collaborateur</th>
+                      <th>Lu le</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            <div className="modal__actions">
+                  </thead>
+                  <tbody>
+                    {modalLectures.lectures.map((l) => (
+                      <tr key={l.compteId}>
+                        <td>{l.nomComplet || 'Collaborateur'}</td>
+                        <td>{formatDateHeure(l.luLe)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+            <div className="note-modal__footer">
+              <span />
               <button
                 type="button"
                 className="btn btn--secondary"
@@ -1027,8 +1061,8 @@ export default function NotesServicePage() {
                 Fermer
               </button>
             </div>
-          </div>
-        </DialogPanel>
+          </DialogPanel>
+        </div>
       ) : null}
     </div>
   );

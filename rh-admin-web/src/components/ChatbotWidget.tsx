@@ -370,7 +370,7 @@ export default function ChatbotWidget() {
             <form className="chatbot-panel__footer" onSubmit={onSubmit}>
               <input
                 type="text"
-                className="input"
+                className="field-input"
                 placeholder="Posez votre question…"
                 aria-label="Message pour l’assistant RH"
                 value={saisie}
