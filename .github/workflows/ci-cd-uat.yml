@@ -112,14 +112,17 @@ jobs:
           REPO_LOWER=$(echo "${{ github.event.repository.name }}" | tr '[:upper:]' '[:lower:]')
           for svc in eureka-server gateway svc-identite-acces svc-referentiel-rh svc-evaluation svc-presence svc-notification svc-workflow svc-engagement; do
             IMG="${{ env.REGISTRY }}/${OWNER_LOWER}/${REPO_LOWER}-${svc}"
+            CTX="/tmp/ctx-${svc}"
+            rm -rf "${CTX}" && mkdir -p "${CTX}"
+            cp "${svc}/target/${svc}-0.0.1-SNAPSHOT.jar" "${CTX}/app.jar"
             echo "=== Build & Push ${IMG} ==="
             docker buildx build \
               --file deploy/Dockerfile.service-jar \
-              --build-arg "SERVICE_NAME=${svc}" \
               --tag "${IMG}:uat" \
               --tag "${IMG}:${{ github.sha }}" \
               --push \
-              .
+              "${CTX}"
+            rm -rf "${CTX}"
           done
 
   build-and-push-web:
