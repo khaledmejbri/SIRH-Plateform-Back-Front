@@ -1,9 +1,81 @@
-/* ─── Notes de service (M03) ──────────────────────────────────────────────── */
+/* ─── Notes de service (M03) — UI/UX Pro Max ─────────────────────────────── */
+
+.notes-toolbar {
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: 14px var(--space-md);
+  box-shadow: var(--shadow-sm);
+  margin-bottom: var(--space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.notes-toolbar__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.notes-search {
+  position: relative;
+  flex: 1 1 260px;
+  min-width: 220px;
+}
+
+.notes-search__icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--color-muted-foreground);
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.notes-search .input {
+  width: 100%;
+  padding-left: 36px;
+}
+
+.notes-cat-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.notes-cat-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-background);
+  color: var(--color-muted-foreground);
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s var(--ease);
+}
+
+.notes-cat-pill:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.notes-cat-pill--active {
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  font-weight: 600;
+}
 
 .notes-feed {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
+  gap: var(--space-lg);
+  max-width: 880px;
 }
 
 .note-card {
@@ -15,10 +87,16 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
+  transition: box-shadow 0.2s var(--ease), border-color 0.2s var(--ease);
+}
+
+.note-card:hover {
+  box-shadow: var(--shadow-md);
 }
 
 .note-card--epinglee {
   border-left: 4px solid var(--color-primary);
+  background: linear-gradient(180deg, var(--color-primary-soft) 0%, var(--color-card) 72px);
 }
 
 .note-card__header {
@@ -29,28 +107,52 @@
   flex-wrap: wrap;
 }
 
+.note-card__author-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.note-card__author-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.note-card__author-name {
+  font-weight: 600;
+  font-size: 0.94rem;
+  color: var(--color-heading);
+}
+
 .note-card__badges {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 
 .note-card__meta {
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   color: var(--color-muted-foreground);
 }
 
 .note-card__title {
   margin: 0;
-  font-size: 1.15rem;
+  font-size: 1.2rem;
+  font-weight: 700;
+  line-height: 1.35;
+  text-wrap: balance;
   color: var(--color-heading);
 }
 
 .note-card__body {
   margin: 0;
   white-space: pre-wrap;
-  line-height: 1.55;
+  line-height: 1.65;
+  font-size: 0.95rem;
   color: var(--color-foreground);
 }
 
@@ -59,14 +161,14 @@
   overflow: hidden;
   border: 1px solid var(--color-border);
   background: var(--color-muted);
-  max-height: 360px;
+  max-height: 400px;
   display: flex;
   justify-content: center;
 }
 
 .note-card__image {
   max-width: 100%;
-  max-height: 360px;
+  max-height: 400px;
   object-fit: contain;
   display: block;
 }
@@ -85,14 +187,55 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-sm);
+  gap: 8px;
+}
+
+.note-reaction-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s var(--ease);
+}
+
+.note-reaction-btn:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.note-reaction-btn--liked {
+  border-color: #fecdd3;
+  background: #fff1f2;
+  color: #be123c;
+  font-weight: 600;
+}
+
+.note-reaction-btn--liked:hover {
+  border-color: #fda4af;
+  background: #ffe4e6;
+  color: #be123c;
+}
+
+.note-reaction-btn--active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-weight: 600;
 }
 
 .note-card__admin-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-xs);
+  gap: 6px;
 }
 
 .note-comments {
@@ -102,41 +245,198 @@
   padding: var(--space-md);
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
+  gap: 10px;
 }
 
 .note-comment {
   background: var(--color-card);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  padding: 10px 12px;
+  padding: 10px 14px;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--space-sm);
 }
 
+.note-comment__left {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
 .note-comment__meta {
   font-size: 0.8rem;
   color: var(--color-muted-foreground);
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .note-comment__text {
   margin: 0;
   white-space: pre-wrap;
   font-size: 0.92rem;
+  line-height: 1.45;
 }
 
 .note-comment__form {
   display: flex;
   gap: var(--space-sm);
-  align-items: flex-start;
+  align-items: flex-end;
+  padding-top: 4px;
 }
 
 .note-comment__form textarea {
   flex: 1;
-  min-height: 40px;
+  min-height: 42px;
+  resize: vertical;
+}
+
+/* ─── Modale publication Note de service ─────────────────────────────────── */
+
+.note-modal {
+  max-width: 680px;
+  width: min(680px, calc(100vw - 32px));
+}
+
+.note-modal__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: 16px;
+}
+
+.note-modal__subtitle {
+  margin: 4px 0 0;
+  font-size: 0.86rem;
+  color: var(--color-muted-foreground);
+}
+
+.note-modal__grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 14px;
+}
+
+@media (max-width: 640px) {
+  .note-modal__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.note-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.note-field-count {
+  font-size: 0.76rem;
+  color: var(--color-muted-foreground);
+}
+
+.note-dropzone {
+  border: 1.5px dashed var(--color-input-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+  padding: 16px;
+  text-align: center;
+  transition: border-color 0.15s var(--ease), background 0.15s var(--ease);
+  cursor: pointer;
+}
+
+.note-dropzone:hover,
+.note-dropzone--drag {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.note-dropzone__hint {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  color: var(--color-muted-foreground);
+}
+
+.note-image-preview {
+  position: relative;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-muted);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.note-image-preview img {
+  max-height: 200px;
+  max-width: 100%;
+  border-radius: 6px;
+  object-fit: contain;
+}
+
+.note-image-preview__bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--color-muted-foreground);
+}
+
+.note-options-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+@media (max-width: 560px) {
+  .note-options-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.note-option-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+  cursor: pointer;
+  transition: border-color 0.15s var(--ease), background 0.15s var(--ease);
+}
+
+.note-option-card:hover {
+  border-color: var(--color-primary);
+}
+
+.note-option-card--checked {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.note-option-card__title {
+  display: block;
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--color-heading);
+}
+
+.note-option-card__desc {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--color-muted-foreground);
+  margin-top: 2px;
 }
 
 .sse-pill {
@@ -144,7 +444,7 @@
   align-items: center;
   gap: 6px;
   font-size: 0.78rem;
-  padding: 3px 10px;
+  padding: 4px 11px;
   border-radius: 999px;
   border: 1px solid var(--color-border);
   background: var(--color-card);

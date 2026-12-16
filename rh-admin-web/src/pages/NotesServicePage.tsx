@@ -27,7 +27,7 @@ import {
 } from '../api/engagement';
 import { canAccessBackoffice, canWriteBackoffice, currentUserId, isDirectionOnly } from '../auth/jwtRoles';
 import { useConfirm } from '../components/ConfirmDialog';
-import { EmptyState, ErrorAlert, Icon, LoadingState, PageHeader } from '../components/ui';
+import { Avatar, EmptyState, ErrorAlert, Icon, LoadingState, PageHeader } from '../components/ui';
 import { DialogPanel } from '../components/useDialogA11y';
 import { formatDateHeure } from '../utils/format';
 
@@ -160,8 +160,20 @@ export default function NotesServicePage() {
   const [formEpinglee, setFormEpinglee] = useState(false);
   const [formAccuseRequis, setFormAccuseRequis] = useState(false);
   const [formImage, setFormImage] = useState<File | null>(null);
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  const [dragImageActif, setDragImageActif] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!formImage) {
+      setPreviewImageUrl(null);
+      return undefined;
+    }
+    const objUrl = URL.createObjectURL(formImage);
+    setPreviewImageUrl(objUrl);
+    return () => URL.revokeObjectURL(objUrl);
+  }, [formImage]);
 
   // Modale suivi des accusés de lecture
   const [modalLectures, setModalLectures] = useState<{
@@ -356,8 +368,7 @@ export default function NotesServicePage() {
     setModalEdition({ ouverte: true, note });
   }
 
-  async function enregistrerNote(e: FormEvent) {
-    e.preventDefault();
+  async function enregistrerNote(publierImmediatement: boolean) {
     if (!formTitre.trim() || !formContenu.trim()) {
       setFormErr('Le titre et le contenu sont obligatoires.');
       return;
@@ -379,6 +390,7 @@ export default function NotesServicePage() {
       categorie: formCategorie,
       epinglee: formEpinglee,
       accuseLectureRequis: formAccuseRequis,
+      ...(modalEdition.note ? {} : { publierImmediatement }),
     };
 
     setSaving(true);
@@ -493,33 +505,24 @@ export default function NotesServicePage() {
         </div>
       ) : null}
 
-      <div className="card" style={{ marginBottom: 16 }}>
-        <div className="filters-bar" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
-          <input
-            type="search"
-            className="input"
-            placeholder="Rechercher par titre, numéro ou contenu…"
-            aria-label="Rechercher une note de service"
-            value={recherche}
-            onChange={(e) => setRecherche(e.target.value)}
-            style={{ minWidth: 240, flex: '1 1 240px' }}
-          />
-          <select
-            className="input"
-            aria-label="Filtrer par catégorie"
-            value={categorie}
-            onChange={(e) => setCategorie(e.target.value)}
-          >
-            <option value="">Toutes les catégories</option>
-            {CATEGORIES.map((c) => (
-              <option key={c.valeur} value={c.valeur}>
-                {c.libelle}
-              </option>
-            ))}
-          </select>
+      <div className="notes-toolbar">
+        <div className="notes-toolbar__row">
+          <div className="notes-search">
+            <span className="notes-search__icon" aria-hidden="true">
+              <Icon name="search" size={16} />
+            </span>
+            <input
+              type="search"
+              className="input"
+              placeholder="Rechercher par titre, numéro ou contenu…"
+              aria-label="Rechercher une note de service"
+              value={recherche}
+              onChange={(e) => setRecherche(e.target.value)}
+            />
+          </div>
 
           {onglet === 'fil' ? (
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.9rem' }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.88rem', cursor: 'pointer' }}>
               <input
                 type="checkbox"
                 checked={epingleeUniquement}
@@ -540,6 +543,26 @@ export default function NotesServicePage() {
               <option value="ARCHIVEE">Archivée</option>
             </select>
           )}
+        </div>
+
+        <div className="notes-cat-pills" role="group" aria-label="Filtrer par catégorie">
+          <button
+            type="button"
+            className={`notes-cat-pill${categorie === '' ? ' notes-cat-pill--active' : ''}`}
+            onClick={() => setCategorie('')}
+          >
+            Toutes
+          </button>
+          {CATEGORIES.map((c) => (
+            <button
+              key={c.valeur}
+              type="button"
+              className={`notes-cat-pill${categorie === c.valeur ? ' notes-cat-pill--active' : ''}`}
+              onClick={() => setCategorie(c.valeur)}
+            >
+              {c.libelle}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -576,7 +599,18 @@ export default function NotesServicePage() {
                 style={estCible ? { outline: '2px solid var(--color-primary)' } : undefined}
               >
                 <div className="note-card__header">
-                  <div>
+                  <div className="note-card__author-row">
+                    <Avatar name={note.auteurNom || 'Direction RH'} size={40} />
+                    <div className="note-card__author-info">
+                      <span className="note-card__author-name">{note.auteurNom || 'Direction / RH'}</span>
+                      <span className="note-card__meta">
+                        {note.auteurRole ? `${note.auteurRole} · ` : ''}
+                        {formatDateHeure(note.publieeLe ?? note.creeLe)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
                     <div className="note-card__badges">
                       <span className="chip chip--neutral">{note.numero}</span>
                       <span className="chip chip--info">{LIBELLE_CATEGORIE[note.categorie] ?? note.categorie}</span>
@@ -585,57 +619,52 @@ export default function NotesServicePage() {
                         <span className={`status ${statutMeta.classe}`}>{statutMeta.libelle}</span>
                       ) : null}
                       {note.accuseLectureRequis ? (
-                        <span className="chip chip--neutral">Accusé de lecture requis</span>
+                        <span className="chip chip--neutral">Accusé requis</span>
                       ) : null}
                     </div>
-                    <h2 className="note-card__title" style={{ marginTop: 8 }}>
-                      {note.titre}
-                    </h2>
-                    <div className="note-card__meta">
-                      Par {note.auteurNom || 'Direction / RH'} ·{' '}
-                      {formatDateHeure(note.publieeLe ?? note.creeLe)}
-                    </div>
-                  </div>
 
-                  {peutGerer ? (
-                    <div className="note-card__admin-actions">
-                      <button
-                        type="button"
-                        className="btn btn--secondary btn--sm"
-                        onClick={() => ouvrirModification(note)}
-                      >
-                        <Icon name="edit" size={14} /> Modifier
-                      </button>
-                      {note.statut === 'BROUILLON' ? (
-                        <button
-                          type="button"
-                          className="btn btn--primary btn--sm"
-                          onClick={() => void publierNote(note)}
-                        >
-                          Publier
-                        </button>
-                      ) : null}
-                      {note.statut === 'PUBLIEE' ? (
+                    {peutGerer ? (
+                      <div className="note-card__admin-actions">
                         <button
                           type="button"
                           className="btn btn--secondary btn--sm"
-                          onClick={() => void archiverNote(note)}
+                          onClick={() => ouvrirModification(note)}
                         >
-                          Archiver
+                          <Icon name="edit" size={14} /> Modifier
                         </button>
-                      ) : null}
-                      {note.accuseLectureRequis ? (
-                        <button
-                          type="button"
-                          className="btn btn--ghost btn--sm"
-                          onClick={() => void ouvrirLectures(note)}
-                        >
-                          <Icon name="eye" size={14} /> Lectures ({note.nbLectures ?? 0})
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
+                        {note.statut === 'BROUILLON' ? (
+                          <button
+                            type="button"
+                            className="btn btn--primary btn--sm"
+                            onClick={() => void publierNote(note)}
+                          >
+                            Publier
+                          </button>
+                        ) : null}
+                        {note.statut === 'PUBLIEE' ? (
+                          <button
+                            type="button"
+                            className="btn btn--secondary btn--sm"
+                            onClick={() => void archiverNote(note)}
+                          >
+                            Archiver
+                          </button>
+                        ) : null}
+                        {note.accuseLectureRequis ? (
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm"
+                            onClick={() => void ouvrirLectures(note)}
+                          >
+                            <Icon name="eye" size={14} /> Lectures ({note.nbLectures ?? 0})
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
+
+                <h2 className="note-card__title">{note.titre}</h2>
 
                 {note.aImage || note.imageUrl ? <NoteImage noteId={note.id} titre={note.titre} /> : null}
 
@@ -646,18 +675,24 @@ export default function NotesServicePage() {
                     <div className="note-card__reactions">
                       <button
                         type="button"
-                        className={`btn btn--sm ${note.aimeParMoi ? 'btn--primary' : 'btn--secondary'}`}
+                        className={`note-reaction-btn${note.aimeParMoi ? ' note-reaction-btn--liked' : ''}`}
                         aria-pressed={note.aimeParMoi}
                         onClick={() => void basculerLike(note)}
                       >
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill={note.aimeParMoi ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                          <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+                        </svg>
                         J’aime ({note.nbLikes})
                       </button>
                       <button
                         type="button"
-                        className="btn btn--secondary btn--sm"
+                        className={`note-reaction-btn${estOuvert ? ' note-reaction-btn--active' : ''}`}
                         aria-expanded={estOuvert}
                         onClick={() => void basculerCommentaires(note.id)}
                       >
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                        </svg>
                         Commentaires ({note.nbCommentaires})
                       </button>
                     </div>
@@ -689,11 +724,14 @@ export default function NotesServicePage() {
                     ) : (
                       commentaires.map((c) => (
                         <div key={c.id} className="note-comment">
-                          <div>
-                            <div className="note-comment__meta">
-                              <strong>{c.auteurNom || 'Collaborateur'}</strong> · {formatDateHeure(c.creeLe)}
+                          <div className="note-comment__left">
+                            <Avatar name={c.auteurNom || 'Collaborateur'} size={30} />
+                            <div>
+                              <div className="note-comment__meta">
+                                <strong>{c.auteurNom || 'Collaborateur'}</strong> · {formatDateHeure(c.creeLe)}
+                              </div>
+                              <p className="note-comment__text">{c.contenu}</p>
                             </div>
-                            <p className="note-comment__text">{c.contenu}</p>
                           </div>
                           {peutSupprimerCommentaire(c, userId, token) ? (
                             <button
@@ -737,53 +775,87 @@ export default function NotesServicePage() {
         </div>
       )}
 
-      {/* Modale Création / Édition */}
+      {/* Modale Création / Édition (UI/UX Pro Max) */}
       {modalEdition.ouverte ? (
         <DialogPanel
           label={modalEdition.note ? 'Modifier la note de service' : 'Nouvelle note de service'}
+          className="note-modal"
           onClose={() => !saving && setModalEdition({ ouverte: false, note: null })}
         >
-          <h2 id="note-modal-title" className="modal__title">
-            {modalEdition.note ? 'Modifier la note de service' : 'Nouvelle note de service'}
-          </h2>
-          <form onSubmit={(e) => void enregistrerNote(e)} className="modal__body">
+          <div className="note-modal__head">
+            <div>
+              <h2 id="note-modal-title" className="modal__title" style={{ margin: 0 }}>
+                {modalEdition.note ? 'Modifier la note de service' : 'Publier une note de service'}
+              </h2>
+              <p className="note-modal__subtitle">
+                Rédigez une communication claire pour l’ensemble des collaborateurs.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              aria-label="Fermer la fenêtre"
+              disabled={saving}
+              onClick={() => setModalEdition({ ouverte: false, note: null })}
+            >
+              <Icon name="x" size={18} />
+            </button>
+          </div>
+
+          <form
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              void enregistrerNote(false);
+            }}
+            className="modal__body"
+          >
             {formErr ? <div className="alert alert--error" role="alert">{formErr}</div> : null}
 
-            <div className="field">
-              <label htmlFor="note-titre" className="field-label">Titre *</label>
-              <input
-                id="note-titre"
-                type="text"
-                className="input"
-                maxLength={200}
-                value={formTitre}
-                onChange={(e) => setFormTitre(e.target.value)}
-                required
-              />
+            <div className="note-modal__grid">
+              <div className="field">
+                <div className="note-field-head">
+                  <label htmlFor="note-titre" className="field-label">Titre *</label>
+                  <span className="note-field-count">{formTitre.length}/200</span>
+                </div>
+                <input
+                  id="note-titre"
+                  type="text"
+                  className="input"
+                  placeholder="Ex. : Nouveau dispositif de télétravail 2026"
+                  maxLength={200}
+                  value={formTitre}
+                  onChange={(e) => setFormTitre(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="note-categorie" className="field-label">Catégorie</label>
+                <select
+                  id="note-categorie"
+                  className="input"
+                  value={formCategorie}
+                  onChange={(e) => setFormCategorie(e.target.value as CategorieNote)}
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c.valeur} value={c.valeur}>
+                      {c.libelle}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="field">
-              <label htmlFor="note-categorie" className="field-label">Catégorie</label>
-              <select
-                id="note-categorie"
-                className="input"
-                value={formCategorie}
-                onChange={(e) => setFormCategorie(e.target.value as CategorieNote)}
-              >
-                {CATEGORIES.map((c) => (
-                  <option key={c.valeur} value={c.valeur}>
-                    {c.libelle}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="field">
-              <label htmlFor="note-contenu" className="field-label">Contenu *</label>
+              <div className="note-field-head">
+                <label htmlFor="note-contenu" className="field-label">Contenu *</label>
+                <span className="note-field-count">{formContenu.length} caractères</span>
+              </div>
               <textarea
                 id="note-contenu"
                 className="input"
                 rows={6}
+                placeholder="Saisissez le message détaillé de votre note de service…"
                 value={formContenu}
                 onChange={(e) => setFormContenu(e.target.value)}
                 required
@@ -792,32 +864,85 @@ export default function NotesServicePage() {
 
             <div className="field">
               <label htmlFor="note-image" className="field-label">
-                Image optionnelle (JPEG, PNG ou WebP, max 5 Mo)
+                Illustration optionnelle
               </label>
-              <input
-                id="note-image"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={(e) => setFormImage(e.target.files?.[0] ?? null)}
-              />
+              {previewImageUrl && formImage ? (
+                <div className="note-image-preview">
+                  <img src={previewImageUrl} alt="Aperçu de l’illustration sélectionnée" />
+                  <div className="note-image-preview__bar">
+                    <span>
+                      {formImage.name} ({(formImage.size / 1024).toFixed(0)} Ko)
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      onClick={() => setFormImage(null)}
+                    >
+                      <Icon name="trash" size={14} /> Retirer
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <label
+                  htmlFor="note-image"
+                  className={`note-dropzone${dragImageActif ? ' note-dropzone--drag' : ''}`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragImageActif(true);
+                  }}
+                  onDragLeave={() => setDragImageActif(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragImageActif(false);
+                    const file = e.dataTransfer.files?.[0] ?? null;
+                    if (file) setFormImage(file);
+                  }}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+                    <Icon name="paperclip" size={20} />
+                    <span style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--color-primary)' }}>
+                      Cliquez pour choisir une image ou glissez-la ici
+                    </span>
+                    <p className="note-dropzone__hint">JPEG, PNG ou WebP · max 5 Mo</p>
+                  </div>
+                  <input
+                    id="note-image"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    style={{ display: 'none' }}
+                    onChange={(e) => setFormImage(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+              )}
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <div className="note-options-grid">
+              <label className={`note-option-card${formEpinglee ? ' note-option-card--checked' : ''}`}>
                 <input
                   type="checkbox"
                   checked={formEpinglee}
                   onChange={(e) => setFormEpinglee(e.target.checked)}
                 />
-                Épingler en haut du fil
+                <span>
+                  <span className="note-option-card__title">Épingler en haut du fil</span>
+                  <span className="note-option-card__desc">
+                    Maintient la note en tête des actualités.
+                  </span>
+                </span>
               </label>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+
+              <label className={`note-option-card${formAccuseRequis ? ' note-option-card--checked' : ''}`}>
                 <input
                   type="checkbox"
                   checked={formAccuseRequis}
                   onChange={(e) => setFormAccuseRequis(e.target.checked)}
                 />
-                Accusé de lecture requis
+                <span>
+                  <span className="note-option-card__title">Accusé de lecture requis</span>
+                  <span className="note-option-card__desc">
+                    Enregistre les confirmations de lecture.
+                  </span>
+                </span>
               </label>
             </div>
 
@@ -830,9 +955,30 @@ export default function NotesServicePage() {
               >
                 Annuler
               </button>
-              <button type="submit" className="btn btn--primary" disabled={saving}>
-                {saving ? 'Enregistrement…' : 'Enregistrer'}
-              </button>
+              {modalEdition.note ? (
+                <button type="submit" className="btn btn--primary" disabled={saving}>
+                  {saving ? 'Enregistrement…' : 'Enregistrer les modifications'}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn--secondary"
+                    disabled={saving}
+                    onClick={() => void enregistrerNote(false)}
+                  >
+                    {saving ? 'Enregistrement…' : 'Enregistrer en brouillon'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    disabled={saving}
+                    onClick={() => void enregistrerNote(true)}
+                  >
+                    <Icon name="send" size={15} /> {saving ? 'Publication…' : 'Publier maintenant'}
+                  </button>
+                </>
+              )}
             </div>
           </form>
         </DialogPanel>
