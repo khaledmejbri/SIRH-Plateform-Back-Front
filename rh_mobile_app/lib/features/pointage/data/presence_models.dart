@@ -47,10 +47,13 @@ abstract final class PointageStatut {
 }
 
 class PointageRequest {
+  /// QR dynamique de borne écran (D-P05 / D-P38).
+  static bool estQrDynamique(String token) => token.trim().startsWith('d1.');
+
   final String qrToken;
   final TypePointage type;
-  final double latitude;
-  final double longitude;
+  final double? latitude;
+  final double? longitude;
   final double? accuracyMeters;
   final DateTime? clientTimestamp;
   final String? deviceId;
@@ -71,8 +74,8 @@ class PointageRequest {
   const PointageRequest({
     required this.qrToken,
     required this.type,
-    required this.latitude,
-    required this.longitude,
+    this.latitude,
+    this.longitude,
     this.accuracyMeters,
     this.clientTimestamp,
     this.deviceId,
@@ -87,8 +90,8 @@ class PointageRequest {
   Map<String, dynamic> toJson() => {
         'qr_token': qrToken,
         'type': type.apiValue,
-        'latitude': latitude,
-        'longitude': longitude,
+        if (latitude != null) 'latitude': latitude,
+        if (longitude != null) 'longitude': longitude,
         if (accuracyMeters != null) 'accuracy_metres': accuracyMeters,
         if (clientTimestamp != null)
           'client_timestamp': clientTimestamp!.toUtc().toIso8601String(),

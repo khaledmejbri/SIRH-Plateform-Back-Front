@@ -316,8 +316,10 @@ public class PresenceProperties {
 
 	public static class Geofence {
 		private int defaultRadiusMetres = 50;
-		/** Plafond absolu de précision acceptée ; la règle D-P01 exige en plus précision ≤ rayon du site. */
+		/** Plafond absolu de précision acceptée ; la règle D-P01 exige en plus précision ≤ rayon sur les sites EXTERIEUR. */
 		private double maxAccuracyMetres = 100;
+		/** Précision maximale tolérée en intérieur (Wi-Fi / Fused, D-P38). */
+		private double maxAccuracyInterieurMetres = 100;
 		/** Rayons par défaut et bornes (D-P01, D-P37). */
 		private int defaultRadiusExterieurMetres = 20;
 		private int defaultRadiusInterieurMetres = 50;
@@ -405,6 +407,14 @@ public class PresenceProperties {
 
 		public void setMaxAccuracyMetres(double maxAccuracyMetres) {
 			this.maxAccuracyMetres = maxAccuracyMetres;
+		}
+
+		public double getMaxAccuracyInterieurMetres() {
+			return maxAccuracyInterieurMetres;
+		}
+
+		public void setMaxAccuracyInterieurMetres(double maxAccuracyInterieurMetres) {
+			this.maxAccuracyInterieurMetres = maxAccuracyInterieurMetres;
 		}
 
 		public int getSeuilTropLoinMetres() {

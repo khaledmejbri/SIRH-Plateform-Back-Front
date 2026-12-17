@@ -105,13 +105,26 @@ class MainActivity : FlutterActivity() {
             return
         }
 
-        val last = listOf(
-            LocationManager.GPS_PROVIDER,
-            LocationManager.NETWORK_PROVIDER,
-        ).mapNotNull { provider ->
+        val providersCandidats = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            add(LocationManager.GPS_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+        }.filter { p ->
+            try {
+                lm.allProviders.contains(p) && lm.isProviderEnabled(p)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        val last = providersCandidats.mapNotNull { provider ->
             try {
                 lm.getLastKnownLocation(provider)
             } catch (_: SecurityException) {
+                null
+            } catch (_: IllegalArgumentException) {
                 null
             }
         }.maxByOrNull { it.time }
@@ -122,17 +135,65 @@ class MainActivity : FlutterActivity() {
             return
         }
 
+        if (providersCandidats.isEmpty()) {
+            if (last != null && !fresh && System.currentTimeMillis() - last.time < 60_000) {
+                result.success(locationMap(last))
+            } else {
+                result.error(
+                    "DISABLED",
+                    "La localisation est désactivée. Activez le GPS pour pointer.",
+                    null,
+                )
+            }
+            return
+        }
+
+        // D-P38 : écoute simultanée FUSED + GPS + NETWORK (rapide et fiable en intérieur comme en extérieur).
         val mainHandler = Handler(Looper.getMainLooper())
         var delivered = false
-        val listener = object : LocationListener {
+        var bestLocation: Location? = null
+        var graceElapsed = false
+        lateinit var listener: LocationListener
+        lateinit var graceRunnable: Runnable
+        lateinit var timeoutRunnable: Runnable
+
+        fun cleanup() {
+            mainHandler.removeCallbacks(graceRunnable)
+            mainHandler.removeCallbacks(timeoutRunnable)
+            try {
+                lm.removeUpdates(listener)
+            } catch (_: Exception) {
+            }
+        }
+
+        fun deliverSuccess(location: Location) {
+            if (delivered) return
+            delivered = true
+            cleanup()
+            result.success(locationMap(location))
+        }
+
+        fun deliverError(code: String, message: String) {
+            if (delivered) return
+            delivered = true
+            cleanup()
+            result.error(code, message, null)
+        }
+
+        listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 if (delivered) return
-                delivered = true
-                try {
-                    lm.removeUpdates(this)
-                } catch (_: Exception) {
+                val currentBest = bestLocation
+                val estMeilleur = currentBest == null ||
+                    (location.hasAccuracy() && (!currentBest.hasAccuracy() || location.accuracy < currentBest.accuracy))
+                if (estMeilleur) {
+                    bestLocation = location
                 }
-                result.success(locationMap(location))
+                // Fix précis (<= 25 m) : retour immédiat ; sinon après 3,5 s on renvoie dès qu'un fix indoor arrive.
+                val precis = location.hasAccuracy() && location.accuracy <= 25f
+                if (precis || graceElapsed) {
+                    deliverSuccess(bestLocation ?: location)
+                }
             }
 
             @Deprecated("Deprecated in Java")
@@ -141,34 +202,50 @@ class MainActivity : FlutterActivity() {
             override fun onProviderDisabled(provider: String) {}
         }
 
-        try {
-            val provider = when {
-                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
-                    LocationManager.GPS_PROVIDER
-                else -> LocationManager.NETWORK_PROVIDER
+        graceRunnable = Runnable {
+            if (delivered) return@Runnable
+            graceElapsed = true
+            val best = bestLocation
+            if (best != null) {
+                deliverSuccess(best)
             }
-            lm.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
-            mainHandler.postDelayed({
-                if (delivered) return@postDelayed
-                delivered = true
+        }
+
+        timeoutRunnable = Runnable {
+            if (delivered) return@Runnable
+            val best = bestLocation
+            if (best != null) {
+                deliverSuccess(best)
+            } else if (last != null && !fresh && System.currentTimeMillis() - last.time < 60_000) {
+                deliverSuccess(last)
+            } else {
+                deliverError(
+                    "TIMEOUT",
+                    "Signal de localisation faible en intérieur. Rapprochez-vous d’une fenêtre ou de la borne écran et réessayez.",
+                )
+            }
+        }
+
+        try {
+            var subscribed = 0
+            for (provider in providersCandidats) {
                 try {
-                    lm.removeUpdates(listener)
-                } catch (_: Exception) {
+                    lm.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
+                    subscribed++
+                } catch (_: SecurityException) {
+                } catch (_: IllegalArgumentException) {
                 }
-                if (last != null && !fresh && System.currentTimeMillis() - last.time < 60_000) {
-                    result.success(locationMap(last))
-                } else {
-                    result.error(
-                        "TIMEOUT",
-                        "Impossible d’obtenir la position GPS. Réessayez à l’extérieur.",
-                        null,
-                    )
-                }
-            }, 20_000)
+            }
+            if (subscribed == 0) {
+                deliverError("PERMISSION", "Localisation non autorisée")
+                return
+            }
+            mainHandler.postDelayed(graceRunnable, 3_500)
+            mainHandler.postDelayed(timeoutRunnable, 12_000)
         } catch (e: SecurityException) {
-            result.error("PERMISSION", e.message, null)
+            deliverError("PERMISSION", e.message ?: "Localisation non autorisée")
         } catch (e: Exception) {
-            result.error("ERROR", e.message, null)
+            deliverError("ERROR", e.message ?: "Erreur localisation")
         }
     }
 

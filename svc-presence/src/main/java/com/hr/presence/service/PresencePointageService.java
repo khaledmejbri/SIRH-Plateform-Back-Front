@@ -254,7 +254,7 @@ public class PresencePointageService {
 		return new QrResolu(site, credential.getId(), null);
 	}
 
-	/** Règles GPS D-P01, communes au QR papier et à la borne écran. */
+	/** Règles GPS D-P01 / D-P37 / D-P38 (hybride extérieur strict + intérieur tolérant et borne écran 30 s). */
 	private PointageResponse verifierPosition(String collaborateurId, PointageType type, CreatePointageRequest request,
 			Instant serverTs, PresenceSite site, UUID credentialId,
 			VerificationFacialePointageService.Preparation visage) {
@@ -272,46 +272,66 @@ public class PresencePointageService {
 				? site.getRayonMetres()
 				: properties.getGeofence().defaultRadius(site.getTypeLieu());
 
-		// D-P01 / D-P37 : coordonnées valides + précision obligatoire, finie, >= 0 et au plus égale au rayon
-		double precisionMax = Math.min(rayon, properties.getGeofence().getMaxAccuracyMetres());
-		if (request.latitude() == null || request.longitude() == null
-				|| !Double.isFinite(request.latitude()) || !Double.isFinite(request.longitude())) {
-			return persistRejet(collaborateurId, type, request, serverTs,
-					PointageStatut.REJETE_PRECISION_GPS,
-					"Position GPS invalide, activez la localisation et réessayez",
-					site.getId(), credentialId, null);
-		}
-		if (request.accuracyMetres() == null || !Double.isFinite(request.accuracyMetres())
-				|| request.accuracyMetres() < 0 || request.accuracyMetres() > precisionMax) {
-			String detail = request.accuracyMetres() == null || !Double.isFinite(request.accuracyMetres())
-					? "précision non fournie"
-					: (request.accuracyMetres() < 0
-							? "précision invalide"
-							: String.format(Locale.FRANCE, "±%.0f m > %.0f m", request.accuracyMetres(), precisionMax));
-			return persistRejet(collaborateurId, type, request, serverTs,
-					PointageStatut.REJETE_PRECISION_GPS,
-					"Signal GPS trop faible (" + detail + "), placez-vous à découvert et réessayez",
-					site.getId(), credentialId, null);
-		}
+		boolean estInterieur = site.getTypeLieu() == com.hr.presence.domain.TypeLieu.INTERIEUR;
+		boolean estBorneInterieur = estInterieur && site.getModeQr() == ModeQr.ECRAN;
 
-		double distance = haversineService.distanceMetres(
-				site.getLatitude(), site.getLongitude(),
-				request.latitude(), request.longitude());
+		// D-P01 / D-P37 : EXTERIEUR reste strict (précision ≤ rayon).
+		// D-P38 : INTERIEUR tolère la précision Wi-Fi / Fused jusqu'à max(rayon, maxAccuracyInterieurMetres) (défaut 100 m).
+		double precisionMax = estInterieur
+				? Math.min(Math.max(rayon, properties.getGeofence().getMaxAccuracyInterieurMetres()),
+						properties.getGeofence().getMaxAccuracyMetres())
+				: Math.min(rayon, properties.getGeofence().getMaxAccuracyMetres());
 
-		if (!haversineService.withinRadius(distance, rayon)) {
-			int seuilTropLoin = Math.max(rayon, properties.getGeofence().getSeuilTropLoinMetres());
-			boolean tropLoin = distance > seuilTropLoin;
-			String dist = LibellesPresence.distanceLisible(distance);
-			String motif = tropLoin
-					? "Vous êtes trop loin du point de pointage (" + dist + " pour une zone de " + rayon + " m)."
-					: "Vous êtes hors du périmètre de pointage (" + dist + " pour une zone de " + rayon
-							+ " m). Rapprochez-vous du point de pointage et réessayez.";
-			PresencePointage saved = persistRejetEntity(collaborateurId, type, request, serverTs,
-					PointageStatut.REJETE_HORS_ZONE, motif, site.getId(), credentialId, distance);
-			if (tropLoin) {
-				alerteEchecs.apresRefusTropLoin(saved, site, rayon, seuilTropLoin);
+		boolean coordsValides = request.latitude() != null && request.longitude() != null
+				&& Double.isFinite(request.latitude()) && Double.isFinite(request.longitude());
+		boolean precisionValide = request.accuracyMetres() != null && Double.isFinite(request.accuracyMetres())
+				&& request.accuracyMetres() >= 0 && request.accuracyMetres() <= precisionMax;
+
+		Double distance = null;
+		if (!coordsValides) {
+			if (!estBorneInterieur) {
+				return persistRejet(collaborateurId, type, request, serverTs,
+						PointageStatut.REJETE_PRECISION_GPS,
+						"Position GPS invalide, activez la localisation et réessayez",
+						site.getId(), credentialId, null);
 			}
-			return avecManuel(saved, toResponse(saved));
+			// D-P38 : borne écran dynamique 30 s en intérieur acceptée même si le signal GPS est bloqué.
+			log.info("Pointage borne écran intérieur sans signal GPS collab={} siteId={}", collaborateurId, site.getId());
+		} else if (!precisionValide) {
+			if (!estBorneInterieur) {
+				String detail = request.accuracyMetres() == null || !Double.isFinite(request.accuracyMetres())
+						? "précision non fournie"
+						: (request.accuracyMetres() < 0
+								? "précision invalide"
+								: String.format(Locale.FRANCE, "±%.0f m > %.0f m", request.accuracyMetres(), precisionMax));
+				return persistRejet(collaborateurId, type, request, serverTs,
+						PointageStatut.REJETE_PRECISION_GPS,
+						"Signal GPS trop faible (" + detail + "), rapprochez-vous d'une fenêtre ou passez à découvert et réessayez",
+						site.getId(), credentialId, null);
+			}
+			// D-P38 : borne écran dynamique 30 s en intérieur acceptée malgré une précision indoor faible.
+			log.info("Pointage borne écran intérieur avec précision GPS faible ({}) collab={} siteId={}",
+					request.accuracyMetres(), collaborateurId, site.getId());
+		} else {
+			distance = haversineService.distanceMetres(
+					site.getLatitude(), site.getLongitude(),
+					request.latitude(), request.longitude());
+
+			if (!haversineService.withinRadius(distance, rayon)) {
+				int seuilTropLoin = Math.max(rayon, properties.getGeofence().getSeuilTropLoinMetres());
+				boolean tropLoin = distance > seuilTropLoin;
+				String dist = LibellesPresence.distanceLisible(distance);
+				String motif = tropLoin
+						? "Vous êtes trop loin du point de pointage (" + dist + " pour une zone de " + rayon + " m)."
+						: "Vous êtes hors du périmètre de pointage (" + dist + " pour une zone de " + rayon
+								+ " m). Rapprochez-vous du point de pointage et réessayez.";
+				PresencePointage saved = persistRejetEntity(collaborateurId, type, request, serverTs,
+						PointageStatut.REJETE_HORS_ZONE, motif, site.getId(), credentialId, distance);
+				if (tropLoin) {
+					alerteEchecs.apresRefusTropLoin(saved, site, rayon, seuilTropLoin);
+				}
+				return avecManuel(saved, toResponse(saved));
+			}
 		}
 
 		// Horaire du site (D-P12.b) : après le GPS, avant le visage. Rejet neutre : ni étape visage, ni compteur D-P10.a.
@@ -532,8 +552,8 @@ public class PresencePointageService {
 		p.setType(type);
 		p.setServerTs(serverTs);
 		p.setClientTs(request.clientTimestamp());
-		p.setLatitude(request.latitude());
-		p.setLongitude(request.longitude());
+		p.setLatitude(request.latitude() != null ? request.latitude() : 0.0);
+		p.setLongitude(request.longitude() != null ? request.longitude() : 0.0);
 		p.setAccuracyMetres(request.accuracyMetres());
 		p.setPositionSimulee(request.positionSimulee());
 		p.setDeviceId(request.deviceId());

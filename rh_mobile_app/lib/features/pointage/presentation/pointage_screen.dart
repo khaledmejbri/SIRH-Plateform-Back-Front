@@ -669,7 +669,12 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
 
     final gps = await PresenceGps.obtain(fresh: _forcerGpsFrais);
     if (!mounted) return;
-    if (gps.position == null) {
+    // D-P38 : pour une borne écran dynamique (QR 30 s) en intérieur, si la localisation est activée
+    // mais le signal GPS est bloqué, on laisse le serveur trancher (le QR dynamique prouve la présence).
+    final borneSansSignalAutorisee = gps.position == null &&
+        !gps.locationDisabled &&
+        PointageRequest.estQrDynamique(token);
+    if (gps.position == null && !borneSansSignalAutorisee) {
       setState(() {
         _busy = false;
         _step = _PointageStep.type;
@@ -685,7 +690,7 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
       setState(() => _localisationDesactivee = false);
     }
 
-    final pos = gps.position!;
+    final pos = gps.position;
     final facial = ref.read(facialControllerProvider);
     final ctrl = ref.read(facialControllerProvider.notifier);
 
@@ -730,13 +735,13 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
     final request = PointageRequest(
       qrToken: token,
       type: type,
-      latitude: pos.latitude,
-      longitude: pos.longitude,
-      accuracyMeters: pos.accuracyMeters,
+      latitude: pos?.latitude,
+      longitude: pos?.longitude,
+      accuracyMeters: pos?.accuracyMeters,
       clientTimestamp: DateTime.now().toUtc(),
       deviceId: deviceId,
       idempotencyKey: _newIdempotencyKey(),
-      positionSimulee: pos.isMock,
+      positionSimulee: pos?.isMock ?? false,
       plateforme: plateformeApi(
         web: kIsWeb,
         ios: defaultTargetPlatform == TargetPlatform.iOS,

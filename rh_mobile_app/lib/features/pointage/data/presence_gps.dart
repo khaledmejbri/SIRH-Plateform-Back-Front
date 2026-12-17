@@ -92,7 +92,7 @@ class PresenceGps {
       return (
         position: null,
         error: e.message ??
-            'Impossible d’obtenir la position GPS. Réessayez à l’extérieur.',
+            'Signal de localisation faible en intérieur. Rapprochez-vous d’une fenêtre ou de la borne écran et réessayez.',
         locationDisabled: false,
       );
     }
@@ -127,7 +127,7 @@ class PresenceGps {
         return (
           position: null,
           error:
-              'Impossible d’obtenir la position GPS. Réessayez à l’extérieur.',
+              'Signal de localisation faible en intérieur. Rapprochez-vous d’une fenêtre ou de la borne écran et réessayez.',
           locationDisabled: false,
         );
       }
@@ -137,7 +137,7 @@ class PresenceGps {
         return (
           position: null,
           error:
-              'Impossible d’obtenir la position GPS. Réessayez à l’extérieur.',
+              'Signal de localisation faible en intérieur. Rapprochez-vous d’une fenêtre ou de la borne écran et réessayez.',
           locationDisabled: false,
         );
       }
@@ -166,14 +166,14 @@ class PresenceGps {
       return (
         position: null,
         error: e.message ??
-            'Impossible d’obtenir la position GPS. Réessayez à l’extérieur.',
+            'Signal de localisation faible en intérieur. Rapprochez-vous d’une fenêtre ou de la borne écran et réessayez.',
         locationDisabled: false,
       );
     } catch (_) {
       return (
         position: null,
         error:
-            'Impossible d’obtenir la position GPS. Réessayez à l’extérieur.',
+            'Signal de localisation faible en intérieur. Rapprochez-vous d’une fenêtre ou de la borne écran et réessayez.',
         locationDisabled: false,
       );
     }

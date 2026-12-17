@@ -967,4 +967,103 @@ class PresencePointageServiceTest {
 		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
 		org.mockito.Mockito.verifyNoInteractions(alerteEchecs);
 	}
+
+	// ─── D-P38 : Pointage QR hybride Intérieur + Extérieur ───────────────────
+
+	@Test
+	void dP38_siteInterieurPapier_precisionWifi80mPourRayon20m_acceptee() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.INTERIEUR);
+		site.setRayonMetres(20);
+		qrEtSiteValides();
+
+		// Fix Wi-Fi indoor à ± 80 m (<= 100 m) et distance 0 m <= 20 m -> VALIDE
+		PointageResponse resp = pointageService.pointer("collab-1", requete(36.8065, 80.0, false));
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.VALIDE);
+	}
+
+	@Test
+	void dP38_siteInterieurPapier_precisionSuperieure100m_rejetee() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.INTERIEUR);
+		site.setRayonMetres(20);
+		qrEtSiteValides();
+
+		PointageResponse resp = pointageService.pointer("collab-1", requete(36.8065, 120.0, false));
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_PRECISION_GPS);
+	}
+
+	@Test
+	void dP38_borneEcranInterieur_sansSignalGps_valideeParQrDynamique30s() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.INTERIEUR);
+		siteEnModeEcran(2);
+		String dyn = qrDynamique.construire(site.getId(), 2, QrDynamiqueService.fenetre(Instant.now()));
+		CreatePointageRequest req = new CreatePointageRequest(
+				dyn, "ENTREE", null, null, null, now, "device-1", null, false);
+
+		PointageResponse resp = pointageService.pointer("collab-1", req);
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.VALIDE);
+		assertThat(resp.distanceMetres()).isNull();
+	}
+
+	@Test
+	void dP38_borneEcranInterieur_precisionFaible150m_valideeParQrDynamique30s() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.INTERIEUR);
+		siteEnModeEcran(2);
+		String dyn = qrDynamique.construire(site.getId(), 2, QrDynamiqueService.fenetre(Instant.now()));
+		CreatePointageRequest req = new CreatePointageRequest(
+				dyn, "ENTREE", 36.8065, 10.1815, 150.0, now, "device-1", null, false);
+
+		PointageResponse resp = pointageService.pointer("collab-1", req);
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.VALIDE);
+		assertThat(resp.distanceMetres()).isNull();
+	}
+
+	@Test
+	void dP38_borneEcranInterieur_bonGpsMaisLoin500m_rejeteeHorsZoneEtAlerteRo() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.INTERIEUR);
+		site.setRayonMetres(50);
+		siteEnModeEcran(2);
+		String dyn = qrDynamique.construire(site.getId(), 2, QrDynamiqueService.fenetre(Instant.now()));
+		double lat500m = 36.8065 + (500.0 / 111_320.0);
+		CreatePointageRequest req = new CreatePointageRequest(
+				dyn, "ENTREE", lat500m, 10.1815, 15.0, now, "device-1", null, false);
+
+		PointageResponse resp = pointageService.pointer("collab-1", req);
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
+		verify(alerteEchecs).apresRefusTropLoin(any(PresencePointage.class),
+				org.mockito.ArgumentMatchers.eq(site),
+				org.mockito.ArgumentMatchers.eq(50),
+				org.mockito.ArgumentMatchers.eq(50));
+	}
+
+	@Test
+	void dP38_borneEcranInterieur_positionSimulee_toujoursRejetee() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.INTERIEUR);
+		siteEnModeEcran(2);
+		String dyn = qrDynamique.construire(site.getId(), 2, QrDynamiqueService.fenetre(Instant.now()));
+		CreatePointageRequest req = new CreatePointageRequest(
+				dyn, "ENTREE", null, null, null, now, "device-1", null, true);
+
+		PointageResponse resp = pointageService.pointer("collab-1", req);
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_POSITION_SIMULEE);
+	}
+
+	@Test
+	void dP38_siteExterieurBorneEcran_sansSignalGps_resteRejetee() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.EXTERIEUR);
+		site.setRayonMetres(20);
+		siteEnModeEcran(2);
+		String dyn = qrDynamique.construire(site.getId(), 2, QrDynamiqueService.fenetre(Instant.now()));
+		CreatePointageRequest req = new CreatePointageRequest(
+				dyn, "ENTREE", null, null, null, now, "device-1", null, false);
+
+		PointageResponse resp = pointageService.pointer("collab-1", req);
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_PRECISION_GPS);
+	}
 }

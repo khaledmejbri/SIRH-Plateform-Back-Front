@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:rh_mobile_app/features/pointage/data/presence_gps.dart';
+import 'package:rh_mobile_app/features/pointage/data/presence_models.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -71,5 +72,20 @@ void main() {
     expect(res.position, isNull);
     expect(res.locationDisabled, isTrue);
     expect(res.error, contains('désactivée'));
+  });
+
+  test('PointageRequest reconnait un QR dynamique et omet lat/lon si null (D-P38)', () {
+    expect(PointageRequest.estQrDynamique('d1.site.1.123.sig'), isTrue);
+    expect(PointageRequest.estQrDynamique('p1.site.1.sig'), isFalse);
+
+    const req = PointageRequest(
+      qrToken: 'd1.site.1.123.sig',
+      type: TypePointage.entree,
+      idempotencyKey: 'idem-1',
+    );
+    final json = req.toJson();
+    expect(json.containsKey('latitude'), isFalse);
+    expect(json.containsKey('longitude'), isFalse);
+    expect(json['qr_token'], 'd1.site.1.123.sig');
   });
 }

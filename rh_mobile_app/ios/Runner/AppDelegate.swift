@@ -93,14 +93,14 @@ import UIKit
         self.finish(
           error: FlutterError(
             code: "TIMEOUT",
-            message: "Impossible d’obtenir la position GPS. Réessayez à l’extérieur.",
+            message: "Signal de localisation faible en intérieur. Rapprochez-vous d’une fenêtre ou de la borne écran et réessayez.",
             details: nil
           )
         )
       }
     }
     timeoutWork = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: work)
     locationManager.requestLocation()
   }
 
