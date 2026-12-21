@@ -57,6 +57,7 @@ class ImportSoldesServiceTest {
 		soldeService = mock(SoldeCongeService.class);
 		lotService = mock(SoldeLotService.class);
 		publisher = mock(RhNotificationPublisher.class);
+		when(soldeService.soldeAcquisMinimum()).thenReturn(BigDecimal.ZERO);
 		service = new ImportSoldesService(mock(CollaborateurRepository.class), soldeService, publisher, lotService, horloge, null);
 		ctx = new ImportSoldesService.Contexte();
 		colWeb = fiche("COL-WEB", "ACTIF");
@@ -123,6 +124,10 @@ class ImportSoldesServiceTest {
 			assertThat(aErreur(e.lignes().get(0), "SOLDE_INVALIDE")).as(ko).isTrue();
 		}
 		assertThat(aErreur(evaluer(c, lignes(l("COL-WEB", "", "")), "Reprise").lignes().get(0), "SOLDE_OBLIGATOIRE")).isTrue();
+		// Quand la société autorise le solde négatif (illimité ou borné), -2 est accepté jusqu'à la borne
+		when(soldeService.soldeAcquisMinimum()).thenReturn(new BigDecimal("-5.0"));
+		assertThat(evaluer(c, lignes(l("COL-WEB", "-2", "")), "Reprise").lignes().get(0).enErreur()).isFalse();
+		assertThat(aErreur(evaluer(c, lignes(l("COL-WEB", "-5,5", "")), "Reprise").lignes().get(0), "SOLDE_INVALIDE")).isTrue();
 	}
 
 	@Test

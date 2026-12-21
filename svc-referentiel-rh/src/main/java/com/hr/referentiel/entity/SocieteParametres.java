@@ -17,6 +17,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.TenantId;
 import org.hibernate.type.SqlTypes;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -74,6 +75,12 @@ public class SocieteParametres {
 
 	@Column(name = "publication_quatre_yeux", nullable = false)
 	private boolean publicationQuatreYeux = false;
+
+	@Column(name = "solde_negatif_autorise", nullable = false, columnDefinition = "boolean not null default false")
+	private boolean soldeNegatifAutorise = false;
+
+	@Column(name = "solde_min_autorise", precision = 5, scale = 1)
+	private BigDecimal soldeMinAutorise;
 
 	@Version
 	@Column(name = "version", nullable = false)
@@ -169,6 +176,22 @@ public class SocieteParametres {
 
 	public void setPublicationQuatreYeux(boolean publicationQuatreYeux) {
 		this.publicationQuatreYeux = publicationQuatreYeux;
+	}
+
+	public boolean isSoldeNegatifAutorise() {
+		return soldeNegatifAutorise;
+	}
+
+	public void setSoldeNegatifAutorise(boolean soldeNegatifAutorise) {
+		this.soldeNegatifAutorise = soldeNegatifAutorise;
+	}
+
+	public BigDecimal getSoldeMinAutorise() {
+		return soldeMinAutorise;
+	}
+
+	public void setSoldeMinAutorise(BigDecimal soldeMinAutorise) {
+		this.soldeMinAutorise = soldeMinAutorise;
 	}
 
 	public Long getVersion() {

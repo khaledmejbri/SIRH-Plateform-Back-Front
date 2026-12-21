@@ -49,7 +49,7 @@ public class ImportSoldesService {
 	public static final int MOTIF_MIN = 5;
 	public static final int MOTIF_MAX = 500;
 	static final BigDecimal MAX = new BigDecimal("365");
-	private static final Pattern DECIMAL = Pattern.compile("^\\d{1,4}([.,]\\d{1,3})?$");
+	private static final Pattern DECIMAL = Pattern.compile("^-?\\d{1,4}([.,]\\d{1,3})?$");
 
 	private final CollaborateurRepository collaborateurRepository;
 	private final SoldeCongeService soldeService;
@@ -174,9 +174,15 @@ public class ImportSoldesService {
 			erreurs.add(new Probleme("SOLDE_OBLIGATOIRE", col(enTetes, SOLDE), null, "Solde obligatoire."));
 		} else {
 			cible = lireSolde(brut);
+			BigDecimal min = soldeService.soldeAcquisMinimum();
 			if (cible == null) {
 				erreurs.add(new Probleme("SOLDE_INVALIDE", col(enTetes, SOLDE), court(brut), "Solde invalide « " + court(brut)
-						+ " » : un nombre de 0 à 365, par pas de 0,5."));
+						+ " » : un nombre de -365 à 365, par pas de 0,5."));
+			} else if (min != null && cible.compareTo(min) < 0) {
+				erreurs.add(new Probleme("SOLDE_INVALIDE", col(enTetes, SOLDE), court(brut),
+						min.signum() == 0
+								? "Solde invalide « " + court(brut) + " » : un nombre de 0 à 365, par pas de 0,5."
+								: "Solde invalide « " + court(brut) + " » : ne peut pas être inférieur à " + FormatJours.jours(min) + "."));
 			}
 		}
 		String motifLigne = v.get(MOTIF);
@@ -217,14 +223,14 @@ public class ImportSoldesService {
 				motif, c == null ? null : c.getId(), null, new HashMap<>(perso.canoniques()), false);
 	}
 
-	/** Cible : 12.5 ou 12,5 (pas d'arrondi), de 0 à 365, multiple de 0,5 ; {@code null} sinon. */
+	/** Cible : 12.5, -2 ou 12,5 (pas d'arrondi), de -365 à 365, multiple de 0,5 ; {@code null} sinon. */
 	static BigDecimal lireSolde(String brut) {
 		String t = brut.strip();
 		if (!DECIMAL.matcher(t).matches()) {
 			return null;
 		}
 		BigDecimal v = new BigDecimal(t.replace(',', '.'));
-		if (v.compareTo(MAX) > 0 || v.multiply(new BigDecimal("2")).stripTrailingZeros().scale() > 0) {
+		if (v.abs().compareTo(MAX) > 0 || v.multiply(new BigDecimal("2")).stripTrailingZeros().scale() > 0) {
 			return null;
 		}
 		return v.setScale(1);

@@ -76,6 +76,12 @@ public class CongeDecompteService {
 		return societeParametresService != null ? societeParametresService.joursTravaillesCourants() : Set.of();
 	}
 
+	private BigDecimal soldeAcquisMinimum() {
+		return societeParametresService != null
+				? societeParametresService.soldeAcquisMinimum()
+				: BigDecimal.ZERO;
+	}
+
 	public static boolean estAnnuel(DemandeAdministrativeRh d) {
 		return d.getTypeDemande() == TypeDemandeAdministrativeRh.CONGE && d.getContenu() != null
 				&& CODE_ANNUEL.equals(String.valueOf(d.getContenu().get("type_conge")));
@@ -114,7 +120,8 @@ public class CongeDecompteService {
 		}
 		SoldeConge solde = soldeService.verrouiller(demandeur.getId());
 		BigDecimal disponible = solde.getAcquis().subtract(soldeService.reserve(demandeur.getId()));
-		if (jours.compareTo(disponible) > 0) {
+		BigDecimal min = soldeAcquisMinimum();
+		if (min != null && disponible.subtract(jours).compareTo(min) < 0) {
 			throw soldeInsuffisant(jours, disponible);
 		}
 		if (chevauche(demandeur.getId(), p)) {
@@ -149,7 +156,8 @@ public class CongeDecompteService {
 			throw aucunJourOuvre();
 		}
 		BigDecimal acquis = soldeService.acquis(d.getDemandeur().getId());
-		if (jours.compareTo(acquis) > 0) {
+		BigDecimal min = soldeAcquisMinimum();
+		if (min != null && acquis.subtract(jours).compareTo(min) < 0) {
 			throw soldeInsuffisant(jours, acquis);
 		}
 	}
@@ -175,7 +183,8 @@ public class CongeDecompteService {
 			throw aucunJourOuvre();
 		}
 		SoldeConge solde = soldeService.verrouiller(d.getDemandeur().getId());
-		if (jours.compareTo(solde.getAcquis()) > 0) {
+		BigDecimal min = soldeAcquisMinimum();
+		if (min != null && solde.getAcquis().subtract(jours).compareTo(min) < 0) {
 			throw soldeInsuffisant(jours, solde.getAcquis());
 		}
 		d.setJoursDecomptes(jours);
@@ -213,10 +222,11 @@ public class CongeDecompteService {
 		BigDecimal jours = DecompteJoursOuvres.jours(p, feries, base, travailles);
 		BigDecimal disponible = soldeService.acquis(collaborateurId).subtract(soldeService.reserve(collaborateurId));
 		List<JourFerieSimule> vus = libellesFeries(DecompteJoursOuvres.feriesDansPeriode(p, feries));
+		BigDecimal min = soldeAcquisMinimum();
 		Blocage blocage = null;
 		if (jours.signum() == 0) {
 			blocage = new Blocage("AUCUN_JOUR_OUVRE", MESSAGE_AUCUN_JOUR);
-		} else if (jours.compareTo(disponible) > 0) {
+		} else if (min != null && disponible.subtract(jours).compareTo(min) < 0) {
 			blocage = new Blocage("SOLDE_INSUFFISANT", messageSolde(jours, disponible));
 		} else if (chevauche(collaborateurId, p)) {
 			blocage = new Blocage("CONGE_CHEVAUCHEMENT", MESSAGE_CHEVAUCHEMENT);

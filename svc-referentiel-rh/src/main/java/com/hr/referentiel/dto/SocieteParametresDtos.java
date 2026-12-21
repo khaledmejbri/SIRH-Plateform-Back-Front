@@ -29,6 +29,8 @@ public final class SocieteParametresDtos {
 			@JsonProperty("duree_max_sortie_minutes") int dureeMaxSortieMinutes,
 			@JsonProperty("delegation_auto_conges") boolean delegationAutoConges,
 			@JsonProperty("publication_quatre_yeux") boolean publicationQuatreYeux,
+			@JsonProperty("solde_negatif_autorise") boolean soldeNegatifAutorise,
+			@JsonProperty("solde_min_autorise") BigDecimal soldeMinAutorise,
 			@JsonProperty("version") Long version,
 			@JsonProperty("modifie_le") Instant modifieLe,
 			@JsonProperty("modifie_par_nom") String modifieParNom
@@ -46,6 +48,8 @@ public final class SocieteParametresDtos {
 			@NotNull @JsonProperty("duree_max_sortie_minutes") Integer dureeMaxSortieMinutes,
 			@NotNull @JsonProperty("delegation_auto_conges") Boolean delegationAutoConges,
 			@NotNull @JsonProperty("publication_quatre_yeux") Boolean publicationQuatreYeux,
+			@JsonProperty("solde_negatif_autorise") Boolean soldeNegatifAutorise,
+			@JsonProperty("solde_min_autorise") BigDecimal soldeMinAutorise,
 			@NotNull @JsonProperty("version") Long version
 	) {
 	}

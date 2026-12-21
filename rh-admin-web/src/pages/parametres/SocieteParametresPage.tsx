@@ -42,6 +42,8 @@ type SaisieSociete = {
   duree_max_sortie_minutes: string;
   delegation_auto_conges: boolean;
   publication_quatre_yeux: boolean;
+  solde_negatif_autorise: boolean;
+  solde_min_texte: string;
 };
 
 function depuisServeur(p: SocieteParametres): SaisieSociete {
@@ -60,6 +62,8 @@ function depuisServeur(p: SocieteParametres): SaisieSociete {
     duree_max_sortie_minutes: String(p.duree_max_sortie_minutes ?? 120),
     delegation_auto_conges: Boolean(p.delegation_auto_conges),
     publication_quatre_yeux: Boolean(p.publication_quatre_yeux),
+    solde_negatif_autorise: Boolean(p.solde_negatif_autorise),
+    solde_min_texte: p.solde_min_autorise == null ? '' : String(p.solde_min_autorise).replace('.', ','),
   };
 }
 
@@ -183,6 +187,16 @@ export default function SocieteParametresPage() {
       return;
     }
 
+    let soldeMinAutorise: number | null = null;
+    if (saisie.solde_negatif_autorise && saisie.solde_min_texte.trim() !== '') {
+      soldeMinAutorise = Number(saisie.solde_min_texte.trim().replace(',', '.'));
+      if (!Number.isFinite(soldeMinAutorise) || soldeMinAutorise > 0 || soldeMinAutorise < -365
+          || Math.abs(soldeMinAutorise * 2 - Math.round(soldeMinAutorise * 2)) > 1e-9) {
+        setErreurForm('Le solde minimum autorisé doit être compris entre -365 et 0, par pas de 0,5.');
+        return;
+      }
+    }
+
     setEnregistrement(true);
     try {
       const maj = await putSocieteParametres({
@@ -196,6 +210,8 @@ export default function SocieteParametresPage() {
         duree_max_sortie_minutes: sortieMin,
         delegation_auto_conges: saisie.delegation_auto_conges,
         publication_quatre_yeux: saisie.publication_quatre_yeux,
+        solde_negatif_autorise: saisie.solde_negatif_autorise,
+        solde_min_autorise: saisie.solde_negatif_autorise ? soldeMinAutorise : null,
         version: serveur.version,
       });
       setServeur(maj);
@@ -412,6 +428,38 @@ export default function SocieteParametresPage() {
                   onChange={(e) => setSaisie({ ...saisie, duree_max_sortie_minutes: e.target.value })}
                 />
               </div>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16, marginTop: 12 }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <input
+                  type="checkbox"
+                  checked={saisie.solde_negatif_autorise}
+                  disabled={lectureSeule}
+                  onChange={(e) =>
+                    setSaisie({
+                      ...saisie,
+                      solde_negatif_autorise: e.target.checked,
+                      solde_min_texte: e.target.checked ? saisie.solde_min_texte : '',
+                    })
+                  }
+                />
+                <span>Autoriser le solde de congé négatif</span>
+              </label>
+              {saisie.solde_negatif_autorise ? (
+                <div style={{ minWidth: 240 }}>
+                  <label className="field-label" htmlFor="soc-solde-min">
+                    Solde minimum autorisé (vide = illimité)
+                  </label>
+                  <input
+                    id="soc-solde-min"
+                    className="field-input"
+                    placeholder="Ex. -5"
+                    value={saisie.solde_min_texte}
+                    disabled={lectureSeule}
+                    onChange={(e) => setSaisie({ ...saisie, solde_min_texte: e.target.value })}
+                  />
+                </div>
+              ) : null}
             </div>
           </section>
 

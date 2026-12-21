@@ -40,15 +40,31 @@ public class SoldeCongeService {
 	private final DemandeAdministrativeRhRepository demandeRepository;
 	private final Clock clock;
 	private final jakarta.persistence.EntityManager entityManager;
+	private final SocieteParametresService societeParametresService;
 
 	public SoldeCongeService(SoldeCongeRepository soldeRepository, MouvementSoldeCongeRepository mouvementRepository,
 			DemandeAdministrativeRhRepository demandeRepository, Clock clock,
 			jakarta.persistence.EntityManager entityManager) {
+		this(soldeRepository, mouvementRepository, demandeRepository, clock, entityManager, null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public SoldeCongeService(SoldeCongeRepository soldeRepository, MouvementSoldeCongeRepository mouvementRepository,
+			DemandeAdministrativeRhRepository demandeRepository, Clock clock,
+			jakarta.persistence.EntityManager entityManager, SocieteParametresService societeParametresService) {
 		this.entityManager = entityManager;
 		this.soldeRepository = soldeRepository;
 		this.mouvementRepository = mouvementRepository;
 		this.demandeRepository = demandeRepository;
 		this.clock = clock;
+		this.societeParametresService = societeParametresService;
+	}
+
+	/** Borne inférieure autorisée du solde acquis pour la société courante ({@code null} = illimité). */
+	public BigDecimal soldeAcquisMinimum() {
+		return societeParametresService != null
+				? societeParametresService.soldeAcquisMinimum()
+				: BigDecimal.ZERO;
 	}
 
 	/** Verrouille (et crée au besoin) la ligne du solde. À appeler dans une transaction, après le verrou de la demande. */
@@ -104,16 +120,20 @@ public class SoldeCongeService {
 
 	/**
 	 * Applique un mouvement signé sur le solde verrouillé : acquis mis à jour, version incrémentée (D-S08.a), mouvement
-	 * immuable écrit dans la même transaction. L'acquis ne devient jamais négatif (422 {@code SOLDE_NEGATIF}).
+	 * immuable écrit dans la même transaction. Vérifie la borne inférieure configurée pour la société
+	 * ({@code 0} par défaut, {@code null} si illimité, ou plafond négatif ; 422 {@code SOLDE_NEGATIF}).
 	 */
 	public MouvementSoldeConge enregistrer(SoldeConge solde, TypeMouvementSolde type, BigDecimal nombre,
 			OrigineMouvementSolde origine, String motif, UUID demandeId, String demandeNumero, String moisAcquisition,
 			UUID importId, AuteurParametre auteur) {
 		BigDecimal n = nombre.setScale(1);
 		BigDecimal apres = solde.getAcquis().add(n).setScale(1);
-		if (apres.signum() < 0) {
+		BigDecimal min = soldeAcquisMinimum();
+		if (min != null && apres.compareTo(min) < 0) {
 			throw ReferentielMetierException.unprocessable("SOLDE_NEGATIF",
-					"Le solde acquis ne peut pas devenir négatif.");
+					min.signum() == 0
+							? "Le solde acquis ne peut pas devenir négatif."
+							: "Le solde acquis ne peut pas descendre en dessous de " + FormatJours.jours(min) + ".");
 		}
 		MouvementSoldeConge m = new MouvementSoldeConge(solde.getCollaborateurId(), type.name(), n, apres,
 				origine == null ? null : origine.name(), motif, demandeId, demandeNumero, moisAcquisition, importId,

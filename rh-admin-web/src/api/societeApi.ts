@@ -19,6 +19,8 @@ export type SocieteParametres = {
   duree_max_sortie_minutes: number;
   delegation_auto_conges: boolean;
   publication_quatre_yeux: boolean;
+  solde_negatif_autorise: boolean;
+  solde_min_autorise: number | null;
   version: number;
   modifie_le: string | null;
   modifie_par_nom: string | null;
@@ -35,6 +37,8 @@ export type SocieteParametresUpdate = {
   duree_max_sortie_minutes: number;
   delegation_auto_conges: boolean;
   publication_quatre_yeux: boolean;
+  solde_negatif_autorise?: boolean;
+  solde_min_autorise?: number | null;
   version: number;
 };
 

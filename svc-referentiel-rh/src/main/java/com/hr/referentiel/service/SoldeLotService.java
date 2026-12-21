@@ -42,10 +42,17 @@ public class SoldeLotService {
 
 	private final JdbcTemplate jdbc;
 	private final Clock clock;
+	private final SocieteParametresService societeParametresService;
 
 	public SoldeLotService(JdbcTemplate jdbc, Clock clock) {
+		this(jdbc, clock, null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public SoldeLotService(JdbcTemplate jdbc, Clock clock, SocieteParametresService societeParametresService) {
 		this.jdbc = jdbc;
 		this.clock = clock;
+		this.societeParametresService = societeParametresService;
 	}
 
 	public List<Resultat> ajuster(List<Ajustement> demandes, UUID importId, AuteurParametre auteur) {
@@ -64,6 +71,9 @@ public class SoldeLotService {
 				});
 
 		Map<UUID, BigDecimal> etat = verrouiller(societeId, ids);
+		BigDecimal min = societeParametresService != null
+				? societeParametresService.soldeAcquisMinimum()
+				: BigDecimal.ZERO;
 
 		List<Resultat> resultats = new ArrayList<>();
 		List<Object[]> mouvements = new ArrayList<>();
@@ -76,9 +86,11 @@ public class SoldeLotService {
 				continue;
 			}
 			BigDecimal apres = actuel.add(ecart).setScale(1);
-			if (apres.signum() < 0) {
+			if (min != null && apres.compareTo(min) < 0) {
 				throw com.hr.referentiel.web.ReferentielMetierException.unprocessable("SOLDE_NEGATIF",
-						"Le solde acquis ne peut pas devenir négatif.");
+						min.signum() == 0
+								? "Le solde acquis ne peut pas devenir négatif."
+								: "Le solde acquis ne peut pas descendre en dessous de " + FormatJours.jours(min) + ".");
 			}
 			UUID mouvementId = UUID.randomUUID();
 			mouvements.add(new Object[] {mouvementId, societeId, a.collaborateurId(), TypeMouvementSolde.AJUSTEMENT.name(), ecart, apres,

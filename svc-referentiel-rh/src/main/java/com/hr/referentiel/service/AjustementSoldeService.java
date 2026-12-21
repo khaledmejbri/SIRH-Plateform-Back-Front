@@ -90,9 +90,13 @@ public class AjustementSoldeService {
 		if (ecart.signum() == 0) {
 			throw ReferentielMetierException.unprocessable("AJUSTEMENT_NUL", "L'ajustement ne change pas le solde.");
 		}
-		if (solde.getAcquis().add(ecart).signum() < 0) {
+		BigDecimal min = soldeService.soldeAcquisMinimum();
+		if (min != null && solde.getAcquis().add(ecart).compareTo(min) < 0) {
 			throw ReferentielMetierException.unprocessable("SOLDE_NEGATIF",
-					"Le solde acquis ne peut pas devenir négatif (solde actuel : " + FormatJours.jours(solde.getAcquis()) + ").");
+					min.signum() == 0
+							? "Le solde acquis ne peut pas devenir négatif (solde actuel : " + FormatJours.jours(solde.getAcquis()) + ")."
+							: "Le solde acquis ne peut pas descendre en dessous de " + FormatJours.jours(min)
+									+ " (solde actuel : " + FormatJours.jours(solde.getAcquis()) + ").");
 		}
 		if (req.version() != solde.getVersion()) {
 			throw ReferentielMetierException.conflict("SOLDE_MODIFIE_ENTRE_TEMPS",
@@ -134,7 +138,7 @@ public class AjustementSoldeService {
 			}
 		} else {
 			nouveau = lireDecimal(brutNouveau);
-			if (nouveau == null || !multipleDeDemi(nouveau) || nouveau.signum() < 0 || nouveau.compareTo(BORNE) > 0) {
+			if (nouveau == null || !multipleDeDemi(nouveau) || nouveau.abs().compareTo(BORNE) > 0) {
 				champs.add("nouveau_solde");
 				code = "VALEUR_INVALIDE";
 			}

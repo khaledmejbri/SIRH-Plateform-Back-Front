@@ -118,6 +118,8 @@ class ParametresSocieteServiceTest {
 		assertThat(r.dureeMaxSortieMinutes()).isEqualTo(120);
 		assertThat(r.delegationAutoConges()).isTrue();
 		assertThat(r.publicationQuatreYeux()).isFalse();
+		assertThat(r.soldeNegatifAutorise()).isFalse();
+		assertThat(r.soldeMinAutorise()).isNull();
 	}
 
 	@Test
@@ -130,7 +132,7 @@ class ParametresSocieteServiceTest {
 				Map.of("LUN", 480, "MAR", 480, "MER", 480, "JEU", 480, "VEN", 400),
 				"08:00", "17:00",
 				BaseDecompteConge.JOURS_TRAVAILLES,
-				null, 120, true, false, 0L);
+				null, 120, true, false, false, null, 0L);
 
 		assertThatThrownBy(() -> service.modifier(req, new AuteurParametre(UUID.randomUUID(), "DRH01")))
 				.isInstanceOf(ReferentielMetierException.class)
@@ -154,12 +156,15 @@ class ParametresSocieteServiceTest {
 				"08:30", "17:30",
 				BaseDecompteConge.JOURS_OUVRABLES,
 				new BigDecimal("2.0"),
-				90, false, true, initial.version());
+				90, false, true, true, new BigDecimal("-5.0"), initial.version());
 
 		SocieteParametresResponse maj = service.modifier(req, auteur);
 		assertThat(maj.dureeHebdoMinutes()).isEqualTo(2640);
 		assertThat(maj.baseDecompteConge()).isEqualTo(BaseDecompteConge.JOURS_OUVRABLES);
 		assertThat(maj.dureeMaxSortieMinutes()).isEqualTo(90);
+		assertThat(maj.soldeNegatifAutorise()).isTrue();
+		assertThat(maj.soldeMinAutorise()).isEqualByComparingTo("-5.0");
+		assertThat(service.soldeAcquisMinimum()).isEqualByComparingTo("-5.0");
 		assertThat(maj.version()).isGreaterThan(initial.version());
 
 		var pageJournal = service.journal(PageRequest.of(0, 10));
@@ -187,7 +192,7 @@ class ParametresSocieteServiceTest {
 				Map.of("LUN", 480, "MAR", 480, "MER", 480, "JEU", 480, "VEN", 480),
 				"08:00", "17:00",
 				BaseDecompteConge.JOURS_TRAVAILLES,
-				null, 60, true, false, initial.version()),
+				null, 60, true, false, null, null, initial.version()),
 				AuteurParametre.systeme());
 
 		DemandeAdministrativeValidationService validation =
@@ -228,21 +233,21 @@ class ParametresSocieteServiceTest {
 		// version nulle -> 409 PARAMETRE_MODIFIE_ENTRE_TEMPS
 		assertThatThrownBy(() -> service.modifier(new SocieteParametresUpdateRequest(
 				List.of("LUN"), 480, Map.of("LUN", 480), "08:00", "17:00",
-				BaseDecompteConge.JOURS_TRAVAILLES, null, 120, false, false, null), AuteurParametre.systeme()))
+				BaseDecompteConge.JOURS_TRAVAILLES, null, 120, false, false, null, null, null), AuteurParametre.systeme()))
 				.isInstanceOf(ReferentielMetierException.class)
 				.satisfies(e -> assertThat(((ReferentielMetierException) e).getCode()).isEqualTo("PARAMETRE_MODIFIE_ENTRE_TEMPS"));
 
 		// duree_hebdo_minutes hors bornes ou pas != 30 -> 400 REGLAGE_HORS_BORNES
 		assertThatThrownBy(() -> service.modifier(new SocieteParametresUpdateRequest(
 				List.of("LUN"), 45, Map.of("LUN", 45), "08:00", "17:00",
-				BaseDecompteConge.JOURS_TRAVAILLES, null, 120, false, false, initial.version()), AuteurParametre.systeme()))
+				BaseDecompteConge.JOURS_TRAVAILLES, null, 120, false, false, null, null, initial.version()), AuteurParametre.systeme()))
 				.isInstanceOf(ReferentielMetierException.class)
 				.satisfies(e -> assertThat(((ReferentielMetierException) e).getCode()).isEqualTo("REGLAGE_HORS_BORNES"));
 
 		// duree_max_sortie_minutes pas != 15 -> 400 REGLAGE_HORS_BORNES
 		assertThatThrownBy(() -> service.modifier(new SocieteParametresUpdateRequest(
 				List.of("LUN"), 480, Map.of("LUN", 480), "08:00", "17:00",
-				BaseDecompteConge.JOURS_TRAVAILLES, null, 50, false, false, initial.version()), AuteurParametre.systeme()))
+				BaseDecompteConge.JOURS_TRAVAILLES, null, 50, false, false, null, null, initial.version()), AuteurParametre.systeme()))
 				.isInstanceOf(ReferentielMetierException.class)
 				.satisfies(e -> assertThat(((ReferentielMetierException) e).getCode()).isEqualTo("REGLAGE_HORS_BORNES"));
 
@@ -250,7 +255,16 @@ class ParametresSocieteServiceTest {
 		assertThatThrownBy(() -> service.modifier(new SocieteParametresUpdateRequest(
 				List.of("LUN", "MAR", "MER", "JEU", "VEN"), 2400,
 				Map.of("LUN", 750, "MAR", 450, "MER", 400, "JEU", 400, "VEN", 400), "08:00", "17:00",
-				BaseDecompteConge.JOURS_TRAVAILLES, null, 120, false, false, initial.version()), AuteurParametre.systeme()))
+				BaseDecompteConge.JOURS_TRAVAILLES, null, 120, false, false, null, null, initial.version()), AuteurParametre.systeme()))
+				.isInstanceOf(ReferentielMetierException.class)
+				.satisfies(e -> assertThat(((ReferentielMetierException) e).getCode()).isEqualTo("REGLAGE_HORS_BORNES"));
+
+		// solde_min_autorise > 0 -> 400 REGLAGE_HORS_BORNES
+		assertThatThrownBy(() -> service.modifier(new SocieteParametresUpdateRequest(
+				List.of("LUN", "MAR", "MER", "JEU", "VEN"), 2400,
+				Map.of("LUN", 480, "MAR", 480, "MER", 480, "JEU", 480, "VEN", 480), "08:00", "17:00",
+				BaseDecompteConge.JOURS_TRAVAILLES, null, 120, false, false, true, new BigDecimal("1.0"), initial.version()),
+				AuteurParametre.systeme()))
 				.isInstanceOf(ReferentielMetierException.class)
 				.satisfies(e -> assertThat(((ReferentielMetierException) e).getCode()).isEqualTo("REGLAGE_HORS_BORNES"));
 	}

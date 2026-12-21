@@ -71,6 +71,7 @@ class AjustementSoldeServiceTest {
 		org.mockito.Mockito.lenient().when(connecte.resoudre(jwt)).thenReturn(Optional.of(drh));
 		org.mockito.Mockito.lenient().when(auteurResolver.depuis(jwt)).thenReturn(new AuteurParametre(UUID.randomUUID(), "Amel Trabelsi"));
 		org.mockito.Mockito.lenient().when(soldeService.verrouiller(cible.getId())).thenReturn(solde);
+		org.mockito.Mockito.lenient().when(soldeService.soldeAcquisMinimum()).thenReturn(BigDecimal.ZERO);
 		org.mockito.Mockito.lenient().when(soldeService.reserve(cible.getId())).thenReturn(new BigDecimal("0.0"));
 		org.mockito.Mockito.lenient().when(soldeService.enregistrer(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
 				.thenAnswer(i -> {
@@ -128,7 +129,8 @@ class AjustementSoldeServiceTest {
 		assertThatThrownBy(() -> service.ajuster(cible.getId(), new AjustementRequest(1, 2, "Motif ok", 3L), jwt))
 				.satisfies(e -> assertThat(code(e)).isEqualTo("VALEUR_INVALIDE"));
 		assertThatThrownBy(() -> service.ajuster(cible.getId(), new AjustementRequest(null, -0.5, "Motif ok", 3L), jwt))
-				.satisfies(e -> assertThat(code(e)).isEqualTo("VALEUR_INVALIDE"));
+				.satisfies(e -> assertThat(code(e)).isEqualTo("SOLDE_NEGATIF"));
+		assertThat(service.valider(new AjustementRequest(null, -0.5, "Motif ok", 3L)).nouveauSolde()).isEqualByComparingTo("-0.5");
 		assertThat(service.valider(ecart(365, "Motif ok", 3L)).ecart()).isEqualByComparingTo("365");
 		assertThat(service.valider(ecart(-365, "Motif ok", 3L)).ecart()).isEqualByComparingTo("-365");
 		assertThat(service.valider(new AjustementRequest(null, 365, "Motif ok", 3L)).nouveauSolde()).isEqualByComparingTo("365");
@@ -172,6 +174,17 @@ class AjustementSoldeServiceTest {
 		verify(soldeService, never()).enregistrer(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
 		service.ajuster(cible.getId(), ecart(-2, "Motif ok", 3L), jwt);
 		assertThat(solde.getAcquis()).isEqualByComparingTo("0");
+	}
+
+	@Test
+	@DisplayName("Solde négatif autorisé par société : plafond respecté et valeur négative acceptée")
+	void soldeNegatifAutoriseParSociete() {
+		solde.setAcquis(new BigDecimal("2.0"));
+		org.mockito.Mockito.when(soldeService.soldeAcquisMinimum()).thenReturn(new BigDecimal("-5.0"));
+		assertThatThrownBy(() -> service.ajuster(cible.getId(), ecart(-8, "Motif ok", 3L), jwt))
+				.satisfies(e -> assertThat(code(e)).isEqualTo("SOLDE_NEGATIF"));
+		service.ajuster(cible.getId(), ecart(-5, "Motif ok", 3L), jwt);
+		assertThat(solde.getAcquis()).isEqualByComparingTo("-3.0");
 	}
 
 	@Test

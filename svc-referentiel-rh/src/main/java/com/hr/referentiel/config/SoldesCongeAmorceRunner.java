@@ -159,8 +159,9 @@ public class SoldesCongeAmorceRunner implements ApplicationRunner {
 
 	private void contrainteAcquis() {
 		if (tableExiste("rh_solde_conge")) {
+			// Le solde acquis négatif dépend du paramètre société (solde_negatif_autorise) :
+			// la contrainte globale CHECK (acquis >= 0) empêcherait les sociétés l'autorisant de fonctionner.
 			jdbc.execute("ALTER TABLE rh_solde_conge DROP CONSTRAINT IF EXISTS " + CONTRAINTE_ACQUIS);
-			jdbc.execute("ALTER TABLE rh_solde_conge ADD CONSTRAINT " + CONTRAINTE_ACQUIS + " CHECK (acquis >= 0)");
 		}
 	}
 

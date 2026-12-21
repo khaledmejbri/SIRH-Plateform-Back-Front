@@ -91,6 +91,17 @@ public class SocieteParametresService {
 				.orElse(120);
 	}
 
+	/**
+	 * Borne inférieure autorisée du solde acquis pour la société courante :
+	 * {@code 0} si le solde négatif est interdit, {@code null} si illimité, ou une valeur négative/nulle si plafonné.
+	 */
+	@Transactional(readOnly = true)
+	public BigDecimal soldeAcquisMinimum() {
+		return repository.findFirstByOrderByIdAsc()
+				.map(p -> p.isSoldeNegatifAutorise() ? p.getSoldeMinAutorise() : BigDecimal.ZERO)
+				.orElse(BigDecimal.ZERO);
+	}
+
 	@Transactional
 	public SocieteParametresResponse modifier(SocieteParametresUpdateRequest req, AuteurParametre auteur) {
 		validerBornes(req.dureeHebdoMinutes(), req.dureeMaxSortieMinutes());
@@ -121,6 +132,19 @@ public class SocieteParametresService {
 		entity.setDureeMaxSortieMinutes(req.dureeMaxSortieMinutes());
 		entity.setDelegationAutoConges(req.delegationAutoConges());
 		entity.setPublicationQuatreYeux(req.publicationQuatreYeux());
+		if (req.soldeNegatifAutorise() != null) {
+			boolean autorise = Boolean.TRUE.equals(req.soldeNegatifAutorise());
+			entity.setSoldeNegatifAutorise(autorise);
+			if (!autorise) {
+				entity.setSoldeMinAutorise(null);
+			} else if (req.soldeMinAutorise() != null) {
+				entity.setSoldeMinAutorise(validerSoldeMin(req.soldeMinAutorise()));
+			} else {
+				entity.setSoldeMinAutorise(null);
+			}
+		} else if (req.soldeMinAutorise() != null && entity.isSoldeNegatifAutorise()) {
+			entity.setSoldeMinAutorise(validerSoldeMin(req.soldeMinAutorise()));
+		}
 		entity.setModifieLe(maintenant);
 		if (auteur != null) {
 			entity.setModifieParCompteId(auteur.compteId());
@@ -246,6 +270,16 @@ public class SocieteParametresService {
 		}
 	}
 
+	private static BigDecimal validerSoldeMin(BigDecimal min) {
+		BigDecimal borneBas = new BigDecimal("-365");
+		if (min.signum() > 0 || min.compareTo(borneBas) < 0
+				|| min.multiply(new BigDecimal("2")).stripTrailingZeros().scale() > 0) {
+			throw ReferentielMetierException.badRequest("REGLAGE_HORS_BORNES",
+					"Le solde minimum autorisé doit être compris entre -365 et 0, par pas de 0,5.");
+		}
+		return min.setScale(1);
+	}
+
 	private static LocalTime parseHeure(String valeur, String champ) {
 		try {
 			return LocalTime.parse(valeur.trim());
@@ -266,6 +300,8 @@ public class SocieteParametresService {
 		etat.put("duree_max_sortie_minutes", e.getDureeMaxSortieMinutes());
 		etat.put("delegation_auto_conges", e.isDelegationAutoConges());
 		etat.put("publication_quatre_yeux", e.isPublicationQuatreYeux());
+		etat.put("solde_negatif_autorise", e.isSoldeNegatifAutorise());
+		etat.put("solde_min_autorise", e.getSoldeMinAutorise());
 		return jsonMapper.writeValueAsString(etat);
 	}
 
@@ -283,6 +319,8 @@ public class SocieteParametresService {
 				e.getDureeMaxSortieMinutes(),
 				e.isDelegationAutoConges(),
 				e.isPublicationQuatreYeux(),
+				e.isSoldeNegatifAutorise(),
+				e.getSoldeMinAutorise(),
 				e.getVersion(),
 				e.getModifieLe(),
 				e.getModifieParNom());
