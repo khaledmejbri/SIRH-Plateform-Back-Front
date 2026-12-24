@@ -44,7 +44,15 @@ public final class LibellesPresence {
 	}
 
 	public static String type(PointageType type) {
-		return type == PointageType.SORTIE ? "Sortie" : "Entrée";
+		if (type == null) {
+			return "Entrée";
+		}
+		return switch (type) {
+			case ENTREE -> "Entrée";
+			case SORTIE -> "Sortie";
+			case DEBUT_PAUSE -> "Début de pause";
+			case FIN_PAUSE -> "Fin de pause";
+		};
 	}
 
 	/** Libellé d'origine d'un statut de demande manuelle (amorçage et repli). */

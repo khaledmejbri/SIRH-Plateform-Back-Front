@@ -4,11 +4,22 @@ import '../../../core/format/formats.dart';
 import '../../../core/libelles/libelles.dart';
 
 enum TypePointage {
-  entree('ENTREE'),
-  sortie('SORTIE');
+  entree('ENTREE', 'Entrée'),
+  debutPause('DEBUT_PAUSE', 'Début pause'),
+  finPause('FIN_PAUSE', 'Fin pause'),
+  sortie('SORTIE', 'Sortie');
 
-  const TypePointage(this.apiValue);
+  const TypePointage(this.apiValue, this.libelle);
   final String apiValue;
+  final String libelle;
+
+  /// Suggestion contextuelle d'après le dernier pointage valide (D-P39).
+  static TypePointage suggestionApres(TypePointage? dernier) => switch (dernier) {
+        TypePointage.entree => TypePointage.sortie,
+        TypePointage.debutPause => TypePointage.finPause,
+        TypePointage.finPause => TypePointage.sortie,
+        TypePointage.sortie || null => TypePointage.entree,
+      };
 
   static TypePointage? tryParse(String? raw) {
     if (raw == null) return null;
@@ -113,6 +124,7 @@ class PointageResult {
   final String? siteId;
   final String? siteLibelle;
   final double? distanceMetres;
+  final double? accuracyMetres;
   final String? motifRejet;
 
   /// `VERIFIEE`, `NON_CONSENTIE` ou `NON_DISPONIBLE` (nul si aucun contrôle facial).
@@ -137,6 +149,7 @@ class PointageResult {
     this.siteId,
     this.siteLibelle,
     this.distanceMetres,
+    this.accuracyMetres,
     this.motifRejet,
     this.verificationFaciale,
     this.scoreFacial,
@@ -160,6 +173,9 @@ class PointageResult {
           json['siteLibelle'] as String? ?? json['site_libelle'] as String?,
       distanceMetres: _parseDouble(
         json['distanceMetres'] ?? json['distance_metres'],
+      ),
+      accuracyMetres: _parseDouble(
+        json['accuracyMetres'] ?? json['accuracy_metres'],
       ),
       motifRejet:
           json['motifRejet'] as String? ?? json['motif_rejet'] as String?,
@@ -186,6 +202,7 @@ class PointageHistoriqueItem {
   final String? siteId;
   final String? siteLibelle;
   final double? distanceMetres;
+  final double? accuracyMetres;
   final String? motifRejet;
 
   /// D-P22.a : décision du serveur ; champ absent = pas de bouton.
@@ -200,6 +217,7 @@ class PointageHistoriqueItem {
     this.siteId,
     this.siteLibelle,
     this.distanceMetres,
+    this.accuracyMetres,
     this.motifRejet,
     this.manuelPossible = false,
     this.manuelImpossibleMotif,
@@ -218,6 +236,9 @@ class PointageHistoriqueItem {
           json['siteLibelle'] as String? ?? json['site_libelle'] as String?,
       distanceMetres: _parseDouble(
         json['distanceMetres'] ?? json['distance_metres'],
+      ),
+      accuracyMetres: _parseDouble(
+        json['accuracyMetres'] ?? json['accuracy_metres'],
       ),
       motifRejet:
           json['motifRejet'] as String? ?? json['motif_rejet'] as String?,
@@ -522,7 +543,7 @@ class PointageEquipeItem {
   String get typeAffiche {
     final l = typeLibelle?.trim();
     if (l != null && l.isNotEmpty && !Libelles.ressembleAUnCode(l)) return l;
-    return estSortie ? 'Sortie' : 'Entrée';
+    return TypePointage.tryParse(type)?.libelle ?? (estSortie ? 'Sortie' : 'Entrée');
   }
 
   String get statutAffiche {

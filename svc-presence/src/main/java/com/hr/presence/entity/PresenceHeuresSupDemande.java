@@ -78,6 +78,16 @@ public class PresenceHeuresSupDemande {
 	@Column(name = "creee_validee", nullable = false)
 	private boolean creeeValidee;
 
+	/** D-P40 : ouverture d'heures supplémentaires d'urgence (statut immédiat VALIDEE, plage horodatée). */
+	@Column(name = "est_urgence", nullable = false, columnDefinition = "boolean default false")
+	private boolean estUrgence = false;
+
+	@Column(name = "plage_debut_ts")
+	private Instant plageDebutTs;
+
+	@Column(name = "plage_fin_ts")
+	private Instant plageFinTs;
+
 	@Column(name = "decide_par_compte_id", length = 64)
 	private String decideParCompteId;
 
@@ -403,5 +413,29 @@ public class PresenceHeuresSupDemande {
 
 	public void setWorkflowProjectionLe(Instant workflowProjectionLe) {
 		this.workflowProjectionLe = workflowProjectionLe;
+	}
+
+	public boolean isEstUrgence() {
+		return estUrgence;
+	}
+
+	public void setEstUrgence(boolean estUrgence) {
+		this.estUrgence = estUrgence;
+	}
+
+	public Instant getPlageDebutTs() {
+		return plageDebutTs;
+	}
+
+	public void setPlageDebutTs(Instant plageDebutTs) {
+		this.plageDebutTs = plageDebutTs;
+	}
+
+	public Instant getPlageFinTs() {
+		return plageFinTs;
+	}
+
+	public void setPlageFinTs(Instant plageFinTs) {
+		this.plageFinTs = plageFinTs;
 	}
 }

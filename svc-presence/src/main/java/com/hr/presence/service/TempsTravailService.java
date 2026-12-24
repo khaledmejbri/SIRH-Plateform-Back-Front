@@ -473,10 +473,14 @@ public class TempsTravailService {
 				EtatSequencePointage etat;
 				if (o.getType() == PointageType.SORTIE) {
 					etat = EtatSequencePointage.SORTIE_SANS_ENTREE;
-				} else if (enCours && o == finale) {
-					etat = EtatSequencePointage.EN_COURS;
+				} else if (o.getType() == PointageType.ENTREE) {
+					if (enCours && o == finale) {
+						etat = EtatSequencePointage.EN_COURS;
+					} else {
+						etat = EtatSequencePointage.ENTREE_SANS_SORTIE;
+					}
 				} else {
-					etat = EtatSequencePointage.ENTREE_SANS_SORTIE;
+					continue;
 				}
 				etats.put(o.getId(), etat);
 			}
@@ -546,6 +550,7 @@ public class TempsTravailService {
 
 	private static LigneDetaillee versLigne(JourTravail j, EtatJourHeuresSup etat, String enCoursJusquA, PresenceSite site, Affectation a) {
 		List<PaireDto> paires = j.paires().stream().map(TempsTravailService::versPaire).toList();
+		List<PaireDto> pauses = j.pauses().stream().map(TempsTravailService::versPaire).toList();
 		List<OrphelinDto> orphelins = j.orphelins().stream()
 				.map(o -> new OrphelinDto(o.getType().name(), iso(o.getServerTs()), TempsTravailCalcul.estManuel(o))).toList();
 		String direction = a != null ? a.directionLibelle() : null;
@@ -562,7 +567,7 @@ public class TempsTravailService {
 				j.premiereEntree() != null ? iso(j.premiereEntree()) : null,
 				j.derniereSortie() != null ? iso(j.derniereSortie()) : null,
 				paires, orphelins, (int) j.minutes(), etat, direction, departement, service, enCoursJusquA,
-				j.retardMinutes());
+				j.retardMinutes(), pauses, (int) j.minutesPause());
 		return new LigneDetaillee(ligne, direction, departement, service, j.manuel());
 	}
 

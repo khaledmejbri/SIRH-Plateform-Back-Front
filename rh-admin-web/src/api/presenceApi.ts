@@ -64,7 +64,20 @@ export type PresenceQrGenerateResult = {
   validUntil: string;
 };
 
-export type PointageType = 'ENTREE' | 'SORTIE';
+export type PointageType = 'ENTREE' | 'SORTIE' | 'DEBUT_PAUSE' | 'FIN_PAUSE';
+
+export const LIBELLES_POINTAGE_TYPE: Record<PointageType, string> = {
+  ENTREE: 'Entrée',
+  SORTIE: 'Sortie',
+  DEBUT_PAUSE: 'Début pause',
+  FIN_PAUSE: 'Fin pause',
+};
+
+export function libellePointageType(type: string | null | undefined): string {
+  if (!type) return '—';
+  const upper = type.toUpperCase() as PointageType;
+  return LIBELLES_POINTAGE_TYPE[upper] ?? type;
+}
 
 export type PointageStatut =
   | 'VALIDE'
@@ -716,6 +729,84 @@ export function getHoraireHistorique(siteId: string, page = 0, size = 10) {
     );
 }
 
+/* ─── Horaires spécifiques par collaborateur (D-P41) ────────────────────── */
+
+export type HoraireCollaborateur = {
+  id: string;
+  collaborateur_id: string;
+  collaborateur_nom?: string | null;
+  collaborateur_matricule?: string | null;
+  jour_semaine: JourSemaine;
+  /** `HH:mm` */
+  heure_debut: string;
+  /** `HH:mm` */
+  heure_fin: string;
+  tolerance_avant_minutes: number;
+  tolerance_apres_minutes: number;
+  date_debut?: string | null;
+  date_fin?: string | null;
+  actif?: boolean;
+  nuit?: boolean;
+  modifie_par?: string | null;
+  modifie_le?: string | null;
+};
+
+export type HoraireCollaborateurRequest = {
+  collaborateur_id: string;
+  jour_semaine: JourSemaine;
+  heure_debut: string;
+  heure_fin: string;
+  tolerance_avant_minutes: number;
+  tolerance_apres_minutes: number;
+  date_debut?: string | null;
+  date_fin?: string | null;
+};
+
+function horairesCollaborateursUrl(): string {
+  return `${BASE}/horaires-collaborateurs`;
+}
+
+export function getHorairesCollaborateurs(params: { collaborateurId?: string; actif?: boolean | null } = {}) {
+  const q = new URLSearchParams();
+  if (params.collaborateurId) q.set('collaborateur_id', params.collaborateurId);
+  if (params.actif === true) q.set('actif', 'true');
+  if (params.actif === false) q.set('actif', 'false');
+  const qs = q.toString();
+  return apiFetch(`${horairesCollaborateursUrl()}${qs ? `?${qs}` : ''}`)
+    .then((r) => handlePresenceResponse<unknown>(r))
+    .then((raw) => {
+      if (Array.isArray(raw)) return raw as HoraireCollaborateur[];
+      if (raw && typeof raw === 'object') {
+        const obj = raw as Record<string, unknown>;
+        const list = (obj.content ?? obj.contenu ?? []) as unknown[];
+        return Array.isArray(list) ? (list as HoraireCollaborateur[]) : [];
+      }
+      return [];
+    });
+}
+
+export function postHoraireCollaborateur(body: HoraireCollaborateurRequest) {
+  return apiFetch(horairesCollaborateursUrl(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).then((r) => handlePresenceResponse<HoraireCollaborateur>(r));
+}
+
+export function putHoraireCollaborateur(id: string, body: HoraireCollaborateurRequest) {
+  return apiFetch(`${horairesCollaborateursUrl()}/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).then((r) => handlePresenceResponse<HoraireCollaborateur>(r));
+}
+
+export function deleteHoraireCollaborateur(id: string) {
+  return apiFetch(`${horairesCollaborateursUrl()}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  }).then((r) => handlePresenceResponse<void>(r));
+}
+
 /* ─── Messages français selon le code d'erreur serveur ──────────────────── */
 
 export const MESSAGES_CODE_ERREUR: Record<string, string> = {
@@ -773,7 +864,16 @@ export type PaireTempsTravail = {
   minutes: number;
 };
 
-export type OrphelinTempsTravail = { type: 'ENTREE' | 'SORTIE' | string; horodatage: string; manuel: boolean };
+export type OrphelinTempsTravail = { type: PointageType | string; horodatage: string; manuel: boolean };
+
+/** D-P39 : détail d'une pause (début/fin ou entrée/sortie selon la version du serveur). */
+export type PauseTempsTravail = {
+  entree?: string | null;
+  sortie?: string | null;
+  debut?: string | null;
+  fin?: string | null;
+  minutes?: number | null;
+};
 
 export type LigneTempsTravail = {
   collaborateur_id: string;
@@ -787,6 +887,9 @@ export type LigneTempsTravail = {
   derniere_sortie: string | null;
   paires: PaireTempsTravail[];
   orphelins: OrphelinTempsTravail[];
+  /** D-P39 : détail des pauses et durée cumulée (optionnels). */
+  pauses?: PauseTempsTravail[] | null;
+  minutes_pause?: number | null;
   minutes_travaillees: number;
   /** D-P19 : minutes de retard ; null = « — » (non calculable), 0 = à l'heure. */
   retard_minutes?: number | null;

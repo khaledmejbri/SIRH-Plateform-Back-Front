@@ -3,6 +3,7 @@ package com.hr.presence.web;
 import com.hr.presence.domain.StatutHeuresSup;
 import com.hr.presence.dto.HeuresSupDtos.BeneficiairePossibleResponse;
 import com.hr.presence.dto.HeuresSupDtos.CreationHeuresSupRequest;
+import com.hr.presence.dto.HeuresSupDtos.CreationUrgenceHeuresSupRequest;
 import com.hr.presence.dto.HeuresSupDtos.DemandeHeuresSupResponse;
 import com.hr.presence.dto.HeuresSupDtos.FenetreDuJourRequest;
 import com.hr.presence.dto.HeuresSupDtos.FenetreDuJourResponse;
@@ -12,7 +13,9 @@ import com.hr.presence.dto.HeuresSupDtos.SiteMobileResponse;
 import com.hr.presence.service.FenetreMobileService;
 import com.hr.presence.service.HeuresSupCreationService;
 import com.hr.presence.service.HeuresSupService;
+import com.hr.presence.service.HeuresSupUrgenceService;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -40,12 +43,20 @@ public class HeuresSupMobileController {
 	private final HeuresSupService service;
 	private final HeuresSupCreationService creationService;
 	private final FenetreMobileService fenetreService;
+	private final HeuresSupUrgenceService urgenceService;
 
 	public HeuresSupMobileController(HeuresSupService service, HeuresSupCreationService creationService,
 									 FenetreMobileService fenetreService) {
+		this(service, creationService, fenetreService, null);
+	}
+
+	@Autowired
+	public HeuresSupMobileController(HeuresSupService service, HeuresSupCreationService creationService,
+									 FenetreMobileService fenetreService, HeuresSupUrgenceService urgenceService) {
 		this.service = service;
 		this.creationService = creationService;
 		this.fenetreService = fenetreService;
+		this.urgenceService = urgenceService;
 	}
 
 	/** Le QR est dans le corps, jamais dans l'URL ; rien n'est enregistré. */
@@ -71,6 +82,13 @@ public class HeuresSupMobileController {
 	@PreAuthorize(PresenceSecurityExpressions.DEMANDEUR_HEURES_SUP)
 	public ResponseEntity<DemandeHeuresSupResponse> creer(@Valid @RequestBody CreationHeuresSupRequest request) {
 		return ResponseEntity.status(HttpStatus.CREATED).body(creationService.creerParDemandeur(request));
+	}
+
+	/** D-P40 : ouverture d'heures supplémentaires d'urgence par le RO / responsable (périmètre D-H03). */
+	@PostMapping("/heures-sup/urgences")
+	@PreAuthorize(PresenceSecurityExpressions.DEMANDEUR_HEURES_SUP)
+	public ResponseEntity<DemandeHeuresSupResponse> creerUrgence(@Valid @RequestBody CreationUrgenceHeuresSupRequest request) {
+		return ResponseEntity.status(HttpStatus.CREATED).body(urgenceService.creerUrgenceRo(request));
 	}
 
 	@GetMapping("/heures-sup/demandes/moi")

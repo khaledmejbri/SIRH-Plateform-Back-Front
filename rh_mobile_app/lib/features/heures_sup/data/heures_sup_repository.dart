@@ -38,6 +38,15 @@ class HeuresSupRepository {
     return DemandeHeuresSup.fromJson(res.data ?? const {});
   }
 
+  /// D-P40 : ouverture d'une plage d'heures supplémentaires d'urgence par un RO / chef de département.
+  Future<DemandeHeuresSup> ouvrirUrgenceHs(OuvertureUrgenceHsRequest request) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '$_base/heures-sup/urgences',
+      data: request.toJson(),
+    );
+    return DemandeHeuresSup.fromJson(res.data ?? const {});
+  }
+
   Future<List<DemandeHeuresSup>> mesDemandes({String? statut}) async {
     final res = await _dio.get<dynamic>(
       '$_base/heures-sup/demandes/moi',

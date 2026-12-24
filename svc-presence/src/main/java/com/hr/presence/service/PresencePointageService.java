@@ -565,12 +565,12 @@ public class PresencePointageService {
 
 	private static PointageType parseType(String raw) {
 		if (raw == null || raw.isBlank()) {
-			throw PresenceMetierException.unprocessable("TYPE_OBLIGATOIRE", "type ENTREE ou SORTIE requis");
+			throw PresenceMetierException.unprocessable("TYPE_OBLIGATOIRE", "type ENTREE, SORTIE, DEBUT_PAUSE ou FIN_PAUSE requis");
 		}
 		try {
 			return PointageType.valueOf(raw.trim().toUpperCase(Locale.ROOT));
 		} catch (IllegalArgumentException e) {
-			throw PresenceMetierException.unprocessable("TYPE_INVALIDE", "type doit être ENTREE ou SORTIE");
+			throw PresenceMetierException.unprocessable("TYPE_INVALIDE", "type doit être ENTREE, SORTIE, DEBUT_PAUSE ou FIN_PAUSE");
 		}
 	}
 

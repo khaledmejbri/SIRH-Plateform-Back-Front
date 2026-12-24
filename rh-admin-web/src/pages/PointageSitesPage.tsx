@@ -11,6 +11,7 @@ import {
   getPresenceSites,
   isQrExpired,
   isServiceUnavailable,
+  LIBELLES_POINTAGE_TYPE,
   LIBELLES_VERIFICATION_FACIALE,
   messagePresenceErreur,
   patchPresenceSite,
@@ -38,16 +39,17 @@ import FiltreCollaborateur, { libelleCollaborateur } from '../components/FiltreC
 import { getTousCollaborateurs, type CollaborateurRow } from '../api/rhClient';
 import { correspond, useFiltresUrl } from '../utils/filtres';
 import HoraireSitePanel from './HoraireSitePanel';
+import HorairesCollaborateursPanel from './HorairesCollaborateursPanel';
 import PointagesManuelsPanel from './PointagesManuelsPanel';
 import TempsTravailPanel from './TempsTravailPanel';
 import VerificationFacialePanel from './VerificationFacialePanel';
 import DetailLink, { LienPersonne } from '../detail/DetailLink';
 
-type Tab = 'sites' | 'pointages' | 'temps' | 'manuels' | 'facial';
+type Tab = 'sites' | 'pointages' | 'temps' | 'manuels' | 'horaires' | 'facial';
 type ModalKind = 'creer' | 'regenerer' | 'revoquer' | null;
 
 const PAGE_SIZE = 20;
-const ONGLETS: Tab[] = ['sites', 'pointages', 'temps', 'manuels', 'facial'];
+const ONGLETS: Tab[] = ['sites', 'pointages', 'temps', 'manuels', 'horaires', 'facial'];
 const FILTRES_SITES_DEFAUT = { q: '', actif: 'all', expire: '' };
 const FILTRES_POINTAGES_DEFAUT = { collab: '', site: '', statut: '', type: '', du: '', au: '', sansFacial: '' };
 
@@ -585,9 +587,11 @@ export default function PointageSitesPage() {
                   ? 'Temps de travail'
                   : tab === 'manuels'
                   ? 'Pointages manuels'
-                  : tab === 'facial'
-                    ? 'Vérification faciale'
-                    : 'Sites et bornes'}
+                  : tab === 'horaires'
+                    ? 'Horaires spécifiques'
+                    : tab === 'facial'
+                      ? 'Vérification faciale'
+                      : 'Sites et bornes'}
           </h2>
           <p className="page__lead">
             {showDetail
@@ -598,9 +602,11 @@ export default function PointageSitesPage() {
                   ? 'Heures travaillées par collaborateur, jour et site, d’après les pointages validés.'
                   : tab === 'manuels'
                   ? 'Pointages demandés après un refus, validés par le responsable ou les RH.'
-                  : tab === 'facial'
-                    ? 'Réglage, consentement et enrôlement des collaborateurs. Aucune image n’est conservée ni affichée.'
-                    : 'Emplacements, codes QR et zone de pointage par site.'}
+                  : tab === 'horaires'
+                    ? 'Dérogations horaires par collaborateur (ex. gardien de nuit 22:00 – 06:00).'
+                    : tab === 'facial'
+                      ? 'Réglage, consentement et enrôlement des collaborateurs. Aucune image n’est conservée ni affichée.'
+                      : 'Emplacements, codes QR et zone de pointage par site.'}
           </p>
         </div>
         <div className="tabs">
@@ -643,6 +649,16 @@ export default function PointageSitesPage() {
             }}
           >
             Pointages manuels
+          </button>
+          <button
+            type="button"
+            className={'tab' + (tab === 'horaires' ? ' tab--on' : '')}
+            onClick={() => {
+              setTab('horaires');
+              setSelectedId(null);
+            }}
+          >
+            Horaires spécifiques
           </button>
           <button
             type="button"
@@ -1118,6 +1134,7 @@ export default function PointageSitesPage() {
 
       {tab === 'temps' ? <TempsTravailPanel /> : null}
       {tab === 'manuels' ? <PointagesManuelsPanel lectureSeule={lectureSeule} /> : null}
+      {tab === 'horaires' ? <HorairesCollaborateursPanel lectureSeule={lectureSeule} /> : null}
       {tab === 'facial' ? <VerificationFacialePanel lectureSeule={lectureSeule} /> : null}
 
       {tab === 'pointages' ? (
@@ -1167,8 +1184,13 @@ export default function PointageSitesPage() {
               id="pointages-type"
               libelle="Type"
               valeur={ptType}
-              toutesLibelle="Entrée et sortie"
-              options={[{ valeur: 'ENTREE', libelle: 'Entrée' }, { valeur: 'SORTIE', libelle: 'Sortie' }]}
+              toutesLibelle="Tous les types"
+              options={[
+                { valeur: 'ENTREE', libelle: 'Entrée' },
+                { valeur: 'SORTIE', libelle: 'Sortie' },
+                { valeur: 'DEBUT_PAUSE', libelle: 'Début pause' },
+                { valeur: 'FIN_PAUSE', libelle: 'Fin pause' },
+              ]}
               onChange={(v) => {
                 setPtPage(0);
                 filtresPt.definir({ type: v });
@@ -1253,7 +1275,7 @@ export default function PointageSitesPage() {
                         <td>{formatDateTunis(p.serverTs, minutesPartagees.has(p.id))}</td>
                         <td>{p.collaborateurNom ? <LienPersonne id={p.collaborateurId} nom={p.collaborateurNom} matricule={p.collaborateurMatricule} /> : libelleCollabPointage(p)}</td>
                         <td>{p.siteLibelle ? <DetailLink type="site" id={p.siteId} libelle={p.siteLibelle} /> : SITE_INTROUVABLE}</td>
-                        <td>{p.type === 'ENTREE' ? 'Entrée' : p.type === 'SORTIE' ? 'Sortie' : VALEUR_NON_RECONNUE}</td>
+                        <td>{LIBELLES_POINTAGE_TYPE[p.type as keyof typeof LIBELLES_POINTAGE_TYPE] ?? VALEUR_NON_RECONNUE}</td>
                         <td>
                           <PointageStatutBadge statut={p.statut} libelle={p.statutLibelle} />
                           <PastilleSequence etat={p.etatSequence} statut={p.statut} />

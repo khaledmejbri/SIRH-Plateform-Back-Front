@@ -49,6 +49,20 @@ export type DemandeHeuresSup = {
   annule_le: string | null;
   motif_annulation: string | null;
   cree_le: string | null;
+  /** D-P40 : ouverture d'heures supplémentaires en urgence. */
+  est_urgence?: boolean;
+  plage_debut_ts?: string | null;
+  plage_fin_ts?: string | null;
+};
+
+export type UrgenceHeuresSupRequest = {
+  site_id: string;
+  collaborateur_ids: string[];
+  /** Horodatage ISO UTC */
+  plage_debut_ts: string;
+  /** Horodatage ISO UTC */
+  plage_fin_ts: string;
+  motif: string;
 };
 
 export type FiltreDemandes = {
@@ -120,6 +134,14 @@ export function getDemandesHeuresSup(
 
 export function postCreerDemandeHeuresSup(body: CreationHeuresSupRequest) {
   return apiFetch(`${BASE}/demandes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).then((r) => handlePresenceResponse<DemandeHeuresSup>(r));
+}
+
+export function postCreerUrgenceHeuresSup(body: UrgenceHeuresSupRequest) {
+  return apiFetch(`${BASE}/urgences`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

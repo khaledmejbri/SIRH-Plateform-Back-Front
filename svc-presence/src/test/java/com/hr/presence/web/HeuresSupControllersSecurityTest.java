@@ -6,6 +6,7 @@ import com.hr.presence.service.FenetreMobileService;
 import com.hr.presence.service.HeuresSupCreationService;
 import com.hr.presence.service.HeuresSupCsvService;
 import com.hr.presence.service.HeuresSupService;
+import com.hr.presence.service.HeuresSupUrgenceService;
 import com.hr.presence.service.HoraireSiteService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,6 +56,8 @@ class HeuresSupControllersSecurityTest {
 	private HeuresSupService heuresSupService;
 	@MockitoBean
 	private HeuresSupCreationService creationService;
+	@MockitoBean
+	private HeuresSupUrgenceService urgenceService;
 	@MockitoBean
 	private HeuresSupCsvService csvService;
 	@MockitoBean
@@ -342,5 +345,22 @@ class HeuresSupControllersSecurityTest {
 
 		mockMvc.perform(post(ADMIN + "/heures-sup/demandes/" + id + "/valider").with(roles("RH")))
 				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("STATUT_INCOMPATIBLE"));
+	}
+
+	@Test
+	void urgences_rbac_roEtRhAdminOk_userEtDirection403() throws Exception {
+		String corpsUrgence = "{\"site_id\":\"" + UUID.randomUUID() + "\",\"collaborateur_ids\":[\"" + UUID.randomUUID()
+				+ "\"],\"plage_debut_ts\":\"2026-11-03T18:00:00Z\",\"plage_fin_ts\":\"2026-11-03T21:00:00Z\","
+				+ "\"motif\":\"Maintenance urgente serveur\"}";
+		mockMvc.perform(post(MOBILE + "/heures-sup/urgences").contentType("application/json").content(corpsUrgence)
+				.with(roles("USER", "RO"))).andExpect(status().isCreated());
+		mockMvc.perform(post(MOBILE + "/heures-sup/urgences").contentType("application/json").content(corpsUrgence)
+				.with(roles("USER"))).andExpect(status().isForbidden());
+		mockMvc.perform(post(ADMIN + "/heures-sup/urgences").contentType("application/json").content(corpsUrgence)
+				.with(roles("RH"))).andExpect(status().isCreated());
+		mockMvc.perform(post(ADMIN + "/heures-sup/urgences").contentType("application/json").content(corpsUrgence)
+				.with(roles("DIRECTION"))).andExpect(status().isForbidden());
+		verify(urgenceService).creerUrgenceRo(any());
+		verify(urgenceService).creerUrgenceAdmin(any());
 	}
 }

@@ -8,6 +8,7 @@ import {
   PresenceApiError,
   type EtatTempsTravail,
   type LigneTempsTravail,
+  type PauseTempsTravail,
   type PresenceSite,
   type TempsTravailReponse,
 } from '../api/presenceApi';
@@ -125,7 +126,8 @@ function minutesAmbigues(l: LigneTempsTravail): Set<string> {
   const instants = [
     ...l.paires.flatMap((p) => [p.entree, p.sortie]),
     ...l.orphelins.map((o) => o.horodatage),
-  ].filter(Boolean);
+    ...(l.pauses ?? []).flatMap((p) => [p.entree ?? p.debut, p.sortie ?? p.fin]),
+  ].filter((t): t is string => Boolean(t));
   const parMinute = new Map<string, Set<string>>();
   for (const t of instants) {
     const d = new Date(t);
@@ -134,6 +136,38 @@ function minutesAmbigues(l: LigneTempsTravail): Set<string> {
     parMinute.set(cle, (parMinute.get(cle) ?? new Set()).add(t));
   }
   return new Set([...parMinute].filter(([, v]) => v.size > 1).map(([k]) => k));
+}
+
+function pausesTexte(pauses: PauseTempsTravail[] | null | undefined): boolean {
+  return Array.isArray(pauses) && pauses.length > 0;
+}
+
+/** D-P39 : affiche la durée de pause cumulée et le détail de chaque pause. */
+export function PausesCell({ ligne }: { ligne: LigneTempsTravail }) {
+  const aPauses = pausesTexte(ligne.pauses);
+  const minutes = ligne.minutes_pause;
+  if (!aPauses && (minutes == null || minutes <= 0)) {
+    return <span className="muted">—</span>;
+  }
+  const amb = minutesAmbigues(ligne);
+  const h = (t: string | null | undefined) => hms(amb, t, ligne.jour);
+  return (
+    <div className="small">
+      {minutes != null && minutes > 0 ? <div><strong>{hhmm(minutes)}</strong></div> : null}
+      {aPauses
+        ? (ligne.pauses ?? []).map((p, i) => {
+            const d = p.entree ?? p.debut;
+            const f = p.sortie ?? p.fin;
+            return (
+              <div key={`pause-${i}`} className="muted">
+                {h(d)} → {h(f)}
+                {p.minutes != null ? ` (${hhmm(p.minutes)})` : ''}
+              </div>
+            );
+          })
+        : null}
+    </div>
+  );
 }
 
 function hms(ambigues: Set<string>, isoTs: string | null | undefined, jour: string): string {
@@ -516,6 +550,7 @@ export default function TempsTravailPanel() {
                   <th>Site</th>
                   <th>Jour</th>
                   <th>Entrées / sorties</th>
+                  <th>Pauses</th>
                   <th>Première entrée</th>
                   <th>Dernière sortie</th>
                   <th>Total</th>
@@ -533,6 +568,9 @@ export default function TempsTravailPanel() {
                     <td>{formatJour(l.jour)}</td>
                     <td>
                       <Horaires ligne={l} />
+                    </td>
+                    <td>
+                      <PausesCell ligne={l} />
                     </td>
                     <td>{hms(minutesAmbigues(l), l.premiere_entree, l.jour)}</td>
                     <td>{hms(minutesAmbigues(l), l.derniere_sortie, l.jour)}</td>

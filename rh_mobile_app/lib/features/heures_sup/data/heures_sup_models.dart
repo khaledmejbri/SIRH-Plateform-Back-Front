@@ -354,6 +354,31 @@ class CreationHeuresSupRequest {
       };
 }
 
+/// Corps de `POST /api/rh/v1/mobile/presence/heures-sup/urgences` (D-P40).
+class OuvertureUrgenceHsRequest {
+  final String siteId;
+  final List<String> collaborateurIds;
+  final DateTime plageDebut;
+  final DateTime plageFin;
+  final String motif;
+
+  const OuvertureUrgenceHsRequest({
+    required this.siteId,
+    required this.collaborateurIds,
+    required this.plageDebut,
+    required this.plageFin,
+    required this.motif,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'site_id': siteId,
+        'collaborateur_ids': collaborateurIds,
+        'plage_debut_ts': plageDebut.toUtc().toIso8601String(),
+        'plage_fin_ts': plageFin.toUtc().toIso8601String(),
+        'motif': motif.trim(),
+      };
+}
+
 /// Numéro lisible `HS-AAAAMM-NNNN` (`numero`, D-L02) ; à défaut `reference` si ce n'est pas un identifiant technique.
 String numeroLisibleHeuresSup(String? numero, String reference) {
   final uuid = RegExp(r'^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$');

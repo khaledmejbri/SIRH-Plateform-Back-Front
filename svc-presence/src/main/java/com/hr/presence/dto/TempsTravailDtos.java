@@ -56,7 +56,24 @@ public final class TempsTravailDtos {
 			 * D-P19 : minutes de retard sur ce site ce jour-là. Nul = non calculable (site sans horaire, jour fermé,
 			 * premier pointage = SORTIE : affiché « — ») ; 0 = à l'heure.
 			 */
-			@JsonProperty("retard_minutes") Integer retardMinutes) {
+			@JsonProperty("retard_minutes") Integer retardMinutes,
+			/** D-P39 : paires DEBUT_PAUSE / FIN_PAUSE et total des pauses en minutes. */
+			@JsonProperty("pauses") List<PaireDto> pauses,
+			@JsonProperty("minutes_pause") int minutesPause) {
+
+		/** Constructeur rétro-compatible à 18 paramètres (avant D-P39). */
+		public LigneTempsTravail(
+				String collaborateurId, String collaborateurNom, String collaborateurMatricule,
+				UUID siteId, String siteCode, String siteLibelle, LocalDate jour,
+				String premiereEntree, String derniereSortie, List<PaireDto> paires,
+				List<OrphelinDto> orphelins, int minutesTravaillees, EtatJourHeuresSup etat,
+				String directionLibelle, String departementLibelle, String serviceLibelle,
+				String enCoursJusquA, Integer retardMinutes) {
+			this(collaborateurId, collaborateurNom, collaborateurMatricule, siteId, siteCode, siteLibelle,
+					jour, premiereEntree, derniereSortie, paires, orphelins, minutesTravaillees, etat,
+					directionLibelle, departementLibelle, serviceLibelle, enCoursJusquA, retardMinutes,
+					List.of(), 0);
+		}
 	}
 
 	/** Page de lignes, au format Spring {@code Page} attendu par le web. */

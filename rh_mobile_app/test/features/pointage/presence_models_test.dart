@@ -131,6 +131,26 @@ void main() {
       expect(body['idempotency_key'], 'k1');
       expect(body['accuracy_metres'], 8);
     });
+
+    test('TypePointage supporte les 4 types (D-P39), libellés et suggestions', () {
+      expect(TypePointage.values, hasLength(4));
+      expect(TypePointage.tryParse('ENTREE'), TypePointage.entree);
+      expect(TypePointage.tryParse('debut_pause'), TypePointage.debutPause);
+      expect(TypePointage.tryParse('FIN_PAUSE'), TypePointage.finPause);
+      expect(TypePointage.tryParse('SORTIE'), TypePointage.sortie);
+      expect(TypePointage.tryParse('INCONNU'), isNull);
+
+      expect(TypePointage.entree.libelle, 'Entrée');
+      expect(TypePointage.debutPause.libelle, 'Début pause');
+      expect(TypePointage.finPause.libelle, 'Fin pause');
+      expect(TypePointage.sortie.libelle, 'Sortie');
+
+      expect(TypePointage.suggestionApres(null), TypePointage.entree);
+      expect(TypePointage.suggestionApres(TypePointage.sortie), TypePointage.entree);
+      expect(TypePointage.suggestionApres(TypePointage.entree), TypePointage.sortie);
+      expect(TypePointage.suggestionApres(TypePointage.debutPause), TypePointage.finPause);
+      expect(TypePointage.suggestionApres(TypePointage.finPause), TypePointage.sortie);
+    });
   });
 
   group('PointagesEquipePage / PointageEquipeItem', () {

@@ -1,16 +1,23 @@
 package com.hr.presence.service;
 
+import com.hr.presence.client.ReferentielClient;
+import com.hr.presence.client.ReferentielClient.Affectation;
 import com.hr.presence.config.ClockConfig;
 import com.hr.presence.domain.PointageType;
 import com.hr.presence.domain.StatutHeuresSup;
 import com.hr.presence.entity.PresenceHeuresSupDemande;
 import com.hr.presence.entity.PresenceHeuresSupJour;
+import com.hr.presence.entity.PresenceHoraireCollaborateur;
 import com.hr.presence.entity.PresenceHoraireSite;
 import com.hr.presence.entity.PresenceSite;
 import com.hr.presence.repository.PresenceHeuresSupDemandeRepository;
 import com.hr.presence.repository.PresenceHeuresSupJourRepository;
+import com.hr.presence.repository.PresenceHoraireCollaborateurRepository;
 import com.hr.presence.repository.PresenceHoraireSiteRepository;
 import com.hr.presence.web.PresenceMetierException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,18 +32,25 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * Fenêtre de pointage d'un site (D-P11, D-P12) : horaire du jour, tolérances, heures sup validées.
- * Fuseau Africa/Tunis ; les bornes sont incluses et comparées à la seconde.
+ * Fenêtre de pointage d'un site (D-P11, D-P12), horaires spécifiques collaborateur (D-P41) et plages d'heures sup
+ * d'urgence (D-P40). Fuseau Africa/Tunis ; les bornes sont incluses et comparées à la seconde.
  */
 @Service
 public class FenetreHoraireService {
+
+	private static final Logger log = LoggerFactory.getLogger(FenetreHoraireService.class);
+
+	/** Tolérance après la fin d'une plage d'heures sup d'urgence pour la sortie (D-P40). */
+	static final int TOLERANCE_APRES_URGENCE_MINUTES = 15;
 
 	public static final DateTimeFormatter HEURE_MINUTE = DateTimeFormatter.ofPattern("HH:mm");
 
@@ -75,14 +89,29 @@ public class FenetreHoraireService {
 	private final PresenceHoraireSiteRepository horaireRepository;
 	private final PresenceHeuresSupJourRepository jourRepository;
 	private final PresenceHeuresSupDemandeRepository demandeRepository;
+	private final PresenceHoraireCollaborateurRepository horaireCollaborateurRepository;
+	private final ReferentielClient referentielClient;
 
+	/** Constructeur historique conservé pour les tests existants. */
 	public FenetreHoraireService(
 			PresenceHoraireSiteRepository horaireRepository,
 			PresenceHeuresSupJourRepository jourRepository,
 			PresenceHeuresSupDemandeRepository demandeRepository) {
+		this(horaireRepository, jourRepository, demandeRepository, null, null);
+	}
+
+	@Autowired
+	public FenetreHoraireService(
+			PresenceHoraireSiteRepository horaireRepository,
+			PresenceHeuresSupJourRepository jourRepository,
+			PresenceHeuresSupDemandeRepository demandeRepository,
+			PresenceHoraireCollaborateurRepository horaireCollaborateurRepository,
+			ReferentielClient referentielClient) {
 		this.horaireRepository = horaireRepository;
 		this.jourRepository = jourRepository;
 		this.demandeRepository = demandeRepository;
+		this.horaireCollaborateurRepository = horaireCollaborateurRepository;
+		this.referentielClient = referentielClient;
 	}
 
 	// ---- Calcul pur --------------------------------------------------------------------------------------------
@@ -158,7 +187,7 @@ public class FenetreHoraireService {
 		Map<LocalDate, OuvertureValidee> out = new HashMap<>();
 		for (PresenceHeuresSupJour l : lignes) {
 			PresenceHeuresSupDemande d = demandes.get(l.getDemandeId());
-			if (d != null) {
+			if (d != null && !d.isEstUrgence()) {
 				out.put(l.getJournee(), new OuvertureValidee(l.getJournee(), d.getReference(),
 						d.getOuvertureAvantMinutes(), d.getOuvertureApresMinutes()));
 			}
@@ -166,43 +195,76 @@ public class FenetreHoraireService {
 		return out;
 	}
 
-	/** Fenêtre d'une journée précise pour un pointeur (vide si le site est fermé ce jour-là ou sans horaire). */
+	/** Fenêtre d'une journée précise pour un pointeur (priorité à l'horaire spécifique D-P41, sinon horaire du site). */
 	@Transactional(readOnly = true)
 	public java.util.Optional<Fenetre> fenetreDuJour(PresenceSite site, String pointeurId, LocalDate journee) {
+		OuvertureValidee o = ouverturesValidees(site.getId(), pointeurId, List.of(journee)).get(journee);
+		int avant = o != null ? o.avantMinutes() : 0;
+		int apres = o != null ? o.apresMinutes() : 0;
+		List<PresenceHoraireCollaborateur> specifiques = horairesCollaborateur(pointeurId, journee, journee);
+		if (!specifiques.isEmpty()) {
+			PresenceHoraireCollaborateur ligne = trouverPourDate(specifiques, journee);
+			if (ligne == null) {
+				return java.util.Optional.empty();
+			}
+			return java.util.Optional.of(fenetre(journee, new Horaire(ligne.getHeureDebut(), ligne.getHeureFin()),
+					ligne.getToleranceAvantMinutes(), ligne.getToleranceApresMinutes(), avant, apres));
+		}
 		Horaire h = horaires(site.getId()).get(journee.getDayOfWeek());
 		if (h == null) {
 			return java.util.Optional.empty();
 		}
-		OuvertureValidee o = ouverturesValidees(site.getId(), pointeurId, List.of(journee)).get(journee);
 		return java.util.Optional.of(fenetre(journee, h, site.getToleranceAvantMinutes(), site.getToleranceApresMinutes(),
-				o != null ? o.avantMinutes() : 0, o != null ? o.apresMinutes() : 0));
+				avant, apres));
 	}
 
 	/**
-	 * Contrôle D-P12 d'un pointage (ou d'une heure déclarée en pointage manuel) à l'instant {@code instant}.
-	 * Plusieurs journées candidates (fenêtres qui se touchent) : ENTREE → la plus tardive, SORTIE → la plus ancienne.
+	 * Contrôle D-P12 / D-P39 / D-P40 / D-P41 d'un pointage (ou d'une heure déclarée en pointage manuel) à {@code instant}.
+	 * Priorité : horaire spécifique du collaborateur (D-P41) s'il en existe un actif couvrant la période, sinon horaire
+	 * du site. En cas de sortie hors fenêtre (ou sur site sans horaire), vérifie une plage d'heures sup d'urgence
+	 * VALIDEE (D-P40). Plusieurs journées candidates : ENTREE → la plus tardive ; SORTIE / DEBUT_PAUSE / FIN_PAUSE →
+	 * la plus ancienne.
 	 */
 	@Transactional(readOnly = true)
 	public Resultat evaluer(PresenceSite site, String pointeurId, Instant instant, PointageType type) {
-		Map<DayOfWeek, Horaire> horaires = horaires(site.getId());
-		if (horaires.isEmpty()) {
-			return new SansHoraire();
-		}
 		Instant t = instant.truncatedTo(ChronoUnit.SECONDS);
 		LocalDate jourLocal = t.atZone(ClockConfig.ZONE_TUNIS).toLocalDate();
 		List<LocalDate> candidats = List.of(jourLocal.minusDays(1), jourLocal, jourLocal.plusDays(1));
-		Map<LocalDate, OuvertureValidee> ouvertures = ouverturesValidees(site.getId(), pointeurId, candidats);
+
+		List<PresenceHoraireCollaborateur> specifiques = horairesCollaborateur(pointeurId,
+				jourLocal.minusDays(1), jourLocal.plusDays(1));
+		Map<DayOfWeek, Horaire> horairesSite = specifiques.isEmpty() ? horaires(site.getId()) : Map.of();
+
+		// Une seule lecture des heures sup (normales + urgences) pour ce pointeur et ces dates.
+		HeuresSupPointeur hs = chargerHeuresSup(site.getId(), pointeurId, candidats);
+
+		if (specifiques.isEmpty() && horairesSite.isEmpty()) {
+			Optional<DansFenetre> urgence = trouverUrgenceCouvrante(hs.urgences(), t);
+			return urgence.<Resultat>map(d -> d).orElseGet(SansHoraire::new);
+		}
 
 		List<Fenetre> retenues = new ArrayList<>();
 		Fenetre fenetreDuJour = null;
 		for (LocalDate c : candidats) {
-			Horaire h = horaires.get(c.getDayOfWeek());
-			if (h == null) {
+			OuvertureValidee o = hs.ouvertures().get(c);
+			int avant = o != null ? o.avantMinutes() : 0;
+			int apres = o != null ? o.apresMinutes() : 0;
+			Fenetre f = null;
+			if (!specifiques.isEmpty()) {
+				PresenceHoraireCollaborateur hc = trouverPourDate(specifiques, c);
+				if (hc != null) {
+					f = fenetre(c, new Horaire(hc.getHeureDebut(), hc.getHeureFin()),
+							hc.getToleranceAvantMinutes(), hc.getToleranceApresMinutes(), avant, apres);
+				}
+			} else {
+				Horaire h = horairesSite.get(c.getDayOfWeek());
+				if (h != null) {
+					f = fenetre(c, h, site.getToleranceAvantMinutes(), site.getToleranceApresMinutes(), avant, apres);
+				}
+			}
+			if (f == null) {
 				continue;
 			}
-			OuvertureValidee o = ouvertures.get(c);
-			Fenetre f = fenetre(c, h, site.getToleranceAvantMinutes(), site.getToleranceApresMinutes(),
-					o != null ? o.avantMinutes() : 0, o != null ? o.apresMinutes() : 0);
 			if (c.equals(jourLocal)) {
 				fenetreDuJour = f;
 			}
@@ -211,14 +273,123 @@ public class FenetreHoraireService {
 			}
 		}
 		if (retenues.isEmpty()) {
+			Optional<DansFenetre> urgence = trouverUrgenceCouvrante(hs.urgences(), t);
+			if (urgence.isPresent()) {
+				return urgence.get();
+			}
+			String msgFerme = !specifiques.isEmpty()
+					? "Hors horaire spécifique aujourd'hui"
+					: "Site fermé aujourd'hui";
 			return new HorsFenetre(fenetreDuJour == null
-					? "Site fermé aujourd'hui"
+					? msgFerme
 					: "Pointage ouvert de " + HEURE_MINUTE.format(fenetreDuJour.ouvertureDebut())
 					+ " à " + HEURE_MINUTE.format(fenetreDuJour.ouvertureFin()));
 		}
-		Fenetre choisie = type == PointageType.SORTIE
+		boolean rattacherJourneeEnCours = type == PointageType.SORTIE
+				|| type == PointageType.DEBUT_PAUSE
+				|| type == PointageType.FIN_PAUSE;
+		Fenetre choisie = rattacherJourneeEnCours
 				? retenues.stream().min(java.util.Comparator.comparing(Fenetre::journee)).orElseThrow()
 				: retenues.stream().max(java.util.Comparator.comparing(Fenetre::journee)).orElseThrow();
 		return new DansFenetre(choisie.journee(), choisie.horaireDebut().toInstant(), choisie.horaireFin().toInstant());
+	}
+
+	private record HeuresSupPointeur(Map<LocalDate, OuvertureValidee> ouvertures,
+									 List<PresenceHeuresSupDemande> urgences) {
+	}
+
+	private HeuresSupPointeur chargerHeuresSup(UUID siteId, String pointeurId, Collection<LocalDate> journees) {
+		if (pointeurId == null || journees.isEmpty()) {
+			return new HeuresSupPointeur(Map.of(), List.of());
+		}
+		List<PresenceHeuresSupJour> lignes = jourRepository.findPourPointeur(siteId, journees, pointeurId);
+		if (lignes.isEmpty()) {
+			return new HeuresSupPointeur(Map.of(), List.of());
+		}
+		Set<UUID> ids = lignes.stream().map(PresenceHeuresSupJour::getDemandeId).collect(Collectors.toSet());
+		Map<UUID, PresenceHeuresSupDemande> demandes = demandeRepository.findAllById(ids).stream()
+				.filter(d -> d.getStatut() == StatutHeuresSup.VALIDEE)
+				.collect(Collectors.toMap(PresenceHeuresSupDemande::getId, d -> d));
+		Map<LocalDate, OuvertureValidee> ouvertures = new HashMap<>();
+		List<PresenceHeuresSupDemande> urgences = new ArrayList<>();
+		Set<UUID> urgencesVues = new java.util.HashSet<>();
+		for (PresenceHeuresSupJour l : lignes) {
+			PresenceHeuresSupDemande d = demandes.get(l.getDemandeId());
+			if (d == null) {
+				continue;
+			}
+			if (d.isEstUrgence()) {
+				if (urgencesVues.add(d.getId())) {
+					urgences.add(d);
+				}
+			} else {
+				ouvertures.put(l.getJournee(), new OuvertureValidee(l.getJournee(), d.getReference(),
+						d.getOuvertureAvantMinutes(), d.getOuvertureApresMinutes()));
+			}
+		}
+		return new HeuresSupPointeur(ouvertures, urgences);
+	}
+
+	private static Optional<DansFenetre> trouverUrgenceCouvrante(List<PresenceHeuresSupDemande> urgences, Instant t) {
+		for (PresenceHeuresSupDemande d : urgences) {
+			if (d.getPlageDebutTs() == null || d.getPlageFinTs() == null) {
+				continue;
+			}
+			Instant finAvecTolerance = d.getPlageFinTs().plus(TOLERANCE_APRES_URGENCE_MINUTES, ChronoUnit.MINUTES);
+			if (!t.isBefore(d.getPlageDebutTs()) && !t.isAfter(finAvecTolerance)) {
+				LocalDate journee = d.getDateDebut() != null
+						? d.getDateDebut()
+						: d.getPlageDebutTs().atZone(ClockConfig.ZONE_TUNIS).toLocalDate();
+				return Optional.of(new DansFenetre(journee, d.getPlageDebutTs(), d.getPlageFinTs()));
+			}
+		}
+		return Optional.empty();
+	}
+
+	private List<PresenceHoraireCollaborateur> horairesCollaborateur(String pointeurId, LocalDate debut, LocalDate fin) {
+		if (horaireCollaborateurRepository == null || pointeurId == null || pointeurId.isBlank()) {
+			return List.of();
+		}
+		Set<UUID> ids = resoudreIdentifiantsCollaborateur(pointeurId);
+		if (ids.isEmpty()) {
+			return List.of();
+		}
+		return horaireCollaborateurRepository.findActifsPourCollaborateursEtPeriode(ids, debut, fin);
+	}
+
+	private Set<UUID> resoudreIdentifiantsCollaborateur(String pointeurId) {
+		Set<UUID> ids = new LinkedHashSet<>();
+		UUID direct;
+		try {
+			direct = UUID.fromString(pointeurId.trim());
+		} catch (IllegalArgumentException ex) {
+			return ids;
+		}
+		ids.add(direct);
+		if (referentielClient != null) {
+			try {
+				for (Affectation a : referentielClient.affectations(List.of(direct))) {
+					if (a.collaborateurId() != null) {
+						ids.add(a.collaborateurId());
+					}
+					if (a.compteId() != null) {
+						ids.add(a.compteId());
+					}
+				}
+			} catch (Exception ex) {
+				log.debug("Résolution fiche/compte ignorée pour horaire spécifique {} : {}", pointeurId, ex.getMessage());
+			}
+		}
+		return ids;
+	}
+
+	private static PresenceHoraireCollaborateur trouverPourDate(List<PresenceHoraireCollaborateur> lignes, LocalDate date) {
+		int isoJour = date.getDayOfWeek().getValue();
+		for (PresenceHoraireCollaborateur h : lignes) {
+			if (h.getJourSemaine() == isoJour && h.couvreDate(date)) {
+				return h;
+			}
+		}
+		return null;
 	}
 }

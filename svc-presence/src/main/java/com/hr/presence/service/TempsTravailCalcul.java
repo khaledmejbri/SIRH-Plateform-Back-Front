@@ -31,15 +31,29 @@ public final class TempsTravailCalcul {
 	private TempsTravailCalcul() {
 	}
 
-	/** Journée de travail d'un collaborateur sur un site, avec ses paires et ses orphelins. */
+	/** Journée de travail d'un collaborateur sur un site, avec ses paires, pauses et orphelins. */
 	public record JourTravail(String collaborateur, UUID siteId, LocalDate jour, List<Paire> paires,
 							  List<PresencePointage> orphelins, long secondes, Instant premiereEntree,
 							  Instant derniereSortie, Instant horaireFin, boolean manuel,
 							  /** D-P19 : minutes de retard ; nul si non calculable (« — »), 0 si à l'heure. */
-							  Integer retardMinutes) {
+							  Integer retardMinutes,
+							  /** D-P39 : paires DEBUT_PAUSE / FIN_PAUSE et durée totale en secondes. */
+							  List<Paire> pauses, long secondesPause) {
+
+		/** Constructeur rétro-compatible (sans pauses). */
+		public JourTravail(String collaborateur, UUID siteId, LocalDate jour, List<Paire> paires,
+						   List<PresencePointage> orphelins, long secondes, Instant premiereEntree,
+						   Instant derniereSortie, Instant horaireFin, boolean manuel, Integer retardMinutes) {
+			this(collaborateur, siteId, jour, paires, orphelins, secondes, premiereEntree, derniereSortie,
+					horaireFin, manuel, retardMinutes, List.of(), 0L);
+		}
 
 		public long minutes() {
 			return secondes / 60;
+		}
+
+		public long minutesPause() {
+			return secondesPause / 60;
 		}
 	}
 
@@ -97,6 +111,14 @@ public final class TempsTravailCalcul {
 			if (p.getType() == PointageType.ENTREE) {
 				journees.put(p, dateTunis(p.getServerTs()));
 				entreeOuverte = p;
+			} else if (p.getType() == PointageType.DEBUT_PAUSE || p.getType() == PointageType.FIN_PAUSE) {
+				if (entreeOuverte != null
+						&& Duration.between(entreeOuverte.getServerTs(), p.getServerTs()).compareTo(Duration.ofHours(dureeMaxHeures)) <= 0) {
+					// D-P39 : rattachement à la journée en cours sans fermer l'ENTREE ouverte.
+					journees.put(p, journees.get(entreeOuverte));
+				} else {
+					journees.put(p, dateTunis(p.getServerTs()));
+				}
 			} else if (entreeOuverte != null
 					&& Duration.between(entreeOuverte.getServerTs(), p.getServerTs()).compareTo(Duration.ofHours(dureeMaxHeures)) <= 0) {
 				journees.put(p, journees.get(entreeOuverte));
@@ -111,7 +133,6 @@ public final class TempsTravailCalcul {
 
 	private static JourTravail construire(CleJour cle, List<PresencePointage> pointages, Duration delaiGrace) {
 		Appariement appariement = CalculHeuresSupService.apparier(pointages);
-		long secondes = 0;
 		Instant derniereSortie = null;
 		Instant premiereEntree = null;
 		Instant horaireFin = null;
@@ -128,13 +149,31 @@ public final class TempsTravailCalcul {
 			}
 			manuel |= estManuel(p);
 		}
+		long secondesBrutes = 0;
 		for (Paire paire : appariement.paires()) {
-			secondes += Duration.between(paire.entree().getServerTs(), paire.sortie().getServerTs()).getSeconds();
+			secondesBrutes += Duration.between(paire.entree().getServerTs(), paire.sortie().getServerTs()).getSeconds();
 		}
+		long secondesPause = 0;
+		long secondesPauseDeduites = 0;
+		for (Paire pause : appariement.pauses()) {
+			long dureePause = Duration.between(pause.entree().getServerTs(), pause.sortie().getServerTs()).getSeconds();
+			secondesPause += dureePause;
+			for (Paire travail : appariement.paires()) {
+				Instant debut = pause.entree().getServerTs().isAfter(travail.entree().getServerTs())
+						? pause.entree().getServerTs() : travail.entree().getServerTs();
+				Instant fin = pause.sortie().getServerTs().isBefore(travail.sortie().getServerTs())
+						? pause.sortie().getServerTs() : travail.sortie().getServerTs();
+				if (fin.isAfter(debut)) {
+					secondesPauseDeduites += Duration.between(debut, fin).getSeconds();
+				}
+			}
+		}
+		long secondes = Math.max(0L, secondesBrutes - secondesPauseDeduites);
 		List<PresencePointage> orphelins = new ArrayList<>(appariement.orphelins());
 		orphelins.sort(Comparator.comparing(PresencePointage::getServerTs));
 		return new JourTravail(cle.collaborateur(), cle.siteId(), cle.jour(), appariement.paires(), orphelins,
-				secondes, premiereEntree, derniereSortie, horaireFin, manuel, RetardCalcul.calculer(pointages, delaiGrace));
+				secondes, premiereEntree, derniereSortie, horaireFin, manuel, RetardCalcul.calculer(pointages, delaiGrace),
+				appariement.pauses(), secondesPause);
 	}
 
 	/**

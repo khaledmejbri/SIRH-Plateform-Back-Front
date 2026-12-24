@@ -5,6 +5,7 @@ import {
   LIBELLES_ETAT_COMPTEES,
   postAnnulerHeuresSup,
   postCreerDemandeHeuresSup,
+  postCreerUrgenceHeuresSup,
   postRefuserHeuresSup,
   postValiderHeuresSup,
   telechargerHeuresSupCsv,
@@ -29,6 +30,7 @@ import FiltreCollaborateur from '../components/FiltreCollaborateur';
 import { useFiltresUrl } from '../utils/filtres';
 import { useLectureSeule } from '../auth/useLectureSeule';
 import { useConfirm } from '../components/ConfirmDialog';
+import UrgenceHeuresSupModal from '../components/UrgenceHeuresSupModal';
 import { SaisieDate } from '../components/ChampsFr';
 import { formatDuree, formatHeure, formatPeriode, formatPersonne, jourIso, ressembleAUnIdentifiant } from '../utils/format';
 import { VALEUR_NON_RECONNUE } from '../utils/libelles';
@@ -154,6 +156,9 @@ function annulable(d: DemandeHeuresSup): boolean {
 }
 
 function plageTexte(d: DemandeHeuresSup): string {
+  if (d.est_urgence && d.plage_debut_ts && d.plage_fin_ts) {
+    return `${formatDateTunis(d.plage_debut_ts)} → ${formatDateTunis(d.plage_fin_ts)}`;
+  }
   const dates = formatPeriode(d.date_debut, d.date_fin);
   const parts: string[] = [];
   if (d.ouverture_avant_minutes > 0) parts.push(`${libelleDuree(d.ouverture_avant_minutes)} avant`);
@@ -202,6 +207,7 @@ export default function HeuresSupPage() {
   const [exportBusy, setExportBusy] = useState(false);
 
   const [creerOuvert, setCreerOuvert] = useState(false);
+  const [urgenceOuvert, setUrgenceOuvert] = useState(false);
 
   useEffect(() => {
     let annule = false;
@@ -379,9 +385,14 @@ export default function HeuresSupPage() {
             Heures comptées
           </button>
           {!lectureSeule ? (
-            <button type="button" className="btn btn--primary" onClick={() => setCreerOuvert(true)}>
-              Créer une demande validée
-            </button>
+            <>
+              <button type="button" className="btn btn--danger" onClick={() => setUrgenceOuvert(true)}>
+                Ouvrir une urgence HS
+              </button>
+              <button type="button" className="btn btn--primary" onClick={() => setCreerOuvert(true)}>
+                Créer une demande validée
+              </button>
+            </>
           ) : null}
         </div>
       </div>
@@ -565,11 +576,19 @@ export default function HeuresSupPage() {
                     <tr key={d.id}>
                       <td className="mono small">
                         <DetailLink type="heures-sup" id={d.id} libelle={numeroDemande(d)} />
+                        {d.est_urgence ? (
+                          <div>
+                            <span className="badge badge--danger" style={{ marginTop: 4 }}>Urgence</span>
+                          </div>
+                        ) : null}
                         {d.creee_validee ? <div className="muted">créée validée</div> : null}
                       </td>
                       <td>{d.site_libelle ? <DetailLink type="site" id={d.site_id} libelle={d.site_libelle} /> : '—'}</td>
                       <td className="small">
                         {plageTexte(d)}
+                        {!d.est_urgence && d.plage_debut_ts && d.plage_fin_ts ? (
+                          <div className="muted">{formatDateTunis(d.plage_debut_ts)} → {formatDateTunis(d.plage_fin_ts)}</div>
+                        ) : null}
                         {d.jours?.length ? <div className="muted">{d.jours.length} jour{d.jours.length > 1 ? 's' : ''} ouvert{d.jours.length > 1 ? 's' : ''}</div> : null}
                       </td>
                       <td className="small">
@@ -646,6 +665,25 @@ export default function HeuresSupPage() {
             setCreerOuvert(false);
             setMsg(`Demande${numero ? ` ${numero}` : ''} créée et validée. Les bénéficiaires sont notifiés.`);
             await charger();
+          }}
+        />
+      ) : null}
+
+      {urgenceOuvert && !lectureSeule ? (
+        <UrgenceHeuresSupModal
+          sites={sites.filter((s) => s.actif)}
+          collaborateurs={collaborateurs}
+          onClose={() => setUrgenceOuvert(false)}
+          onSubmit={async (payload) => {
+            try {
+              const d = await postCreerUrgenceHeuresSup(payload);
+              setUrgenceOuvert(false);
+              const num = d ? numeroDemande(d) : '';
+              setMsg(`Urgence HS${num ? ` ${num}` : ''} ouverte. Les bénéficiaires sont notifiés.`);
+              await charger();
+            } catch (e) {
+              throw new Error(messageErreurCode(e, 'Impossible d’ouvrir l’urgence HS.'));
+            }
           }}
         />
       ) : null}

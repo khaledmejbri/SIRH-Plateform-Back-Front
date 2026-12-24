@@ -42,6 +42,33 @@ String? validerFormulaireHeuresSup({
   return null;
 }
 
+const minMotifUrgenceHs = 10;
+
+/// Validation du formulaire d'ouverture d'heures supplémentaires d'urgence par RO (D-P40).
+String? validerUrgenceHs({
+  required String? siteId,
+  required int nbBeneficiaires,
+  required DateTime? plageDebut,
+  required DateTime? plageFin,
+  required String motif,
+}) {
+  if (siteId == null || siteId.isEmpty) return 'Choisissez un site.';
+  if (nbBeneficiaires < 1) return 'Sélectionnez au moins un collaborateur.';
+  if (nbBeneficiaires > maxBeneficiaires) {
+    return 'Une urgence ne peut pas dépasser $maxBeneficiaires collaborateurs.';
+  }
+  if (plageDebut == null || plageFin == null) {
+    return 'Renseignez les heures de début et de fin.';
+  }
+  if (!plageFin.isAfter(plageDebut)) {
+    return 'L’heure de fin doit être postérieure à l’heure de début.';
+  }
+  if (motif.trim().length < minMotifUrgenceHs) {
+    return 'Le motif doit contenir au moins $minMotifUrgenceHs caractères.';
+  }
+  return null;
+}
+
 /// Construit la requête à partir de la saisie (une date de fin égale au début est omise).
 CreationHeuresSupRequest construireDemande({
   required Iterable<String> collaborateurIds,

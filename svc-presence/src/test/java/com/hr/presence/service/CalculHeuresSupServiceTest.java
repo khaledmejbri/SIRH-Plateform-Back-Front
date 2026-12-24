@@ -318,4 +318,55 @@ class CalculHeuresSupServiceTest {
 		assertThat(r.get(0).minutesComptees()).isEqualTo(120);
 		assertThat(r.get(0).etat()).isEqualTo(EtatJourHeuresSup.COMPLET);
 	}
+
+	// --- Pauses (D-P39) ---
+
+	@Test
+	void apparier_neConfondPasPausesEtSortie() {
+		var app = CalculHeuresSupService.apparier(List.of(
+				entree(6, 0),
+				p(PointageType.DEBUT_PAUSE, 12, 0),
+				p(PointageType.FIN_PAUSE, 13, 0),
+				sortie(17, 0)));
+
+		assertThat(app.paires()).hasSize(1);
+		assertThat(app.pauses()).hasSize(1);
+		assertThat(app.orphelins()).isEmpty();
+	}
+
+	@Test
+	void pauseDansPlageHeuresSup_estSoustraiteDesHeuresSup() {
+		ResultatJour r = calculer(0, 120,
+				entree(6, 0),
+				p(PointageType.DEBUT_PAUSE, 15, 30),
+				p(PointageType.FIN_PAUSE, 16, 0),
+				sortie(17, 0));
+
+		// Plage après = 15:00-17:00 (120 min) - pause 15:30-16:00 (30 min) = 90 min
+		assertThat(r.minutes()).isEqualTo(90);
+		assertThat(r.orphelin()).isFalse();
+	}
+
+	@Test
+	void pauseDansHoraireNormal_neReduitPasLesHeuresSup() {
+		ResultatJour r = calculer(0, 120,
+				entree(6, 0),
+				p(PointageType.DEBUT_PAUSE, 12, 0),
+				p(PointageType.FIN_PAUSE, 13, 0),
+				sortie(17, 0));
+
+		assertThat(r.minutes()).isEqualTo(120);
+		assertThat(r.orphelin()).isFalse();
+	}
+
+	@Test
+	void debutPauseSansFinAvantSortie_marqueJourOrphelin() {
+		ResultatJour r = calculer(0, 120,
+				entree(6, 0),
+				p(PointageType.DEBUT_PAUSE, 15, 30),
+				sortie(17, 0));
+
+		assertThat(r.minutes()).isEqualTo(120);
+		assertThat(r.orphelin()).isTrue();
+	}
 }

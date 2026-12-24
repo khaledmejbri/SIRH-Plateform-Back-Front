@@ -1,7 +1,12 @@
 import { apiFetch, clearToken } from './auth';
 import { statutHttp, type PersonneResume } from './detailApi';
 export { statutHttp };
-import type { DemandeHeuresSup, HeuresComptees, CreationHeuresSupRequest } from './heuresSupApi';
+import type {
+  DemandeHeuresSup,
+  HeuresComptees,
+  CreationHeuresSupRequest,
+  UrgenceHeuresSupRequest,
+} from './heuresSupApi';
 import type { SignalVigilance } from './presenceApi';
 import type {
   DemandeAdministrative,
@@ -539,6 +544,13 @@ export function getMesHeuresSupComptees(params: {
 export function creerDemandeHeuresSupRo(req: CreationHeuresSupRequest): Promise<DemandeHeuresSup> {
   return appeler<DemandeHeuresSup>(
     '/api/rh/v1/mobile/presence/heures-sup/demandes',
+    jsonInit('POST', req),
+  );
+}
+
+export function creerUrgenceHeuresSupRo(req: UrgenceHeuresSupRequest): Promise<DemandeHeuresSup> {
+  return appeler<DemandeHeuresSup>(
+    '/api/rh/v1/mobile/presence/heures-sup/urgences',
     jsonInit('POST', req),
   );
 }

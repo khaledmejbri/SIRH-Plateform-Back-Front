@@ -73,6 +73,7 @@ public class HeuresSupReponseMapper {
 				d.getMotif(), d.getDemandeurNom(), benefs, d.isCreeeValidee(),
 				d.getDecideParNom(), d.getDecideLe(), d.getMotifRefus(),
 				d.getAnnuleParNom(), d.getAnnuleLe(), d.getMotifAnnulation(), d.getCreeLe(),
-				d.getWorkflowMode(), d.getWorkflowInstanceId(), d.getEtapeCouranteLibelle(), d.getEcheanceLe());
+				d.getWorkflowMode(), d.getWorkflowInstanceId(), d.getEtapeCouranteLibelle(), d.getEcheanceLe(),
+				d.isEstUrgence(), d.getPlageDebutTs(), d.getPlageFinTs());
 	}
 }

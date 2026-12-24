@@ -284,4 +284,80 @@ class TempsTravailCalculTest {
 	void unJourSansPointage_neProduitAucuneLigne() {
 		assertThat(new ArrayList<>(TempsTravailCalcul.regrouper(List.of(), id -> id, DUREE_MAX_H))).isEmpty();
 	}
+
+	// ---- Pauses (D-P39) ------------------------------------------------------------------------------------------
+
+	private static PresencePointage debutPause(Instant ts) {
+		return p("fiche-1", SITE_A, PointageType.DEBUT_PAUSE, PointageStatut.VALIDE, ts);
+	}
+
+	private static PresencePointage finPause(Instant ts) {
+		return p("fiche-1", SITE_A, PointageType.FIN_PAUSE, PointageStatut.VALIDE, ts);
+	}
+
+	@Test
+	void pauseComplete_deduiteDuTotalNet_premiereEntreeEtDerniereSortieInchangees() {
+		JourTravail j = regrouper(
+				e(t(3, 8, 0, 0)),
+				debutPause(t(3, 12, 0, 0)),
+				finPause(t(3, 13, 0, 0)),
+				s(t(3, 17, 0, 0))).get(0);
+
+		assertThat(j.paires()).hasSize(1);
+		assertThat(j.pauses()).hasSize(1);
+		assertThat(j.minutesPause()).isEqualTo(60);
+		assertThat(j.minutes()).isEqualTo(8 * 60);
+		assertThat(j.premiereEntree()).isEqualTo(t(3, 8, 0, 0));
+		assertThat(j.derniereSortie()).isEqualTo(t(3, 17, 0, 0));
+		assertThat(j.orphelins()).isEmpty();
+		assertThat(TempsTravailCalcul.etat(j, t(3, 20, 0, 0), 60, 0, DUREE_MAX_H)).isEqualTo(EtatJourHeuresSup.COMPLET);
+	}
+
+	@Test
+	void pauseOuverteSansFin_incompletApresClotureFenetre() {
+		PresencePointage entree = avecHoraire(e(t(3, 8, 0, 0)), J3, t(3, 17, 0, 0));
+		PresencePointage dp = avecHoraire(debutPause(t(3, 12, 0, 0)), J3, t(3, 17, 0, 0));
+		PresencePointage sortie = avecHoraire(s(t(3, 17, 0, 0)), J3, t(3, 17, 0, 0));
+
+		JourTravail j = regrouper(entree, dp, sortie).get(0);
+
+		assertThat(j.paires()).hasSize(1);
+		assertThat(j.pauses()).isEmpty();
+		assertThat(j.orphelins()).containsExactly(dp);
+		assertThat(TempsTravailCalcul.etat(j, t(3, 17, 30, 0), 60, 0, DUREE_MAX_H)).isEqualTo(EtatJourHeuresSup.EN_COURS);
+		assertThat(TempsTravailCalcul.etat(j, t(3, 18, 1, 0), 60, 0, DUREE_MAX_H)).isEqualTo(EtatJourHeuresSup.INCOMPLET);
+	}
+
+	@Test
+	void posteDeNuitSansHoraire_pauseNeFermePasEntreeOuverte() {
+		List<JourTravail> jours = regrouper(
+				e(t(3, 22, 0, 0)),
+				debutPause(t(4, 1, 0, 0)),
+				finPause(t(4, 1, 30, 0)),
+				s(t(4, 6, 0, 0)));
+
+		assertThat(jours).hasSize(1);
+		JourTravail j = jours.get(0);
+		assertThat(j.jour()).isEqualTo(J3);
+		assertThat(j.minutesPause()).isEqualTo(30);
+		assertThat(j.minutes()).isEqualTo(7 * 60 + 30);
+		assertThat(j.orphelins()).isEmpty();
+	}
+
+	@Test
+	void entreesSortiesMultiplesAvecPause_compatibles() {
+		JourTravail j = regrouper(
+				e(t(3, 8, 0, 0)),
+				debutPause(t(3, 10, 0, 0)),
+				finPause(t(3, 10, 15, 0)),
+				s(t(3, 12, 0, 0)),
+				e(t(3, 13, 0, 0)),
+				s(t(3, 17, 0, 0))).get(0);
+
+		assertThat(j.paires()).hasSize(2);
+		assertThat(j.pauses()).hasSize(1);
+		assertThat(j.minutesPause()).isEqualTo(15);
+		assertThat(j.minutes()).isEqualTo(4 * 60 - 15 + 4 * 60);
+		assertThat(j.orphelins()).isEmpty();
+	}
 }

@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   annulerDemandeHeuresSupRo,
   creerDemandeHeuresSupRo,
+  creerUrgenceHeuresSupRo,
   getDemandeManuelleDetailRo,
   getDemandesManuellesAValider,
   getHeuresSupBeneficiairesPossibles,
@@ -25,6 +26,7 @@ import BarreFiltres, { ChampDate, ChampSelect } from '../../components/BarreFilt
 import { useConfirm } from '../../components/ConfirmDialog';
 import FiltreCollaborateur from '../../components/FiltreCollaborateur';
 import SelecteurCollaborateursMulti from '../../components/SelecteurCollaborateursMulti';
+import UrgenceHeuresSupModal from '../../components/UrgenceHeuresSupModal';
 import { EmptyState, ErrorAlert, LoadingState, PageHeader } from '../../components/ui';
 import { DialogPanel } from '../../components/useDialogA11y';
 import { BandeauSignaux, libelleEcheance, PastilleVigilance } from '../../components/VigilanceManuelle';
@@ -120,6 +122,7 @@ export default function EquipePointagesPage({
   const [erreurHs, setErreurHs] = useState<string | null>(null);
   const [compteesOuvert, setCompteesOuvert] = useState(false);
   const [hsModalOuvert, setHsModalOuvert] = useState(false);
+  const [urgenceHsOuvert, setUrgenceHsOuvert] = useState(false);
   const [hsSelection, setHsSelection] = useState<string[]>([]);
   const [hsSiteId, setHsSiteId] = useState('');
   const [hsDateDebut, setHsDateDebut] = useState(() => jourIso());
@@ -687,13 +690,22 @@ export default function EquipePointagesPage({
               options={OPTIONS_STATUT_HS}
               onChange={setHsStatut}
             />
-            <button
-              type="button"
-              className="btn btn--primary"
-              onClick={() => { setErreurHsForm(null); setHsModalOuvert(true); }}
-            >
-              Nouvelle demande d’heures sup
-            </button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn--danger"
+                onClick={() => setUrgenceHsOuvert(true)}
+              >
+                Ouvrir une urgence HS
+              </button>
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => { setErreurHsForm(null); setHsModalOuvert(true); }}
+              >
+                Nouvelle demande d’heures sup
+              </button>
+            </div>
           </div>
 
           {loadingHs ? <LoadingState /> : null}
@@ -732,9 +744,20 @@ export default function EquipePointagesPage({
                           (!d.debut_plage_ts || Date.parse(d.debut_plage_ts) > Date.now());
                         return (
                           <tr key={d.id}>
-                            <td>{d.numero ?? d.reference}</td>
+                            <td>
+                              {d.numero ?? d.reference}
+                              {d.est_urgence ? (
+                                <div>
+                                  <span className="badge badge--danger" style={{ marginTop: 4 }}>Urgence</span>
+                                </div>
+                              ) : null}
+                            </td>
                             <td>{d.site_libelle ?? TIRET}</td>
-                            <td>{formatPeriode(d.date_debut, d.date_fin)}</td>
+                            <td className="small">
+                              {d.est_urgence && d.plage_debut_ts && d.plage_fin_ts
+                                ? `${formatDateHeure(d.plage_debut_ts)} → ${formatDateHeure(d.plage_fin_ts)}`
+                                : formatPeriode(d.date_debut, d.date_fin)}
+                            </td>
                             <td className="small">
                               -{d.ouverture_avant_minutes} min / +{d.ouverture_apres_minutes} min
                             </td>
@@ -1060,6 +1083,24 @@ export default function EquipePointagesPage({
             </div>
           </form>
         </DialogPanel>
+      ) : null}
+      {urgenceHsOuvert ? (
+        <UrgenceHeuresSupModal
+          sites={sites}
+          collaborateurs={beneficiaireRows}
+          onClose={() => setUrgenceHsOuvert(false)}
+          onSubmit={async (payload) => {
+            try {
+              const cree = await creerUrgenceHeuresSupRo(payload);
+              if (!monteRef.current) return;
+              setUrgenceHsOuvert(false);
+              setMessage(`Urgence HS ${cree.numero ?? cree.reference} ouverte.`);
+              void chargerHeuresSup();
+            } catch (err) {
+              throw new Error(messageEquipeErreur(err, 'Impossible d’ouvrir l’urgence HS.'));
+            }
+          }}
+        />
       ) : null}
     </div>
   );

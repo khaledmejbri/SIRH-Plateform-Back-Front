@@ -313,7 +313,8 @@ class _MesureDialog extends StatelessWidget {
               if (moyenne != null) ...[
                 const SizedBox(height: 6),
                 Text(
-                  'Précision actuelle : ±${moyenne.precisionMetres.toStringAsFixed(1)} m',
+                  'Précision actuelle : ±${moyenne.precisionMetres.toStringAsFixed(1)} m'
+                  '${moyenne.nbMesures >= 2 ? ' (écart ${moyenne.dispersionMetres.toStringAsFixed(1)} m)' : ''}',
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ],

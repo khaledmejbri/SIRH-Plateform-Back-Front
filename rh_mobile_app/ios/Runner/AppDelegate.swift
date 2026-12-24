@@ -4,11 +4,22 @@ import UIKit
 
 /// Compatible Flutter 3.29 (Codemagic) — pas de FlutterImplicitEngineDelegate.
 @main
-@objc class AppDelegate: FlutterAppDelegate, CLLocationManagerDelegate {
+@objc class AppDelegate: FlutterAppDelegate, CLLocationManagerDelegate, FlutterStreamHandler {
   private let locationManager = CLLocationManager()
+
+  // Requête ponctuelle (`getCurrentPosition`) avec fenêtre de convergence (3,5 s).
   private var pendingResult: FlutterResult?
+  private var graceWork: DispatchWorkItem?
   private var timeoutWork: DispatchWorkItem?
   private var freshRequested = false
+  private var requestStartTime: Date?
+  private var bestLocation: CLLocation?
+  private var preciseFixCount = 0
+  private var graceElapsed = false
+
+  // Flux continu (`rh_connect/location_stream`) pour pose 15 s, préchauffage pointage et test terrain.
+  private var eventSink: FlutterEventSink?
+  private var awaitingAuthForStream = false
 
   override func application(
     _ application: UIApplication,
@@ -19,11 +30,12 @@ import UIKit
 
     locationManager.delegate = self
     locationManager.desiredAccuracy = kCLLocationAccuracyBest
-    setupLocationChannel()
+    locationManager.distanceFilter = kCLDistanceFilterNone
+    setupLocationChannels()
     return launched
   }
 
-  private func setupLocationChannel() {
+  private func setupLocationChannels() {
     guard let controller = window?.rootViewController as? FlutterViewController else {
       return
     }
@@ -36,6 +48,8 @@ import UIKit
       switch call.method {
       case "isLocationEnabled":
         result(CLLocationManager.locationServicesEnabled())
+      case "supportsLocationStream":
+        result(true)
       case "openLocationSettings":
         DispatchQueue.main.async {
           guard let url = URL(string: UIApplication.openSettingsURLString),
@@ -48,7 +62,6 @@ import UIKit
           }
         }
       case "getCurrentPosition":
-        // fresh = true : ignore la dernière position en cache (pose du site par moyenne, D-P03)
         let args = call.arguments as? [String: Any]
         self.freshRequested = (args?["fresh"] as? Bool) == true
         self.requestPosition(result)
@@ -56,6 +69,40 @@ import UIKit
         result(FlutterMethodNotImplemented)
       }
     }
+
+    let streamChannel = FlutterEventChannel(
+      name: "rh_connect/location_stream",
+      binaryMessenger: controller.binaryMessenger
+    )
+    streamChannel.setStreamHandler(self)
+  }
+
+  // MARK: - FlutterStreamHandler (flux continu haute précision)
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    if !CLLocationManager.locationServicesEnabled() {
+      return FlutterError(code: "DISABLED", message: "GPS désactivé", details: nil)
+    }
+    let status = authStatus()
+    if status == .denied || status == .restricted {
+      return FlutterError(code: "PERMISSION", message: "Localisation non autorisée", details: nil)
+    }
+    eventSink = events
+    if status == .notDetermined {
+      awaitingAuthForStream = true
+      locationManager.requestWhenInUseAuthorization()
+    } else {
+      awaitingAuthForStream = false
+      syncLocationUpdates()
+    }
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    eventSink = nil
+    awaitingAuthForStream = false
+    syncLocationUpdates()
+    return nil
   }
 
   private func authStatus() -> CLAuthorizationStatus {
@@ -64,6 +111,16 @@ import UIKit
     }
     return CLLocationManager.authorizationStatus()
   }
+
+  private func syncLocationUpdates() {
+    if pendingResult != nil || (eventSink != nil && !awaitingAuthForStream) {
+      locationManager.startUpdatingLocation()
+    } else {
+      locationManager.stopUpdatingLocation()
+    }
+  }
+
+  // MARK: - Requête ponctuelle (`getCurrentPosition`)
 
   private func requestPosition(_ result: @escaping FlutterResult) {
     if !CLLocationManager.locationServicesEnabled() {
@@ -75,22 +132,50 @@ import UIKit
       result(FlutterError(code: "PERMISSION", message: "Localisation non autorisée", details: nil))
       return
     }
+    // Cache accepté seulement s'il est très récent (< 8 s), très précis (<= 10 m) et non simulé.
+    if !freshRequested, let last = locationManager.location,
+       !isSimulated(last),
+       last.horizontalAccuracy >= 0,
+       last.horizontalAccuracy <= 10.0,
+       Date().timeIntervalSince(last.timestamp) < 8.0 {
+      result(locationPayload(last))
+      return
+    }
+    if pendingResult != nil {
+      finishOneShot(error: FlutterError(code: "CANCELLED", message: "Nouvelle demande de localisation en cours.", details: nil))
+    }
     pendingResult = result
     if status == .notDetermined {
       locationManager.requestWhenInUseAuthorization()
       return
     }
-    startLocationRequest()
+    startOneShotRequest()
   }
 
-  private func startLocationRequest() {
+  private func startOneShotRequest() {
+    graceWork?.cancel()
     timeoutWork?.cancel()
-    let work = DispatchWorkItem { [weak self] in
-      guard let self = self else { return }
-      if !self.freshRequested, let last = self.locationManager.location {
-        self.finish(location: last)
+    bestLocation = nil
+    preciseFixCount = 0
+    graceElapsed = false
+    requestStartTime = Date()
+
+    let grace = DispatchWorkItem { [weak self] in
+      guard let self = self, self.pendingResult != nil else { return }
+      self.graceElapsed = true
+      if let best = self.bestLocation {
+        self.finishOneShot(location: best)
+      }
+    }
+    graceWork = grace
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: grace)
+
+    let timeout = DispatchWorkItem { [weak self] in
+      guard let self = self, self.pendingResult != nil else { return }
+      if let best = self.bestLocation {
+        self.finishOneShot(location: best)
       } else {
-        self.finish(
+        self.finishOneShot(
           error: FlutterError(
             code: "TIMEOUT",
             message: "Signal de localisation faible en intérieur. Rapprochez-vous d’une fenêtre ou de la borne écran et réessayez.",
@@ -99,9 +184,9 @@ import UIKit
         )
       }
     }
-    timeoutWork = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: work)
-    locationManager.requestLocation()
+    timeoutWork = timeout
+    DispatchQueue.main.asyncAfter(deadline: .now() + 12.0, execute: timeout)
+    syncLocationUpdates()
   }
 
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -113,39 +198,111 @@ import UIKit
   }
 
   private func handleAuthorizationChange(_ status: CLAuthorizationStatus) {
-    guard pendingResult != nil else { return }
     if status == .authorizedWhenInUse || status == .authorizedAlways {
-      startLocationRequest()
+      if awaitingAuthForStream {
+        awaitingAuthForStream = false
+        syncLocationUpdates()
+      }
+      if pendingResult != nil {
+        startOneShotRequest()
+      }
     } else if status == .denied || status == .restricted {
-      finish(error: FlutterError(code: "PERMISSION", message: "Localisation non autorisée", details: nil))
+      if awaitingAuthForStream {
+        awaitingAuthForStream = false
+        eventSink?(FlutterError(code: "PERMISSION", message: "Localisation non autorisée", details: nil))
+        eventSink = nil
+      }
+      if pendingResult != nil {
+        finishOneShot(error: FlutterError(code: "PERMISSION", message: "Localisation non autorisée", details: nil))
+      }
+      syncLocationUpdates()
     }
   }
 
   func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-    if let loc = locations.last {
-      finish(location: loc)
+    let now = Date()
+    for loc in locations {
+      guard loc.horizontalAccuracy >= 0 else { continue }
+      let simulated = isSimulated(loc)
+      let age = now.timeIntervalSince(loc.timestamp)
+
+      if let sink = eventSink, (simulated || age <= 8.0) {
+        sink(locationPayload(loc))
+      }
+
+      guard pendingResult != nil else { continue }
+      if simulated {
+        finishOneShot(location: loc)
+        return
+      }
+      let maxAge: TimeInterval = freshRequested ? 8.0 : 10.0
+      guard age <= maxAge else { continue }
+
+      if let currentBest = bestLocation {
+        if loc.horizontalAccuracy < currentBest.horizontalAccuracy {
+          bestLocation = loc
+        }
+      } else {
+        bestLocation = loc
+      }
+
+      if loc.horizontalAccuracy <= 10.0 {
+        preciseFixCount += 1
+      }
+      let elapsed = requestStartTime.map { now.timeIntervalSince($0) } ?? 0
+      let converged = elapsed >= 1.2 && (preciseFixCount >= 2 || loc.horizontalAccuracy <= 6.0)
+      if converged || graceElapsed {
+        finishOneShot(location: bestLocation ?? loc)
+        return
+      }
     }
   }
 
   func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-    if let last = manager.location {
-      finish(location: last)
-    } else {
-      finish(error: FlutterError(code: "ERROR", message: error.localizedDescription, details: nil))
+    if let clError = error as? CLError {
+      // locationUnknown est transitoire pendant l'accroche GPS : on continue d'attendre jusqu'au timeout.
+      if clError.code == .locationUnknown {
+        return
+      }
+      if clError.code == .denied {
+        eventSink?(FlutterError(code: "PERMISSION", message: "Localisation non autorisée", details: nil))
+        eventSink = nil
+        finishOneShot(error: FlutterError(code: "PERMISSION", message: "Localisation non autorisée", details: nil))
+        syncLocationUpdates()
+        return
+      }
+    }
+    if pendingResult != nil {
+      if let best = bestLocation {
+        finishOneShot(location: best)
+      } else {
+        finishOneShot(error: FlutterError(code: "ERROR", message: error.localizedDescription, details: nil))
+      }
     }
   }
 
-  private func finish(location: CLLocation) {
-    timeoutWork?.cancel()
-    timeoutWork = nil
+  private func locationPayload(_ location: CLLocation) -> [String: Any] {
     let accuracy: Any = location.horizontalAccuracy >= 0 ? location.horizontalAccuracy : NSNull()
-    pendingResult?([
+    return [
       "latitude": location.coordinate.latitude,
       "longitude": location.coordinate.longitude,
       "accuracyMeters": accuracy,
       "isMock": isSimulated(location),
-    ])
+      "timestampMs": Int64(location.timestamp.timeIntervalSince1970 * 1000.0),
+      "provider": "corelocation",
+    ]
+  }
+
+  private func finishOneShot(location: CLLocation) {
+    graceWork?.cancel()
+    graceWork = nil
+    timeoutWork?.cancel()
+    timeoutWork = nil
+    pendingResult?(locationPayload(location))
     pendingResult = nil
+    bestLocation = nil
+    requestStartTime = nil
+    syncLocationUpdates()
   }
 
   /// Position fournie par un simulateur ou une appli de faux GPS (iOS 15+, D-P01 / D-P02).
@@ -156,10 +313,15 @@ import UIKit
     return false
   }
 
-  private func finish(error: FlutterError) {
+  private func finishOneShot(error: FlutterError) {
+    graceWork?.cancel()
+    graceWork = nil
     timeoutWork?.cancel()
     timeoutWork = nil
     pendingResult?(error)
     pendingResult = nil
+    bestLocation = nil
+    requestStartTime = nil
+    syncLocationUpdates()
   }
 }

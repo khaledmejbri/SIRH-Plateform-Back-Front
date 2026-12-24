@@ -31,6 +31,16 @@ public final class HeuresSupDtos {
 	) {
 	}
 
+	/** D-P40 : ouverture d'urgence d'heures supplémentaires (après les heures). */
+	public record CreationUrgenceHeuresSupRequest(
+			@JsonProperty("site_id") @NotNull UUID siteId,
+			@JsonProperty("collaborateur_ids") @NotEmpty @Size(min = 1, max = 50) List<UUID> collaborateurIds,
+			@JsonProperty("plage_debut_ts") @NotNull Instant plageDebutTs,
+			@JsonProperty("plage_fin_ts") @NotNull Instant plageFinTs,
+			@JsonProperty("motif") @NotBlank @Size(min = 10, max = 500) String motif
+	) {
+	}
+
 	public record RefusHeuresSupRequest(@JsonProperty("motif") String motif) {
 	}
 
@@ -74,9 +84,13 @@ public final class HeuresSupDtos {
 			@JsonProperty("workflow_mode") String workflowMode,
 			@JsonProperty("workflow_instance_id") UUID workflowInstanceId,
 			@JsonProperty("etape_courante_libelle") String etapeCouranteLibelle,
-			@JsonProperty("echeance_le") Instant echeanceLe
+			@JsonProperty("echeance_le") Instant echeanceLe,
+			// ---- Heures supplémentaires d'urgence (D-P40) ----
+			@JsonProperty("est_urgence") boolean estUrgence,
+			@JsonProperty("plage_debut_ts") Instant plageDebutTs,
+			@JsonProperty("plage_fin_ts") Instant plageFinTs
 	) {
-		/** Forme historique (avant W6) : les champs workflow restent nuls. */
+		/** Forme historique (avant W6) : les champs workflow et urgence restent par défaut. */
 		public DemandeHeuresSupResponse(UUID id, String reference, String numero, StatutHeuresSup statut, UUID siteId,
 				String siteLibelle, LocalDate dateDebut, LocalDate dateFin, List<LocalDate> jours,
 				int ouvertureAvantMinutes, int ouvertureApresMinutes, Instant debutPlageTs, String motif,
@@ -85,7 +99,22 @@ public final class HeuresSupDtos {
 				Instant creeLe) {
 			this(id, reference, numero, statut, siteId, siteLibelle, dateDebut, dateFin, jours, ouvertureAvantMinutes,
 					ouvertureApresMinutes, debutPlageTs, motif, demandeurNom, beneficiaires, creeeValidee, decidePar,
-					decideLe, motifRefus, annulePar, annuleLe, motifAnnulation, creeLe, null, null, null, null);
+					decideLe, motifRefus, annulePar, annuleLe, motifAnnulation, creeLe, null, null, null, null,
+					false, null, null);
+		}
+
+		/** Forme intermédiaire (avant D-P40) : les champs urgence restent par défaut. */
+		public DemandeHeuresSupResponse(UUID id, String reference, String numero, StatutHeuresSup statut, UUID siteId,
+				String siteLibelle, LocalDate dateDebut, LocalDate dateFin, List<LocalDate> jours,
+				int ouvertureAvantMinutes, int ouvertureApresMinutes, Instant debutPlageTs, String motif,
+				String demandeurNom, List<BeneficiaireResponse> beneficiaires, boolean creeeValidee, String decidePar,
+				Instant decideLe, String motifRefus, String annulePar, Instant annuleLe, String motifAnnulation,
+				Instant creeLe, String workflowMode, UUID workflowInstanceId, String etapeCouranteLibelle,
+				Instant echeanceLe) {
+			this(id, reference, numero, statut, siteId, siteLibelle, dateDebut, dateFin, jours, ouvertureAvantMinutes,
+					ouvertureApresMinutes, debutPlageTs, motif, demandeurNom, beneficiaires, creeeValidee, decidePar,
+					decideLe, motifRefus, annulePar, annuleLe, motifAnnulation, creeLe, workflowMode, workflowInstanceId,
+					etapeCouranteLibelle, echeanceLe, false, null, null);
 		}
 	}
 

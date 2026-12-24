@@ -39,6 +39,7 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
   _PointageStep _step = _PointageStep.scan;
   String? _qrToken;
   TypePointage? _type;
+  TypePointage? _dernierTypeValide;
   TypePointage? _suggestion;
   PointageResult? _result;
   bool _demandeEnvoyee = false;
@@ -46,6 +47,8 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
   bool _busy = false;
   bool _localisationDesactivee = false;
   bool _forcerGpsFrais = false;
+  String _statutSoumission = 'Enregistrement du pointage…';
+  final PrechauffageGps _prechauffageGps = PrechauffageGps();
 
   /// Fin du blocage après 3 échecs faciaux (D-P10), venue de `GET /moi`, du 3e rejet ou d'un 409.
   DateTime? _bloqueJusqua;
@@ -69,6 +72,7 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
 
   @override
   void dispose() {
+    _prechauffageGps.arreter();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -174,9 +178,8 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
       if (!mounted || lastValide == null) return;
       final last = TypePointage.tryParse(lastValide.type);
       setState(() {
-        _suggestion = last == TypePointage.entree
-            ? TypePointage.sortie
-            : TypePointage.entree;
+        _dernierTypeValide = last;
+        _suggestion = TypePointage.suggestionApres(last);
       });
     } catch (_) {
       // Suggestion UX only — ignore réseau / service absent.
@@ -251,7 +254,7 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
           iconColor: AppTheme.primary,
           title: 'Scanner le QR Code',
           subtitle:
-              'Scannez le code QR du site de pointage, puis confirmez entrée ou sortie.',
+              'Scannez le code QR du site de pointage, puis choisissez le type de pointage.',
           action: FilledButton.icon(
             onPressed: _busy ? null : () => _startQrScan(context),
             icon: const Icon(Icons.camera_alt_rounded),
@@ -261,13 +264,13 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
       case _PointageStep.type:
         return _buildTypeChoice();
       case _PointageStep.submitting:
-        return const Center(
+        return Center(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              CircularProgressIndicator(),
-              SizedBox(height: 16),
-              Text('Enregistrement du pointage…'),
+              const CircularProgressIndicator(),
+              const SizedBox(height: 16),
+              Text(_statutSoumission),
             ],
           ),
         );
@@ -354,21 +357,24 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
                 if (_suggestion != null) ...[
                   const SizedBox(height: 12),
                   Text(
-                    _suggestion == TypePointage.sortie
-                        ? 'Suggestion : SORTIE (dernier pointage = ENTREE)'
-                        : 'Suggestion : ENTREE (dernier pointage = SORTIE)',
+                    _dernierTypeValide == TypePointage.entree
+                        ? 'Suggestion : Sortie ou Début pause (dernier pointage : Entrée)'
+                        : _dernierTypeValide != null
+                            ? 'Suggestion : ${_suggestion!.libelle} (dernier pointage : ${_dernierTypeValide!.libelle})'
+                            : 'Suggestion : ${_suggestion!.libelle}',
                     style: Theme.of(context).textTheme.labelMedium?.copyWith(
                           color: AppTheme.primary,
                         ),
                     textAlign: TextAlign.center,
                   ),
                 ],
-                const SizedBox(height: 28),
+                const SizedBox(height: 24),
                 Row(
                   children: [
                     Expanded(
                       child: _TypeButton(
-                        label: 'Entrée',
+                        key: const Key('btn_type_entree'),
+                        label: TypePointage.entree.libelle,
                         icon: Icons.login_rounded,
                         selected: _type == TypePointage.entree,
                         suggested: _suggestion == TypePointage.entree,
@@ -378,7 +384,34 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
                     const SizedBox(width: 12),
                     Expanded(
                       child: _TypeButton(
-                        label: 'Sortie',
+                        key: const Key('btn_type_debut_pause'),
+                        label: TypePointage.debutPause.libelle,
+                        icon: Icons.pause_circle_outline_rounded,
+                        selected: _type == TypePointage.debutPause,
+                        suggested: _suggestion == TypePointage.debutPause,
+                        onTap: () => setState(() => _type = TypePointage.debutPause),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _TypeButton(
+                        key: const Key('btn_type_fin_pause'),
+                        label: TypePointage.finPause.libelle,
+                        icon: Icons.play_circle_outline_rounded,
+                        selected: _type == TypePointage.finPause,
+                        suggested: _suggestion == TypePointage.finPause,
+                        onTap: () => setState(() => _type = TypePointage.finPause),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _TypeButton(
+                        key: const Key('btn_type_sortie'),
+                        label: TypePointage.sortie.libelle,
                         icon: Icons.logout_rounded,
                         selected: _type == TypePointage.sortie,
                         suggested: _suggestion == TypePointage.sortie,
@@ -409,7 +442,9 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
                 TextButton(
                   onPressed: _busy
                       ? null
-                      : () => setState(() {
+                      : () {
+                          _prechauffageGps.arreter();
+                          setState(() {
                             _step = _PointageStep.scan;
                             _qrToken = null;
                             _type = null;
@@ -417,7 +452,8 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
                             _fenetre = null;
                             _fenetreErreur = null;
                             _fenetreEnChargement = false;
-                          }),
+                          });
+                        },
                   child: const Text('Rescanner'),
                 ),
               ],
@@ -451,9 +487,7 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
         ? null
         : DateFormat('dd/MM/yyyy HH:mm:ss').format(ts.toLocal());
 
-    final typeLabel = _type == TypePointage.entree
-        ? 'Type : Entrée'
-        : (_type == TypePointage.sortie ? 'Type : Sortie' : null);
+    final typeLabel = _type == null ? null : 'Type : ${_type!.libelle}';
 
     final blocage = result?.bloqueJusquA;
     final echecs = result?.echecsConsecutifs;
@@ -477,6 +511,8 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
             ),
             if (result?.distanceMetres != null)
               'Distance mesurée : ${formatDistancePointage(result!.distanceMetres!)}',
+            if (result?.accuracyMetres != null)
+              'Précision GPS : ±${result!.accuracyMetres!.toStringAsFixed(0)} m',
             if (echecFacial && echecs != null && blocage == null) 'Échec facial $echecs sur 3.',
             if (blocage != null) 'Pointage bloqué après 3 échecs faciaux.',
           ].join('\n');
@@ -552,6 +588,7 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
   }
 
   void _reset() {
+    _prechauffageGps.arreter();
     setState(() {
       _step = _PointageStep.scan;
       _qrToken = null;
@@ -628,6 +665,7 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
       _step = _PointageStep.type;
       _type = _suggestion;
     });
+    _prechauffageGps.demarrer();
     _chargerFenetre(result);
   }
 
@@ -664,11 +702,16 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
     setState(() {
       _busy = true;
       _error = null;
+      _statutSoumission = 'Stabilisation de la position GPS…';
       _step = _PointageStep.submitting;
     });
 
-    final gps = await PresenceGps.obtain(fresh: _forcerGpsFrais);
+    final gps = await PresenceGps.capturerPositionStabilisee(
+      prechauffage: _prechauffageGps,
+      forcerFrais: _forcerGpsFrais,
+    );
     if (!mounted) return;
+    setState(() => _statutSoumission = 'Enregistrement du pointage…');
     // D-P38 : pour une borne écran dynamique (QR 30 s) en intérieur, si la localisation est activée
     // mais le signal GPS est bloqué, on laisse le serveur trancher (le QR dynamique prouve la présence).
     final borneSansSignalAutorisee = gps.position == null &&
@@ -798,6 +841,7 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
 
 class _TypeButton extends StatelessWidget {
   const _TypeButton({
+    super.key,
     required this.label,
     required this.icon,
     required this.selected,

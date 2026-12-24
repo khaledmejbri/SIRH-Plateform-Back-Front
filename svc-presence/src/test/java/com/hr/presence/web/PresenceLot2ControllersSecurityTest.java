@@ -68,6 +68,8 @@ class PresenceLot2ControllersSecurityTest {
 	@MockitoBean
 	private HeuresSupCreationService creationService;
 	@MockitoBean
+	private com.hr.presence.service.HeuresSupUrgenceService urgenceService;
+	@MockitoBean
 	private HeuresSupCsvService csvService;
 	@MockitoBean(name = "presenceAccess")
 	private com.hr.presence.security.PresenceAccessService presenceAccess;

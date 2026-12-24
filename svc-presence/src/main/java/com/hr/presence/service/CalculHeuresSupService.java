@@ -93,37 +93,70 @@ public class CalculHeuresSupService {
 	public record Paire(PresencePointage entree, PresencePointage sortie) {
 	}
 
-	/** Résultat de l'appariement : paires dans l'ordre chronologique, pointages orphelins (ENTREE ou SORTIE) à part. */
-	public record Appariement(List<Paire> paires, List<PresencePointage> orphelins) {
+	/** Résultat de l'appariement : paires de travail, pointages orphelins, et paires de pause (D-P39). */
+	public record Appariement(List<Paire> paires, List<PresencePointage> orphelins, List<Paire> pauses) {
+		public Appariement(List<Paire> paires, List<PresencePointage> orphelins) {
+			this(paires, orphelins, List.of());
+		}
 	}
 
 	/**
-	 * Appariement D-P14.a, partagé avec la vue « Temps de travail » (D-P17.c) : chaque ENTREE est appariée à la SORTIE
-	 * suivante, une nouvelle ENTREE rend la précédente orpheline, une SORTIE sans ENTREE est orpheline.
+	 * Appariement D-P14.a + pauses D-P39, partagé avec la vue « Temps de travail » (D-P17.c) : chaque ENTREE est
+	 * appariée à la SORTIE suivante, une nouvelle ENTREE rend la précédente orpheline, une SORTIE sans ENTREE est
+	 * orpheline. Les paires DEBUT_PAUSE / FIN_PAUSE sont suivies séparément sans fermer l'ENTREE en cours ; toute
+	 * pause non refermée avant une ENTREE, une SORTIE ou en fin de journée devient orpheline.
 	 *
 	 * @param pointages pointages acceptés triés par heure serveur
 	 */
 	public static Appariement apparier(List<PresencePointage> pointages) {
 		List<Paire> paires = new ArrayList<>();
+		List<Paire> pauses = new ArrayList<>();
 		List<PresencePointage> orphelins = new ArrayList<>();
 		PresencePointage entreeEnCours = null;
+		PresencePointage pauseEnCours = null;
 		for (PresencePointage p : pointages) {
 			if (p.getType() == PointageType.ENTREE) {
+				if (pauseEnCours != null) {
+					orphelins.add(pauseEnCours);
+					pauseEnCours = null;
+				}
 				if (entreeEnCours != null) {
 					orphelins.add(entreeEnCours);
 				}
 				entreeEnCours = p;
-			} else if (entreeEnCours == null) {
-				orphelins.add(p);
+			} else if (p.getType() == PointageType.DEBUT_PAUSE) {
+				if (pauseEnCours != null) {
+					orphelins.add(pauseEnCours);
+				}
+				pauseEnCours = p;
+			} else if (p.getType() == PointageType.FIN_PAUSE) {
+				if (pauseEnCours == null) {
+					orphelins.add(p);
+				} else {
+					pauses.add(new Paire(pauseEnCours, p));
+					pauseEnCours = null;
+				}
 			} else {
-				paires.add(new Paire(entreeEnCours, p));
-				entreeEnCours = null;
+				// SORTIE
+				if (pauseEnCours != null) {
+					orphelins.add(pauseEnCours);
+					pauseEnCours = null;
+				}
+				if (entreeEnCours == null) {
+					orphelins.add(p);
+				} else {
+					paires.add(new Paire(entreeEnCours, p));
+					entreeEnCours = null;
+				}
 			}
+		}
+		if (pauseEnCours != null) {
+			orphelins.add(pauseEnCours);
 		}
 		if (entreeEnCours != null) {
 			orphelins.add(entreeEnCours);
 		}
-		return new Appariement(paires, orphelins);
+		return new Appariement(paires, orphelins, pauses);
 	}
 
 	/**
@@ -146,7 +179,9 @@ public class CalculHeuresSupService {
 		}
 		Instant derniereSortie = null;
 		for (Paire paire : appariement.paires()) {
-			secondes += secondesComptees(paire.entree(), paire.sortie(), ouvertureAvantMinutes, ouvertureApresMinutes);
+			long brutes = secondesComptees(paire.entree(), paire.sortie(), ouvertureAvantMinutes, ouvertureApresMinutes);
+			long pauseDeduites = secondesPausesComptees(paire, appariement.pauses(), ouvertureAvantMinutes, ouvertureApresMinutes);
+			secondes += Math.max(0L, brutes - pauseDeduites);
 			derniereSortie = paire.sortie().getServerTs();
 		}
 		long minutes = secondes / 60;
@@ -175,6 +210,32 @@ public class CalculHeuresSupService {
 		Instant debut = debutA.isAfter(debutB) ? debutA : debutB;
 		Instant fin = finA.isBefore(finB) ? finA : finB;
 		return fin.isAfter(debut) ? Duration.between(debut, fin).getSeconds() : 0;
+	}
+
+	/** Secondes de pause (DEBUT_PAUSE -> FIN_PAUSE) comprises dans une paire de travail et dans les plages HS. */
+	private static long secondesPausesComptees(Paire travail, List<Paire> pauses, int avant, int apres) {
+		Instant debut = travail.entree().getHoraireDebutTs();
+		Instant fin = travail.entree().getHoraireFinTs();
+		if (debut == null || fin == null || pauses.isEmpty()) {
+			return 0;
+		}
+		long total = 0;
+		Instant tEntree = travail.entree().getServerTs();
+		Instant tSortie = travail.sortie().getServerTs();
+		for (Paire pause : pauses) {
+			Instant pDebut = pause.entree().getServerTs().isAfter(tEntree) ? pause.entree().getServerTs() : tEntree;
+			Instant pFin = pause.sortie().getServerTs().isBefore(tSortie) ? pause.sortie().getServerTs() : tSortie;
+			if (!pFin.isAfter(pDebut)) {
+				continue;
+			}
+			if (avant > 0) {
+				total += intersection(pDebut, pFin, debut.minus(avant, ChronoUnit.MINUTES), debut);
+			}
+			if (apres > 0) {
+				total += intersection(pDebut, pFin, fin, fin.plus(apres, ChronoUnit.MINUTES));
+			}
+		}
+		return total;
 	}
 
 	public static EtatJourHeuresSup etat(boolean orphelin, Instant maintenant, Instant fermetureFenetre) {

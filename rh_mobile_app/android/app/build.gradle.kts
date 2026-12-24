@@ -91,4 +91,6 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
+    // FusedLocationProviderClient (GNSS + Wi-Fi + capteurs + filtre de Kalman) — meilleure stabilité GPS en intérieur/extérieur.
+    implementation("com.google.android.gms:play-services-location:21.3.0")
 }

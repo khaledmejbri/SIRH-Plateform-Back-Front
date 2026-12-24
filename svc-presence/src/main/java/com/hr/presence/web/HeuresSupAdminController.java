@@ -3,6 +3,7 @@ package com.hr.presence.web;
 import com.hr.presence.domain.StatutHeuresSup;
 import com.hr.presence.dto.HeuresSupDtos.AnnulationHeuresSupRequest;
 import com.hr.presence.dto.HeuresSupDtos.CreationHeuresSupRequest;
+import com.hr.presence.dto.HeuresSupDtos.CreationUrgenceHeuresSupRequest;
 import com.hr.presence.dto.HeuresSupDtos.DemandeHeuresSupResponse;
 import com.hr.presence.dto.HeuresSupDtos.HeuresComptees;
 import com.hr.presence.dto.HeuresSupDtos.RefusHeuresSupRequest;
@@ -10,7 +11,9 @@ import com.hr.presence.dto.PageResponse;
 import com.hr.presence.service.HeuresSupCreationService;
 import com.hr.presence.service.HeuresSupCsvService;
 import com.hr.presence.service.HeuresSupService;
+import com.hr.presence.service.HeuresSupUrgenceService;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -39,12 +42,20 @@ public class HeuresSupAdminController {
 	private final HeuresSupService service;
 	private final HeuresSupCreationService creationService;
 	private final HeuresSupCsvService csvService;
+	private final HeuresSupUrgenceService urgenceService;
 
 	public HeuresSupAdminController(HeuresSupService service, HeuresSupCreationService creationService,
 									HeuresSupCsvService csvService) {
+		this(service, creationService, csvService, null);
+	}
+
+	@Autowired
+	public HeuresSupAdminController(HeuresSupService service, HeuresSupCreationService creationService,
+									HeuresSupCsvService csvService, HeuresSupUrgenceService urgenceService) {
 		this.service = service;
 		this.creationService = creationService;
 		this.csvService = csvService;
+		this.urgenceService = urgenceService;
 	}
 
 	@GetMapping("/demandes")
@@ -85,6 +96,13 @@ public class HeuresSupAdminController {
 	@PreAuthorize(PresenceSecurityExpressions.BACKOFFICE_ECRITURE)
 	public ResponseEntity<DemandeHeuresSupResponse> creer(@Valid @RequestBody CreationHeuresSupRequest request) {
 		return ResponseEntity.status(HttpStatus.CREATED).body(creationService.creerDirecte(request));
+	}
+
+	/** D-P40 : ouverture d'heures supplémentaires d'urgence par RH / ADMIN (auto-ouverture interdite). */
+	@PostMapping("/urgences")
+	@PreAuthorize(PresenceSecurityExpressions.BACKOFFICE_ECRITURE)
+	public ResponseEntity<DemandeHeuresSupResponse> creerUrgence(@Valid @RequestBody CreationUrgenceHeuresSupRequest request) {
+		return ResponseEntity.status(HttpStatus.CREATED).body(urgenceService.creerUrgenceAdmin(request));
 	}
 
 	@PostMapping("/demandes/{id}/valider")

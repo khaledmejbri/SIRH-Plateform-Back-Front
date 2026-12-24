@@ -9,6 +9,7 @@ import '../data/heures_sup_models.dart';
 import '../data/heures_sup_repository.dart';
 import '../providers/heures_sup_providers.dart';
 import 'heures_sup_widgets.dart';
+import 'urgence_hs_sheet.dart';
 
 /// « Mes demandes » du RO / chef de département : statuts, annulation si EN_ATTENTE,
 /// heures comptées de ses bénéficiaires (décision 4).
@@ -70,7 +71,21 @@ class _MesDemandesHeuresSupScreenState extends ConsumerState<MesDemandesHeuresSu
 
     return Scaffold(
       backgroundColor: AppTheme.background,
-      appBar: AppBar(backgroundColor: AppTheme.surface, title: const Text('Demandes d’heures sup')),
+      appBar: AppBar(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Demandes d’heures sup'),
+        actions: [
+          TextButton.icon(
+            key: const Key('btn_ouvrir_urgence_hs'),
+            onPressed: () async {
+              final ok = await ouvrirFeuilleUrgenceHs(context);
+              if (ok == true && mounted) _rafraichir();
+            },
+            icon: const Icon(Icons.flash_on_rounded, size: 18, color: AppTheme.warning),
+            label: const Text('Urgence HS'),
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () async {
           await context.push('/heures-sup/nouveau');

@@ -318,4 +318,103 @@ class FenetreHoraireServiceTest {
 
 		assertThatCode(() -> FenetreHoraireService.verifierSemaineSansChevauchement(jours, 90, 90)).doesNotThrowAnyException();
 	}
+
+	// --- Pauses (D-P39), Urgence (D-P40), Gardien de nuit (D-P41) ---
+
+	@Test
+	void gardienDeNuit22h06h_surSite08h17h_entree22h05Ok_sortie06h02JPlus1RattacheeAJ_collegueRefuse() {
+		horaires(LocalTime.of(8, 0), LocalTime.of(17, 0), DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY);
+		UUID gardienFiche = UUID.randomUUID();
+		UUID gardienCompte = UUID.randomUUID();
+		UUID collegueNormal = UUID.randomUUID();
+
+		com.hr.presence.repository.PresenceHoraireCollaborateurRepository hcRepo =
+				org.mockito.Mockito.mock(com.hr.presence.repository.PresenceHoraireCollaborateurRepository.class);
+		com.hr.presence.client.ReferentielClient refClient =
+				org.mockito.Mockito.mock(com.hr.presence.client.ReferentielClient.class);
+
+		com.hr.presence.entity.PresenceHoraireCollaborateur hc = new com.hr.presence.entity.PresenceHoraireCollaborateur();
+		hc.setCollaborateurId(gardienFiche);
+		hc.setJourSemaine(DayOfWeek.TUESDAY.getValue());
+		hc.setHeureDebut(LocalTime.of(22, 0));
+		hc.setHeureFin(LocalTime.of(6, 0));
+		hc.setToleranceAvantMinutes(30);
+		hc.setToleranceApresMinutes(30);
+		hc.setDateDebut(LocalDate.of(2026, 11, 1));
+		hc.setActif(true);
+
+		when(refClient.affectations(List.of(gardienCompte))).thenReturn(List.of(
+				new com.hr.presence.client.ReferentielClient.Affectation(gardienFiche, gardienCompte, "G1", "Gardien",
+						null, null, null)));
+		when(hcRepo.findActifsPourCollaborateursEtPeriode(
+				org.mockito.ArgumentMatchers.argThat(ids -> ids != null && ids.contains(gardienFiche)), any(), any()))
+				.thenReturn(List.of(hc));
+		when(hcRepo.findActifsPourCollaborateursEtPeriode(
+				org.mockito.ArgumentMatchers.argThat(ids -> ids != null && ids.contains(collegueNormal)), any(), any()))
+				.thenReturn(List.of());
+
+		FenetreHoraireService s = new FenetreHoraireService(horaireRepository, jourRepository, demandeRepository,
+				hcRepo, refClient);
+
+		// Entrée gardien mardi 22:05 via compteId -> OK rattachée à mardi
+		assertThat(s.evaluer(site, gardienCompte.toString(), a(MARDI, 22, 5), PointageType.ENTREE))
+				.isInstanceOfSatisfying(DansFenetre.class, d -> {
+					assertThat(d.journee()).isEqualTo(MARDI);
+					assertThat(d.horaireDebut()).isEqualTo(a(MARDI, 22, 0));
+					assertThat(d.horaireFin()).isEqualTo(a(MERCREDI, 6, 0));
+				});
+		// Sortie gardien mercredi 06:02 -> OK rattachée à mardi (J)
+		assertThat(s.evaluer(site, gardienCompte.toString(), a(MERCREDI, 6, 2), PointageType.SORTIE))
+				.isInstanceOfSatisfying(DansFenetre.class, d -> assertThat(d.journee()).isEqualTo(MARDI));
+		// Collègue normal à 22:05 -> refusé (horaire site 08:00-17:00)
+		assertThat(s.evaluer(site, collegueNormal.toString(), a(MARDI, 22, 5), PointageType.ENTREE))
+				.isInstanceOf(HorsFenetre.class);
+	}
+
+	@Test
+	void fenetresQuiSeTouchent_debutEtFinPauseRattachesALaJourneeEnCours() {
+		site.setToleranceAvantMinutes(0);
+		site.setToleranceApresMinutes(0);
+		List<PresenceHoraireSite> lignes = new ArrayList<>();
+		for (DayOfWeek jour : List.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY)) {
+			PresenceHoraireSite l = new PresenceHoraireSite();
+			l.setSiteId(site.getId());
+			l.setJourSemaine(jour.getValue());
+			l.setHeureDebut(jour == DayOfWeek.MONDAY ? LocalTime.of(22, 0) : LocalTime.of(6, 0));
+			l.setHeureFin(jour == DayOfWeek.MONDAY ? LocalTime.of(6, 0) : LocalTime.of(14, 0));
+			lignes.add(l);
+		}
+		when(horaireRepository.findBySiteIdOrderByJourSemaine(site.getId())).thenReturn(lignes);
+		Instant instantCommun = a(MARDI, 6, 0);
+
+		assertThat(evaluer(instantCommun, PointageType.DEBUT_PAUSE))
+				.isInstanceOfSatisfying(DansFenetre.class, d -> assertThat(d.journee()).isEqualTo(LocalDate.of(2026, 11, 2)));
+		assertThat(evaluer(instantCommun, PointageType.FIN_PAUSE))
+				.isInstanceOfSatisfying(DansFenetre.class, d -> assertThat(d.journee()).isEqualTo(LocalDate.of(2026, 11, 2)));
+	}
+
+	@Test
+	void siteSansHoraire_avecUrgenceValidee_retourneDansFenetre() {
+		when(horaireRepository.findBySiteIdOrderByJourSemaine(site.getId())).thenReturn(List.of());
+		PresenceHeuresSupDemande d = new PresenceHeuresSupDemande();
+		d.setId(UUID.randomUUID());
+		d.setStatut(StatutHeuresSup.VALIDEE);
+		d.setEstUrgence(true);
+		d.setDateDebut(MARDI);
+		d.setPlageDebutTs(a(MARDI, 19, 0));
+		d.setPlageFinTs(a(MARDI, 22, 0));
+		PresenceHeuresSupJour j = new PresenceHeuresSupJour();
+		j.setDemandeId(d.getId());
+		j.setSiteId(site.getId());
+		j.setJournee(MARDI);
+		j.setCollaborateurId(COLLABORATEUR);
+		when(jourRepository.findPourPointeur(eq(site.getId()), anyCollection(), eq(COLLABORATEUR))).thenReturn(List.of(j));
+		when(demandeRepository.findAllById(anyCollection())).thenReturn(List.of(d));
+
+		assertThat(evaluer(a(MARDI, 20, 0), PointageType.ENTREE))
+				.isInstanceOfSatisfying(DansFenetre.class, df -> {
+					assertThat(df.horaireDebut()).isEqualTo(a(MARDI, 19, 0));
+					assertThat(df.horaireFin()).isEqualTo(a(MARDI, 22, 0));
+				});
+	}
 }

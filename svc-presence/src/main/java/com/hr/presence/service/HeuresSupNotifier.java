@@ -64,6 +64,18 @@ public class HeuresSupNotifier {
 				nomDemandeur(d) + " demande des heures supplémentaires (" + resume + ") : " + d.getMotif(), objet);
 	}
 
+	/** D-P40 : heures supplémentaires d'urgence ouvertes immédiatement : RH et bénéficiaires. */
+	public void urgenceOuverte(PresenceHeuresSupDemande d, String resume, List<PresenceHeuresSupBeneficiaire> beneficiaires) {
+		ObjetNotification objet = objet(d, "HEURES_SUP_URGENCE_OUVERTE");
+		String sujet = "Heures supplémentaires d'urgence ouvertes — " + d.getReference();
+		eventPublisher.notifier(PresenceEventPublisher.DESTINATAIRE_RH, sujet,
+				nomDemandeur(d) + " a ouvert une plage d'heures supplémentaires d'urgence (" + resume + ") : "
+						+ d.getMotif(), objet);
+		notifierBeneficiaires(beneficiaires, sujet,
+				"Une plage d'heures supplémentaires d'urgence vous est ouverte (" + resume + ").",
+				objet(d, "HEURES_SUP_URGENCE_OUVERTE"));
+	}
+
 	/** Demande validée : demandeur et bénéficiaires. */
 	public void validee(PresenceHeuresSupDemande d, String resume, List<PresenceHeuresSupBeneficiaire> beneficiaires) {
 		ObjetNotification objet = objet(d, "HEURES_SUP_VALIDEE");

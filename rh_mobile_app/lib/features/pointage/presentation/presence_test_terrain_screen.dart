@@ -32,16 +32,21 @@ class _PresenceTestTerrainScreenState
   String? _erreur;
   bool _enCours = false;
   Timer? _timer;
+  StreamSubscription<GpsFix>? _streamSub;
 
   @override
   void dispose() {
     _timer?.cancel();
+    _streamSub?.cancel();
     super.dispose();
   }
 
   void _basculer() {
     if (_enCours) {
       _timer?.cancel();
+      _timer = null;
+      _streamSub?.cancel();
+      _streamSub = null;
       setState(() => _enCours = false);
       return;
     }
@@ -49,8 +54,42 @@ class _PresenceTestTerrainScreenState
       _enCours = true;
       _erreur = null;
     });
-    _mesurer();
-    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _mesurer());
+    _demarrerFluxContinu();
+  }
+
+  Future<void> _demarrerFluxContinu() async {
+    final premier = await PresenceGps.obtain(fresh: true);
+    if (!mounted || !_enCours) return;
+    setState(() {
+      _mesure = premier.position ?? _mesure;
+      _erreur = premier.position == null ? premier.error : null;
+    });
+    if (premier.locationDisabled) {
+      setState(() => _enCours = false);
+      return;
+    }
+    if (!await PresenceGps.fluxSupporte()) {
+      if (!mounted || !_enCours) return;
+      _timer?.cancel();
+      _timer = Timer.periodic(const Duration(seconds: 3), (_) => _mesurer());
+      return;
+    }
+    if (!mounted || !_enCours) return;
+    _streamSub?.cancel();
+    _streamSub = PresenceGps.fluxMesures().listen(
+      (fix) {
+        if (!mounted || !_enCours) return;
+        setState(() {
+          _mesure = fix;
+          _erreur = null;
+        });
+      },
+      onError: (_) {
+        if (!mounted || !_enCours) return;
+        _timer?.cancel();
+        _timer = Timer.periodic(const Duration(seconds: 3), (_) => _mesurer());
+      },
+    );
   }
 
   Future<void> _mesurer() async {
@@ -164,6 +203,7 @@ class _Resultat extends StatelessWidget {
       precisionMetres: m.accuracyMeters,
       rayonMetres: site.rayonMetres,
       positionSimulee: m.isMock,
+      interieur: site.interieur,
     );
     final (libelle, fond, texte, icone) = switch (verdict) {
       VerdictTerrain.dansLaZone => ('Pointage accepté ici', AppTheme.successSurface, AppTheme.success, Icons.check_circle_rounded),
