@@ -35,6 +35,28 @@ public final class SocieteParametresDtos {
 			@JsonProperty("modifie_le") Instant modifieLe,
 			@JsonProperty("modifie_par_nom") String modifieParNom
 	) {
+		public SocieteParametresResponse(
+				UUID id,
+				UUID societeId,
+				List<String> joursTravailles,
+				int dureeHebdoMinutes,
+				Map<String, Integer> dureeJourMinutes,
+				String heureDebutJournee,
+				String heureFinJournee,
+				BaseDecompteConge baseDecompteConge,
+				BigDecimal joursAcquisParMois,
+				int dureeMaxSortieMinutes,
+				boolean delegationAutoConges,
+				boolean publicationQuatreYeux,
+				Long version,
+				Instant modifieLe,
+				String modifieParNom
+		) {
+			this(id, societeId, joursTravailles, dureeHebdoMinutes, dureeJourMinutes,
+					heureDebutJournee, heureFinJournee, baseDecompteConge, joursAcquisParMois,
+					dureeMaxSortieMinutes, delegationAutoConges, publicationQuatreYeux,
+					false, BigDecimal.ZERO, version, modifieLe, modifieParNom);
+		}
 	}
 
 	public record SocieteParametresUpdateRequest(
@@ -44,14 +66,31 @@ public final class SocieteParametresDtos {
 			@NotNull @JsonProperty("heure_debut_journee") String heureDebutJournee,
 			@NotNull @JsonProperty("heure_fin_journee") String heureFinJournee,
 			@NotNull @JsonProperty("base_decompte_conge") BaseDecompteConge baseDecompteConge,
-			@JsonProperty("jours_acquis_par_mois") BigDecimal joursAcquisParMois,
+			@NotNull @JsonProperty("jours_acquis_par_mois") BigDecimal joursAcquisParMois,
 			@NotNull @JsonProperty("duree_max_sortie_minutes") Integer dureeMaxSortieMinutes,
 			@NotNull @JsonProperty("delegation_auto_conges") Boolean delegationAutoConges,
 			@NotNull @JsonProperty("publication_quatre_yeux") Boolean publicationQuatreYeux,
-			@JsonProperty("solde_negatif_autorise") Boolean soldeNegatifAutorise,
-			@JsonProperty("solde_min_autorise") BigDecimal soldeMinAutorise,
+			@NotNull @JsonProperty("solde_negatif_autorise") Boolean soldeNegatifAutorise,
+			@NotNull @JsonProperty("solde_min_autorise") BigDecimal soldeMinAutorise,
 			@NotNull @JsonProperty("version") Long version
 	) {
+		public SocieteParametresUpdateRequest(
+				List<String> joursTravailles,
+				Integer dureeHebdoMinutes,
+				Map<String, Integer> dureeJourMinutes,
+				String heureDebutJournee,
+				String heureFinJournee,
+				BaseDecompteConge baseDecompteConge,
+				BigDecimal joursAcquisParMois,
+				Integer dureeMaxSortieMinutes,
+				Boolean delegationAutoConges,
+				Boolean publicationQuatreYeux,
+				Long version
+		) {
+			this(joursTravailles, dureeHebdoMinutes, dureeJourMinutes, heureDebutJournee, heureFinJournee,
+					baseDecompteConge, joursAcquisParMois, dureeMaxSortieMinutes,
+					delegationAutoConges, publicationQuatreYeux, false, BigDecimal.ZERO, version);
+		}
 	}
 
 	public record SocieteParametresJournalItem(
