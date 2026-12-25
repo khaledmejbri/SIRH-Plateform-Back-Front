@@ -259,6 +259,8 @@ class PresenceSite {
 
   /// `EXTERIEUR` (défaut) ou `INTERIEUR` — D-P01.
   final String typeLieu;
+  /// `PAPIER` (défaut) ou `ECRAN` (borne dynamique 30 s) — D-P38 / D-P42.
+  final String modeQr;
   final double? precisionAncrageMetres;
   final DateTime? emplacementUpdatedAt;
 
@@ -271,6 +273,7 @@ class PresenceSite {
     this.rayonMetres = 50,
     this.actif = true,
     this.typeLieu = 'EXTERIEUR',
+    this.modeQr = 'PAPIER',
     this.precisionAncrageMetres,
     this.emplacementUpdatedAt,
   });
@@ -278,6 +281,8 @@ class PresenceSite {
   bool get hasEmplacement => latitude != null && longitude != null;
 
   bool get interieur => typeLieu == 'INTERIEUR';
+
+  bool get estBorneEcran => modeQr.toUpperCase() == 'ECRAN';
 
   String get typeLieuLibelle => interieur ? 'Intérieur' : 'Extérieur';
 
@@ -297,6 +302,7 @@ class PresenceSite {
       rayonMetres: _parseInt(json['rayonMetres'] ?? json['rayon_metres']) ?? 50,
       actif: json['actif'] as bool? ?? true,
       typeLieu: (json['type_lieu'] ?? json['typeLieu'] ?? 'EXTERIEUR').toString(),
+      modeQr: (json['mode_qr'] ?? json['modeQr'] ?? 'PAPIER').toString(),
       precisionAncrageMetres: _parseDouble(
         json['precision_ancrage_metres'] ?? json['precisionAncrageMetres'],
       ),

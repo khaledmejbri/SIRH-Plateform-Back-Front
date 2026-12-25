@@ -93,6 +93,56 @@ function Modal({
   );
 }
 
+export function AideZoneGps({
+  typeLieu,
+  rayon,
+}: {
+  typeLieu: TypeLieu;
+  rayon: string;
+}) {
+  if (typeLieu === 'INTERIEUR') {
+    return (
+      <p className="muted small">
+        En intérieur, une précision GPS jusqu’à 100 m est tolérée et l’incertitude GPS (jusqu’à 35 m) est
+        automatiquement compensée côté serveur. Pour une fiabilité maximale sans aléa GPS, utilisez le mode Borne écran
+        (QR renouvelé toutes les 30 s).
+      </p>
+    );
+  }
+  const rayonNum = Number(rayon);
+  const rayonFaible = rayon !== '' && rayonNum > 0 && rayonNum < 20;
+  return (
+    <>
+      <p className="muted small">
+        En extérieur, le GPS doit être précis à au moins {rayon || '—'} m et l’incertitude GPS (jusqu’à 15 m max) est
+        compensée côté serveur. Validez le rayon sur place avec l’écran « Test terrain » de RH Connect.
+      </p>
+      {rayonFaible ? (
+        <div className="alert alert--warning" role="status">
+          Un rayon inférieur à 20 m peut provoquer des refus près des bâtiments (précision GPS smartphone : 5 à 15 m).
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+export function QualiteAncrageBadge({
+  precisionAncrageMetres,
+}: {
+  precisionAncrageMetres: number | null | undefined;
+}) {
+  if (precisionAncrageMetres == null) {
+    return <span className="badge badge--warning">Précision inconnue</span>;
+  }
+  if (precisionAncrageMetres <= 10) {
+    return <span className="badge badge--success">Ancrage précis</span>;
+  }
+  if (precisionAncrageMetres <= 25) {
+    return <span className="badge badge--default">Ancrage correct</span>;
+  }
+  return <span className="badge badge--warning">Ancrage imprécis (à reposer)</span>;
+}
+
 function QrExpiryBadge({ site }: { site: PresenceSite }) {
   if (!site.hasQrActif && !site.validUntil) return <span className="muted small">Aucun</span>;
   if (site.validUntil && (isQrExpired(site.validUntil) || site.qrStatut === 'EXPIRE')) {
@@ -951,10 +1001,7 @@ export default function PointageSitesPage() {
                         Enregistrer la zone
                       </button>
                     </div>
-                    <p className="muted small">
-                      Un collaborateur est accepté s’il est à moins de {editRayon || '—'} m du QR et si son GPS est
-                      au moins aussi précis. Validez le rayon sur place avec l’écran « Test terrain » de RH Connect.
-                    </p>
+                    <AideZoneGps typeLieu={editTypeLieu} rayon={editRayon} />
                   </form>
                 ) : null}
                 {!lectureSeule ? (
@@ -979,6 +1026,7 @@ export default function PointageSitesPage() {
                       {formatNombre(detail.latitude, 6)}, {formatNombre(detail.longitude, 6)}
                     </p>
                     <p className="small">
+                      <QualiteAncrageBadge precisionAncrageMetres={detail.precisionAncrageMetres} />{' '}
                       {detail.precisionAncrageMetres != null
                         ? `Précision de l’enregistrement : ±${formatNombre(detail.precisionAncrageMetres, 1)} m` +
                           (detail.nbMesuresAncrage ? ` (${detail.nbMesuresAncrage} mesures)` : '')

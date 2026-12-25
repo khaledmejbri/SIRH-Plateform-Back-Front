@@ -356,4 +356,111 @@ void main() {
     expect(sw.elapsedMilliseconds, lessThan(1500));
     expect(GpsCalcul.distanceMetres(36.80651, 10.181505, res.position!.latitude, res.position!.longitude), lessThan(3.0));
   });
+
+  test('capturerPositionStabilisee prolonge en phase 2 et appelle onStatut si précision > cible', () async {
+    mockLocationGranted();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'isLocationEnabled') return true;
+      if (call.method == 'supportsLocationStream') return true;
+      return null;
+    });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(streamChannel, (call) async => null);
+
+    final statuts = <String>[];
+    final future = PresenceGps.capturerPositionStabilisee(
+      fenetreStabilisation: const Duration(milliseconds: 60),
+      fenetreAffinement: const Duration(milliseconds: 220),
+      timeout: const Duration(milliseconds: 500),
+      precisionCibleMetres: 15.0,
+      onStatut: statuts.add,
+    );
+
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    // Fix imprécis (30 m > 15 m) : déclenche la phase 2 à 60 ms.
+    emitStreamEvent({
+      'latitude': 36.80650,
+      'longitude': 10.18150,
+      'accuracyMeters': 30.0,
+      'isMock': false,
+      'timestampMs': 1000,
+      'provider': 'fused',
+    });
+
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    // Fix précis en phase 2 -> termine avec la meilleure précision.
+    emitStreamEvent({
+      'latitude': 36.80651,
+      'longitude': 10.18150,
+      'accuracyMeters': 8.0,
+      'isMock': false,
+      'timestampMs': 2000,
+      'provider': 'gps',
+      'isGnss': true,
+    });
+
+    final res = await future;
+    expect(statuts, contains('Affinement du signal GPS…'));
+    expect(res.position, isNotNull);
+    expect(res.position!.isGnss, isTrue);
+    expect(res.position!.accuracyMeters, lessThan(12.0));
+  });
+
+  test('echantillonner ignore le warm-up quand >= 3 mesures suivent et préserve isMock', () async {
+    mockLocationGranted();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'isLocationEnabled') return true;
+      if (call.method == 'supportsLocationStream') return true;
+      return null;
+    });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(streamChannel, (call) async => null);
+
+    final future = PresenceGps.echantillonner(
+      duree: const Duration(milliseconds: 220),
+      warmup: const Duration(milliseconds: 60),
+      intervalleMin: Duration.zero,
+      maxMesures: 5,
+    );
+
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    // Warm-up : un fix normal (doit être écarté) et un fix mock (doit être préservé !).
+    emitStreamEvent({
+      'latitude': 36.80690,
+      'longitude': 10.18190,
+      'accuracyMeters': 40.0,
+      'isMock': false,
+      'timestampMs': 100,
+      'provider': 'network',
+    });
+    emitStreamEvent({
+      'latitude': 36.80691,
+      'longitude': 10.18191,
+      'accuracyMeters': 10.0,
+      'isMock': true,
+      'timestampMs': 150,
+      'provider': 'gps',
+    });
+
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    for (var i = 0; i < 3; i++) {
+      emitStreamEvent({
+        'latitude': 36.80650 + i * 0.00001,
+        'longitude': 10.18150,
+        'accuracyMeters': 7.0,
+        'isMock': false,
+        'timestampMs': 1000 + i * 1000,
+        'provider': 'gps',
+        'isGnss': true,
+      });
+    }
+
+    final res = await future;
+    expect(res.error, isNull);
+    expect(res.mesures.any((m) => m.isMock), isTrue);
+    expect(res.mesures.any((m) => m.provider == 'network'), isFalse);
+    expect(res.mesures.where((m) => !m.isMock), hasLength(3));
+  });
 }

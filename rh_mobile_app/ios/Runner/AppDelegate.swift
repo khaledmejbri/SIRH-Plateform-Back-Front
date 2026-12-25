@@ -7,9 +7,10 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate, CLLocationManagerDelegate, FlutterStreamHandler {
   private let locationManager = CLLocationManager()
 
-  // Requête ponctuelle (`getCurrentPosition`) avec fenêtre de convergence (3,5 s).
+  // Requête ponctuelle (`getCurrentPosition`) avec grâce adaptative (3,5 s -> 6,5 s, timeout 12 s).
   private var pendingResult: FlutterResult?
   private var graceWork: DispatchWorkItem?
+  private var extendedGraceWork: DispatchWorkItem?
   private var timeoutWork: DispatchWorkItem?
   private var freshRequested = false
   private var requestStartTime: Date?
@@ -29,7 +30,9 @@ import UIKit
     let launched = super.application(application, didFinishLaunchingWithOptions: launchOptions)
 
     locationManager.delegate = self
-    locationManager.desiredAccuracy = kCLLocationAccuracyBest
+    locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+    locationManager.activityType = .other
+    locationManager.pausesLocationUpdatesAutomatically = false
     locationManager.distanceFilter = kCLDistanceFilterNone
     setupLocationChannels()
     return launched
@@ -132,12 +135,12 @@ import UIKit
       result(FlutterError(code: "PERMISSION", message: "Localisation non autorisée", details: nil))
       return
     }
-    // Cache accepté seulement s'il est très récent (< 8 s), très précis (<= 10 m) et non simulé.
+    // Cache accepté seulement s'il est très récent (< 6 s), très précis (<= 10 m) et non simulé.
     if !freshRequested, let last = locationManager.location,
        !isSimulated(last),
        last.horizontalAccuracy >= 0,
        last.horizontalAccuracy <= 10.0,
-       Date().timeIntervalSince(last.timestamp) < 8.0 {
+       Date().timeIntervalSince(last.timestamp) < 6.0 {
       result(locationPayload(last))
       return
     }
@@ -154,6 +157,8 @@ import UIKit
 
   private func startOneShotRequest() {
     graceWork?.cancel()
+    extendedGraceWork?.cancel()
+    extendedGraceWork = nil
     timeoutWork?.cancel()
     bestLocation = nil
     preciseFixCount = 0
@@ -162,10 +167,20 @@ import UIKit
 
     let grace = DispatchWorkItem { [weak self] in
       guard let self = self, self.pendingResult != nil else { return }
-      self.graceElapsed = true
-      if let best = self.bestLocation {
+      if let best = self.bestLocation, best.horizontalAccuracy <= 15.0 {
         self.finishOneShot(location: best)
+        return
       }
+      // Prolongation adaptative de 3,5 s à 6,5 s si la précision dépasse 15 m.
+      let extended = DispatchWorkItem { [weak self] in
+        guard let self = self, self.pendingResult != nil else { return }
+        self.graceElapsed = true
+        if let best = self.bestLocation {
+          self.finishOneShot(location: best)
+        }
+      }
+      self.extendedGraceWork = extended
+      DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: extended)
     }
     graceWork = grace
     DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: grace)
@@ -283,6 +298,9 @@ import UIKit
 
   private func locationPayload(_ location: CLLocation) -> [String: Any] {
     let accuracy: Any = location.horizontalAccuracy >= 0 ? location.horizontalAccuracy : NSNull()
+    let isGnss = location.verticalAccuracy >= 0 && location.horizontalAccuracy <= 15.0
+    let elapsedAgeMs = Int64(max(0.0, Date().timeIntervalSince(location.timestamp) * 1000.0))
+    let speedMps: Any = location.speed >= 0 ? location.speed : NSNull()
     return [
       "latitude": location.coordinate.latitude,
       "longitude": location.coordinate.longitude,
@@ -290,12 +308,17 @@ import UIKit
       "isMock": isSimulated(location),
       "timestampMs": Int64(location.timestamp.timeIntervalSince1970 * 1000.0),
       "provider": "corelocation",
+      "isGnss": isGnss,
+      "elapsedAgeMs": elapsedAgeMs,
+      "speedMps": speedMps,
     ]
   }
 
   private func finishOneShot(location: CLLocation) {
     graceWork?.cancel()
     graceWork = nil
+    extendedGraceWork?.cancel()
+    extendedGraceWork = nil
     timeoutWork?.cancel()
     timeoutWork = nil
     pendingResult?(locationPayload(location))
@@ -316,6 +339,8 @@ import UIKit
   private func finishOneShot(error: FlutterError) {
     graceWork?.cancel()
     graceWork = nil
+    extendedGraceWork?.cancel()
+    extendedGraceWork = nil
     timeoutWork?.cancel()
     timeoutWork = nil
     pendingResult?(error)

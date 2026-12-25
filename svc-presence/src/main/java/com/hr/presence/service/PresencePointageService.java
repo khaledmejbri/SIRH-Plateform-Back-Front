@@ -317,20 +317,42 @@ public class PresencePointageService {
 					site.getLatitude(), site.getLongitude(),
 					request.latitude(), request.longitude());
 
-			if (!haversineService.withinRadius(distance, rayon)) {
+			// D-P42 : compensation d'incertitude combinée strictement bornée (distance brute toujours persistée).
+			double marge = haversineService.calculerMargeIncertitude(
+					request.accuracyMetres(), site.getPrecisionAncrageMetres(), rayon,
+					site.getTypeLieu(), estBorneInterieur, properties.getGeofence());
+			double distanceEffective = haversineService.distanceEffective(distance, marge);
+			double rayonEffectif = estBorneInterieur
+					? Math.max(rayon, properties.getGeofence().getSeuilAntiFraudeBorneInterieurMetres())
+					: rayon;
+			double ancrageLog = (site.getPrecisionAncrageMetres() != null
+					&& Double.isFinite(site.getPrecisionAncrageMetres())
+					&& site.getPrecisionAncrageMetres() > 0)
+					? site.getPrecisionAncrageMetres()
+					: (estInterieur ? properties.getGeofence().getPrecisionAncrageDefautInterieurMetres() : 0.0);
+
+			if (distanceEffective > rayonEffectif) {
 				int seuilTropLoin = Math.max(rayon, properties.getGeofence().getSeuilTropLoinMetres());
-				boolean tropLoin = distance > seuilTropLoin;
+				boolean tropLoin = distanceEffective > seuilTropLoin;
 				String dist = LibellesPresence.distanceLisible(distance);
 				String motif = tropLoin
 						? "Vous êtes trop loin du point de pointage (" + dist + " pour une zone de " + rayon + " m)."
 						: "Vous êtes hors du périmètre de pointage (" + dist + " pour une zone de " + rayon
 								+ " m). Rapprochez-vous du point de pointage et réessayez.";
+				log.info("Refus hors zone (D-P42) collab={} siteId={} distBrute={} acc={} ancrage={} marge={} distEff={} rayonEffectif={} typeLieu={} modeQr={}",
+						collaborateurId, site.getId(), distance, request.accuracyMetres(), ancrageLog,
+						marge, distanceEffective, rayonEffectif, site.getTypeLieu(), site.getModeQr());
 				PresencePointage saved = persistRejetEntity(collaborateurId, type, request, serverTs,
 						PointageStatut.REJETE_HORS_ZONE, motif, site.getId(), credentialId, distance);
 				if (tropLoin) {
 					alerteEchecs.apresRefusTropLoin(saved, site, rayon, seuilTropLoin);
 				}
 				return avecManuel(saved, toResponse(saved));
+			}
+			if (distance > rayon) {
+				log.info("Compensation incertitude GPS (D-P42) collab={} siteId={} distBrute={} acc={} ancrage={} marge={} distEff={} rayon={} typeLieu={} modeQr={}",
+						collaborateurId, site.getId(), distance, request.accuracyMetres(), ancrageLog,
+						marge, distanceEffective, rayon, site.getTypeLieu(), site.getModeQr());
 			}
 		}
 

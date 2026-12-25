@@ -42,6 +42,9 @@ class FenetreDuJour {
   final String? ouvertureDebut;
   final String? ouvertureFin;
   final List<HeuresSupDuJour> heuresSup;
+  final String? typeLieu;
+  final String? modeQr;
+  final int? rayonMetres;
 
   const FenetreDuJour({
     this.siteId,
@@ -54,10 +57,14 @@ class FenetreDuJour {
     this.ouvertureDebut,
     this.ouvertureFin,
     this.heuresSup = const [],
+    this.typeLieu,
+    this.modeQr,
+    this.rayonMetres,
   });
 
   factory FenetreDuJour.fromJson(Map<String, dynamic> json) {
     final brut = json['heures_sup'];
+    final rayonBrut = json['rayon_metres'];
     return FenetreDuJour(
       siteId: json['site_id']?.toString(),
       siteLibelle: json['site_libelle']?.toString(),
@@ -74,8 +81,14 @@ class FenetreDuJour {
               .map((e) => HeuresSupDuJour.fromJson(Map<String, dynamic>.from(e)))
               .toList()
           : const [],
+      typeLieu: json['type_lieu']?.toString(),
+      modeQr: json['mode_qr']?.toString(),
+      rayonMetres: rayonBrut == null ? null : _entier(rayonBrut),
     );
   }
+
+  bool get estInterieur => typeLieu?.toUpperCase() == 'INTERIEUR';
+  bool get estBorneEcran => modeQr?.toUpperCase() == 'ECRAN';
 
   /// Un site sans horaire n'affiche aucun bandeau.
   bool get afficherBandeau => avecHoraire;

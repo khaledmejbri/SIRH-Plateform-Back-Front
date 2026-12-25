@@ -77,9 +77,10 @@ public class FenetreMobileService {
 		} else {
 			fenetre = fenetreService.fenetreDuJour(site, compte, aujourdhui);
 		}
+		Integer rayonMetres = site.getRayonMetres() > 0 ? site.getRayonMetres() : null;
 		if (fenetre.isEmpty()) {
 			return new FenetreDuJourResponse(site.getId(), site.getLibelle(), avecHoraire, aujourdhui, avecHoraire,
-					null, null, null, null, List.of());
+					null, null, null, null, List.of(), site.getTypeLieu(), site.getModeQr(), rayonMetres);
 		}
 		Fenetre f = fenetre.get();
 		List<HeureSupDuJour> heuresSup = fenetreService.ouverturesValidees(site.getId(), compte, List.of(journee))
@@ -90,7 +91,7 @@ public class FenetreMobileService {
 				FenetreHoraireService.HEURE_MINUTE.format(f.horaireFin()),
 				FenetreHoraireService.HEURE_MINUTE.format(f.ouvertureDebut()),
 				FenetreHoraireService.HEURE_MINUTE.format(f.ouvertureFin()),
-				heuresSup);
+				heuresSup, site.getTypeLieu(), site.getModeQr(), rayonMetres);
 	}
 
 	@Transactional(readOnly = true)

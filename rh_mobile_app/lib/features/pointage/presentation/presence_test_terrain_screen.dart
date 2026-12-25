@@ -198,12 +198,27 @@ class _Resultat extends StatelessWidget {
     final distance = GpsCalcul.distanceMetres(
       site.latitude!, site.longitude!, m.latitude, m.longitude,
     );
+    final marge = m.accuracyMeters != null
+        ? calculerMargeIncertitudeTerrain(
+            precisionMetres: m.accuracyMeters!,
+            precisionAncrageMetres: site.precisionAncrageMetres,
+            rayonMetres: site.rayonMetres,
+            interieur: site.interieur,
+            borneEcran: site.estBorneEcran,
+          )
+        : 0.0;
+    final distanceEff = distanceEffectiveTerrain(
+      distanceMetres: distance,
+      margeIncertitudeMetres: marge,
+    );
     final verdict = verdictTerrain(
       distanceMetres: distance,
       precisionMetres: m.accuracyMeters,
       rayonMetres: site.rayonMetres,
       positionSimulee: m.isMock,
       interieur: site.interieur,
+      precisionAncrageMetres: site.precisionAncrageMetres,
+      borneEcran: site.estBorneEcran,
     );
     final (libelle, fond, texte, icone) = switch (verdict) {
       VerdictTerrain.dansLaZone => ('Pointage accepté ici', AppTheme.successSurface, AppTheme.success, Icons.check_circle_rounded),
@@ -226,6 +241,8 @@ class _Resultat extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           _Ligne('Distance au site', '${distance.toStringAsFixed(1)} m'),
+          _Ligne('Marge d’incertitude', '-${marge.toStringAsFixed(1)} m'),
+          _Ligne('Distance effective', '${distanceEff.toStringAsFixed(1)} m'),
           _Ligne(
             'Précision GPS',
             m.accuracyMeters != null ? '±${m.accuracyMeters!.toStringAsFixed(1)} m' : 'inconnue',

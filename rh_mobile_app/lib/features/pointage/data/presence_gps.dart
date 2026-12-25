@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -14,6 +15,9 @@ class GpsFix {
     this.isMock = false,
     this.timestampMs,
     this.provider,
+    this.isGnss = false,
+    this.elapsedAgeMs,
+    this.speedMps,
   });
 
   final double latitude;
@@ -28,6 +32,15 @@ class GpsFix {
 
   /// Fournisseur natif (`fused`, `gps`, `network`, `corelocation`).
   final String? provider;
+
+  /// Vrai si la mesure est issue du GNSS pur ou d'une fusion fine validée nativement (D-P42).
+  final bool isGnss;
+
+  /// Âge réel du fix calculé côté natif en ms (monotone sur Android, timestamp CoreLocation sur iOS).
+  final int? elapsedAgeMs;
+
+  /// Vitesse instantanée en m/s si fournie par la puce.
+  final double? speedMps;
 
   /// Vrai si [autre] est une rediffusion du même fix en cache.
   bool estDoublonDe(GpsFix autre) {
@@ -53,6 +66,10 @@ class PrechauffageGps {
   StreamController<GpsFix>? _controller;
   final List<({GpsFix fix, DateTime recuLe})> _tampon = [];
   bool _actif = false;
+  bool _disposed = false;
+
+  /// Dernière mesure reçue pour l'indicateur GPS temps réel de l'écran Pointage (D-P42).
+  final ValueNotifier<GpsFix?> dernierFix = ValueNotifier<GpsFix?>(null);
 
   bool get actif => _actif;
 
@@ -61,7 +78,7 @@ class PrechauffageGps {
 
   /// Démarre silencieusement si la permission est déjà accordée (ne déclenche jamais de popup système).
   Future<void> demarrer() async {
-    if (_actif) return;
+    if (_actif || _disposed) return;
     try {
       final etat = await PresenceGps.etatService();
       if (etat != EtatServiceLocalisation.active) return;
@@ -71,6 +88,7 @@ class PrechauffageGps {
     } catch (_) {
       return;
     }
+    if (_actif || _disposed) return;
 
     _actif = true;
     _tampon.clear();
@@ -84,6 +102,9 @@ class PrechauffageGps {
           if (_tampon.length > 10) {
             _tampon.removeAt(0);
           }
+        }
+        if (!_disposed) {
+          dernierFix.value = fix;
         }
         if (_controller != null && !_controller!.isClosed) {
           _controller!.add(fix);
@@ -101,6 +122,14 @@ class PrechauffageGps {
     return _tampon.map((e) => e.fix).toList(growable: false);
   }
 
+  /// Purge les anciennes mesures du tampon sans couper la puce GNSS (D-P42).
+  void purgerAnciennes({Duration maxAge = const Duration(seconds: 2)}) {
+    _purger(DateTime.now(), maxAge: maxAge);
+    if (_tampon.isEmpty && !_disposed) {
+      dernierFix.value = null;
+    }
+  }
+
   void _purger(DateTime now, {Duration maxAge = const Duration(seconds: 5)}) {
     final limite = now.subtract(maxAge);
     _tampon.removeWhere((e) => e.recuLe.isBefore(limite));
@@ -113,10 +142,19 @@ class PrechauffageGps {
     final ctrl = _controller;
     _controller = null;
     _tampon.clear();
+    if (!_disposed) {
+      dernierFix.value = null;
+    }
     await sub?.cancel();
     if (ctrl != null && !ctrl.isClosed) {
       await ctrl.close();
     }
+  }
+
+  Future<void> dispose() async {
+    _disposed = true;
+    await arreter();
+    dernierFix.dispose();
   }
 }
 
@@ -194,6 +232,10 @@ class PresenceGps {
         : null;
     final ts = (raw['timestampMs'] as num?)?.toInt();
     final provider = raw['provider']?.toString();
+    final isGnss = raw['isGnss'] == true;
+    final elapsedAgeMs = (raw['elapsedAgeMs'] as num?)?.toInt();
+    final rawSpeed = (raw['speedMps'] as num?)?.toDouble();
+    final speedMps = (rawSpeed != null && rawSpeed.isFinite && rawSpeed >= 0) ? rawSpeed : null;
     return GpsFix(
       latitude: lat,
       longitude: lon,
@@ -201,6 +243,9 @@ class PresenceGps {
       isMock: raw['isMock'] == true,
       timestampMs: ts,
       provider: provider,
+      isGnss: isGnss,
+      elapsedAgeMs: elapsedAgeMs,
+      speedMps: speedMps,
     );
   }
 
@@ -283,11 +328,12 @@ class PresenceGps {
     }
   }
 
-  /// Capture stabilisée pour le pointage :
-  /// - exploite la puce déjà chaude si [prechauffage] tournait ;
-  /// - exige au moins 1 mesure fraîche reçue APRÈS le clic (anti-éloignement après scan QR) ;
+  /// Capture stabilisée adaptative en 2 phases (D-P42) :
+  /// - exploite la puce déjà chaude si [prechauffage] tournait (y compris avec [forcerFrais] : purge sans couper la puce) ;
+  /// - exige au moins 1 mesure fraîche reçue APRÈS le clic (2 si [forcerFrais]) ;
   /// - rejette les mesures préchauffées si l'utilisateur s'est déplacé (> 15 m) ;
-  /// - moyenne pondérée robuste sur ~3,5 s (arrêt anticipé dès 2 fixes précis <= 10 m et cohérents <= 10 m) ;
+  /// - phase 1 ([fenetreStabilisation], 3,5 s) puis prolongation adaptative phase 2 ([fenetreAffinement], 6,5 s)
+  ///   si la précision ou la dispersion n'atteint pas encore [precisionCibleMetres] ;
   /// - repli transparent sur [obtain] si le flux continu n'est pas disponible (tests / ancien canal).
   static Future<({GpsFix? position, String? error, bool locationDisabled})>
       capturerPositionStabilisee({
@@ -295,6 +341,10 @@ class PresenceGps {
     bool forcerFrais = false,
     Duration fenetreStabilisation = const Duration(milliseconds: 3500),
     Duration timeout = const Duration(seconds: 12),
+    double? precisionCibleMetres,
+    Duration? fenetreAffinement,
+    void Function(String message)? onStatut,
+    bool arreterPrechauffageALaFin = true,
   }) async {
     final verif = await _verifierServiceEtPermission();
     if (verif.error != null) {
@@ -307,14 +357,22 @@ class PresenceGps {
     }
 
     if (!await fluxSupporte()) {
-      await prechauffage?.arreter();
+      if (arreterPrechauffageALaFin) {
+        await prechauffage?.arreter();
+      }
       return obtain(fresh: forcerFrais);
     }
+
+    final affinement = fenetreAffinement ??
+        (fenetreStabilisation < const Duration(seconds: 1)
+            ? fenetreStabilisation
+            : const Duration(milliseconds: 6500));
+    final cible = precisionCibleMetres ?? 15.0;
 
     final preFixes = forcerFrais
         ? <GpsFix>[]
         : (prechauffage?.mesuresRecentes(maxAge: const Duration(seconds: 4)) ?? <GpsFix>[]);
-    // Réutilise la session de préchauffage déjà chaude sans couper le GPS ; sinon ouvre un flux neuf.
+    // Réutilise la session de préchauffage déjà chaude sans couper le GPS (même en mode forcerFrais).
     final Stream<GpsFix> sourceFlux = prechauffage?.flux ?? fluxMesures();
 
     final postFixes = <GpsFix>[];
@@ -322,8 +380,11 @@ class PresenceGps {
         Completer<({GpsFix? position, String? error, bool locationDisabled, bool fallback})>();
     StreamSubscription<GpsFix>? sub;
     Timer? graceTimer;
+    Timer? affinementTimer;
     Timer? timeoutTimer;
     var graceEcoulee = false;
+    var enPhaseAffinement = false;
+    var affinementEcoule = false;
 
     void terminer({
       GpsFix? position,
@@ -333,6 +394,7 @@ class PresenceGps {
     }) {
       if (completer.isCompleted) return;
       graceTimer?.cancel();
+      affinementTimer?.cancel();
       timeoutTimer?.cancel();
       sub?.cancel();
       completer.complete((
@@ -343,7 +405,7 @@ class PresenceGps {
       ));
     }
 
-    GpsFix agregerFixes() {
+    ({GpsFix fix, MoyenneGps? moyenne}) calculerAgregation() {
       // Garde anti-éloignement : si les mesures post-clic ont bougé > 15 m par rapport au préchauffage,
       // on ignore complètement le préchauffage.
       final postMoy = GpsCalcul.moyenne(postFixes);
@@ -364,20 +426,29 @@ class PresenceGps {
       final combinees = [...preValides, ...postFixes];
       final moyenne = GpsCalcul.moyenne(combinees);
       if (moyenne != null) {
-        return GpsFix(
-          latitude: moyenne.latitude,
-          longitude: moyenne.longitude,
-          accuracyMeters: moyenne.precisionMetres,
-          isMock: moyenne.positionSimulee,
-          timestampMs: postFixes.last.timestampMs,
-          provider: postFixes.last.provider,
+        return (
+          fix: GpsFix(
+            latitude: moyenne.latitude,
+            longitude: moyenne.longitude,
+            accuracyMeters: moyenne.precisionMetres,
+            isMock: moyenne.positionSimulee,
+            timestampMs: postFixes.last.timestampMs,
+            provider: postFixes.last.provider,
+            isGnss: postFixes.last.isGnss || combinees.any((f) => f.isGnss),
+            elapsedAgeMs: postFixes.last.elapsedAgeMs,
+            speedMps: postFixes.last.speedMps,
+          ),
+          moyenne: moyenne,
         );
       }
-      return postFixes.last;
+      return (fix: postFixes.last, moyenne: null);
     }
+
+    GpsFix agregerFixes() => calculerAgregation().fix;
 
     bool estConverge() {
       if (postFixes.isEmpty) return false;
+      if (forcerFrais && postFixes.length < 2) return false;
       final toutes = [...preFixes, ...postFixes];
       final precises = toutes
           .where((f) => f.accuracyMeters != null && f.accuracyMeters! <= 10.0)
@@ -398,11 +469,33 @@ class PresenceGps {
       return ecart <= 10.0;
     }
 
+    bool atteintCible() {
+      if (postFixes.isEmpty) return false;
+      if (forcerFrais && postFixes.length < 2) return false;
+      final moy = calculerAgregation().moyenne;
+      return moy != null && moy.precisionMetres <= cible && moy.dispersionMetres <= 12.0;
+    }
+
     graceTimer = Timer(fenetreStabilisation, () {
       graceEcoulee = true;
-      if (postFixes.isNotEmpty) {
-        terminer(position: agregerFixes());
+      if (affinement <= fenetreStabilisation) {
+        if (postFixes.isNotEmpty) {
+          terminer(position: agregerFixes());
+        }
+        return;
       }
+      if (atteintCible()) {
+        terminer(position: agregerFixes());
+        return;
+      }
+      enPhaseAffinement = true;
+      onStatut?.call('Affinement du signal GPS…');
+      affinementTimer = Timer(affinement - fenetreStabilisation, () {
+        affinementEcoule = true;
+        if (postFixes.isNotEmpty) {
+          terminer(position: agregerFixes());
+        }
+      });
     });
 
     timeoutTimer = Timer(timeout, () {
@@ -425,7 +518,10 @@ class PresenceGps {
             return;
           }
           postFixes.add(fix);
-          if (graceEcoulee || estConverge()) {
+          if (affinementEcoule ||
+              (graceEcoulee && !enPhaseAffinement) ||
+              (enPhaseAffinement && (atteintCible() || estConverge())) ||
+              estConverge()) {
             terminer(position: agregerFixes());
           }
         },
@@ -453,7 +549,9 @@ class PresenceGps {
     }
 
     final res = await completer.future;
-    await prechauffage?.arreter();
+    if (arreterPrechauffageALaFin) {
+      await prechauffage?.arreter();
+    }
     if (res.fallback) {
       return obtain(fresh: forcerFrais);
     }
@@ -466,11 +564,13 @@ class PresenceGps {
 
   /// Mesures successives en flux continu pendant [duree] (pose du site, D-P03).
   /// Maintient une seule session GNSS/Fused ininterrompue pour laisser le signal converger ;
-  /// repli sur [obtain] en boucle si le flux continu n'est pas disponible (tests unitaires).
+  /// écarte les mesures de chauffe avant [warmup] si au moins 3 mesures suivent (tout en gardant `isMock`).
+  /// Repli sur [obtain] en boucle si le flux continu n'est pas disponible (tests unitaires).
   static Future<({List<GpsFix> mesures, String? error})> echantillonner({
     Duration duree = const Duration(seconds: 15),
     int maxMesures = 15,
     Duration intervalleMin = const Duration(milliseconds: 700),
+    Duration? warmup,
     void Function(GpsFix mesure)? onMesure,
   }) async {
     final verif = await _verifierServiceEtPermission();
@@ -486,7 +586,12 @@ class PresenceGps {
       );
     }
 
-    final mesures = <GpsFix>[];
+    final dureeWarmup = warmup ??
+        (duree < const Duration(seconds: 4) ? Duration.zero : const Duration(milliseconds: 2500));
+    final debut = DateTime.now();
+    final mesuresWarmup = <GpsFix>[];
+    final mesuresApresWarmup = <GpsFix>[];
+    GpsFix? derniereMesure;
     final completer = Completer<({bool fallback, String? error})>();
     StreamSubscription<GpsFix>? sub;
     Timer? timer;
@@ -506,20 +611,27 @@ class PresenceGps {
         (fix) {
           final now = DateTime.now();
           if (!fix.isMock) {
-            if (mesures.isNotEmpty && fix.estDoublonDe(mesures.last)) return;
+            if (derniereMesure != null && fix.estDoublonDe(derniereMesure!)) return;
             if (dernierAjout != null && now.difference(dernierAjout!) < intervalleMin) {
               return;
             }
           }
           dernierAjout = now;
-          mesures.add(fix);
+          derniereMesure = fix;
+          if (now.difference(debut) < dureeWarmup) {
+            mesuresWarmup.add(fix);
+          } else {
+            mesuresApresWarmup.add(fix);
+          }
           onMesure?.call(fix);
-          if (mesures.length >= maxMesures) {
+          if (mesuresApresWarmup.length >= maxMesures) {
             terminer();
           }
         },
         onError: (Object err) {
-          if (err is MissingPluginException && mesures.isEmpty) {
+          if (err is MissingPluginException &&
+              mesuresWarmup.isEmpty &&
+              mesuresApresWarmup.isEmpty) {
             terminer(fallback: true);
           } else if (err is PlatformException) {
             terminer(error: err.message ?? _msgSignalFaible);
@@ -528,7 +640,7 @@ class PresenceGps {
           }
         },
         onDone: () {
-          if (mesures.isEmpty) {
+          if (mesuresWarmup.isEmpty && mesuresApresWarmup.isEmpty) {
             terminer(fallback: true);
           } else {
             terminer();
@@ -547,6 +659,13 @@ class PresenceGps {
         onMesure: onMesure,
       );
     }
+    final mesures = mesuresApresWarmup.length >= 3
+        ? <GpsFix>[
+            // Anti-fraude : un faux GPS observé pendant le warm-up n'est jamais masqué.
+            ...mesuresWarmup.where((m) => m.isMock),
+            ...mesuresApresWarmup,
+          ]
+        : <GpsFix>[...mesuresWarmup, ...mesuresApresWarmup];
     return (
       mesures: mesures,
       error: mesures.isEmpty

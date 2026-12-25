@@ -18,6 +18,7 @@ import { validerUrgenceHeuresSup } from '../components/UrgenceHeuresSupModal';
 import { DetailProvider } from '../detail/DetailProvider';
 import EquipePointagesPage from './equipe/EquipePointagesPage';
 import HorairesCollaborateursPanel, { GARDIEN_NUIT_PRESET } from './HorairesCollaborateursPanel';
+import { AideZoneGps, QualiteAncrageBadge } from './PointageSitesPage';
 import { PausesCell } from './TempsTravailPanel';
 
 function ligneBase(overrides: Partial<LigneTempsTravail> = {}): LigneTempsTravail {
@@ -293,5 +294,49 @@ describe('D-P41 — Horaires spécifiques / Gardien de nuit', () => {
       </MemoryRouter>,
     );
     expect(htmlLecture).not.toContain('Ajouter un horaire spécifique');
+  });
+});
+
+describe('D-P42 — Guide de paramétrage GPS et qualité d’ancrage', () => {
+  it('affiche le texte d’aide adapté pour un lieu INTERIEUR sans avertissement rayon < 20 m', () => {
+    const html = renderToStaticMarkup(<AideZoneGps typeLieu="INTERIEUR" rayon="15" />);
+    expect(html).toContain('précision GPS jusqu’à 100 m est tolérée');
+    expect(html).toContain('incertitude GPS (jusqu’à 35 m)');
+    expect(html).toContain('mode Borne écran');
+    expect(html).not.toContain('alert--warning');
+  });
+
+  it('affiche le texte d’aide adapté pour un lieu EXTERIEUR sans avertissement si rayon >= 20 m', () => {
+    const html = renderToStaticMarkup(<AideZoneGps typeLieu="EXTERIEUR" rayon="30" />);
+    expect(html).toContain('précis à au moins 30 m');
+    expect(html).toContain('incertitude GPS (jusqu’à 15 m max)');
+    expect(html).toContain('Test terrain');
+    expect(html).not.toContain('alert--warning');
+  });
+
+  it('affiche un avertissement doux non bloquant quand EXTERIEUR et rayon < 20 m', () => {
+    const html = renderToStaticMarkup(<AideZoneGps typeLieu="EXTERIEUR" rayon="15" />);
+    expect(html).toContain('précis à au moins 15 m');
+    expect(html).toContain('class="alert alert--warning"');
+    expect(html).toContain('role="status"');
+    expect(html).toContain('Un rayon inférieur à 20 m peut provoquer des refus près des bâtiments');
+  });
+
+  it('affiche le badge de qualité d’ancrage selon la précision', () => {
+    const inconnue = renderToStaticMarkup(<QualiteAncrageBadge precisionAncrageMetres={null} />);
+    expect(inconnue).toContain('badge--warning');
+    expect(inconnue).toContain('Précision inconnue');
+
+    const precis = renderToStaticMarkup(<QualiteAncrageBadge precisionAncrageMetres={10} />);
+    expect(precis).toContain('badge--success');
+    expect(precis).toContain('Ancrage précis');
+
+    const correct = renderToStaticMarkup(<QualiteAncrageBadge precisionAncrageMetres={25} />);
+    expect(correct).toContain('badge--default');
+    expect(correct).toContain('Ancrage correct');
+
+    const imprecis = renderToStaticMarkup(<QualiteAncrageBadge precisionAncrageMetres={26} />);
+    expect(imprecis).toContain('badge--warning');
+    expect(imprecis).toContain('Ancrage imprécis (à reposer)');
   });
 });

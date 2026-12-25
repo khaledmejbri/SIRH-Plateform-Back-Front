@@ -42,6 +42,20 @@ void main() {
       expect(libelleDuree(60), '1 h');
       expect(libelleDuree(90), '1 h 30');
     });
+
+    test('parse type_lieu, mode_qr et rayon_metres (D-P42)', () {
+      final f = FenetreDuJour.fromJson({
+        'site_id': 's1',
+        'type_lieu': 'INTERIEUR',
+        'mode_qr': 'ECRAN',
+        'rayon_metres': 25,
+      });
+      expect(f.typeLieu, 'INTERIEUR');
+      expect(f.modeQr, 'ECRAN');
+      expect(f.rayonMetres, 25);
+      expect(f.estInterieur, isTrue);
+      expect(f.estBorneEcran, isTrue);
+    });
   });
 
   group('FenetreDuJourBanner', () {

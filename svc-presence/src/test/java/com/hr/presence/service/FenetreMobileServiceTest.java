@@ -1,6 +1,8 @@
 package com.hr.presence.service;
 
 import com.hr.presence.config.ClockConfig;
+import com.hr.presence.domain.ModeQr;
+import com.hr.presence.domain.TypeLieu;
 import com.hr.presence.dto.HeuresSupDtos.FenetreDuJourResponse;
 import com.hr.presence.entity.PresenceHoraireSite;
 import com.hr.presence.entity.PresenceSite;
@@ -93,6 +95,34 @@ class FenetreMobileServiceTest {
 		assertThat(r.horaireFin()).isEqualTo("15:00");
 		assertThat(r.ouvertureDebut()).isEqualTo("05:00");
 		assertThat(r.ouvertureFin()).isEqualTo("16:00");
+		assertThat(r.typeLieu()).isEqualTo(TypeLieu.EXTERIEUR);
+		assertThat(r.modeQr()).isEqualTo(ModeQr.PAPIER);
+		assertThat(r.rayonMetres()).isEqualTo(50);
+	}
+
+	@Test
+	void dP42_fenetreDuJour_exposeMetadonneesGeofenceNonSensibles() {
+		site.setTypeLieu(TypeLieu.INTERIEUR);
+		site.setModeQr(ModeQr.ECRAN);
+		site.setRayonMetres(25);
+		horaires(LocalTime.of(8, 0), LocalTime.of(17, 0));
+
+		FenetreDuJourResponse ouvert = a(3, 10, 0);
+		assertThat(ouvert.typeLieu()).isEqualTo(TypeLieu.INTERIEUR);
+		assertThat(ouvert.modeQr()).isEqualTo(ModeQr.ECRAN);
+		assertThat(ouvert.rayonMetres()).isEqualTo(25);
+
+		// Également exposées sur un jour fermé
+		FenetreDuJourResponse ferme = a(7, 10, 0);
+		assertThat(ferme.ferme()).isTrue();
+		assertThat(ferme.typeLieu()).isEqualTo(TypeLieu.INTERIEUR);
+		assertThat(ferme.modeQr()).isEqualTo(ModeQr.ECRAN);
+		assertThat(ferme.rayonMetres()).isEqualTo(25);
+
+		// Rayon <= 0 renvoyé à null
+		site.setRayonMetres(0);
+		FenetreDuJourResponse rayonZero = a(3, 10, 0);
+		assertThat(rayonZero.rayonMetres()).isNull();
 	}
 
 	@Test

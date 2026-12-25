@@ -62,6 +62,43 @@ void main() {
       ])!;
       expect(m.positionSimulee, isTrue);
     });
+
+    test('clustering dès 3 mesures : écarte un saut isolé de 35 m', () {
+      const saut35m = 36.8065 + (35.0 / 111320.0);
+      final m = GpsCalcul.moyenne(const [
+        GpsFix(latitude: 36.80650, longitude: 10.18150, accuracyMeters: 8),
+        GpsFix(latitude: 36.80652, longitude: 10.18150, accuracyMeters: 9),
+        GpsFix(latitude: saut35m, longitude: 10.18150, accuracyMeters: 10),
+      ])!;
+      expect(m.nbMesures, 2);
+      final err = GpsCalcul.distanceMetres(36.80651, 10.18150, m.latitude, m.longitude);
+      expect(err, lessThan(2.0));
+    });
+
+    test('priorité GNSS sur fixes network / fused moins précis', () {
+      const biaisWifi35m = 36.8065 + (35.0 / 111320.0);
+      final m = GpsCalcul.moyenne(const [
+        GpsFix(latitude: 36.80650, longitude: 10.18150, accuracyMeters: 10, provider: 'gps', isGnss: true),
+        GpsFix(latitude: 36.80652, longitude: 10.18150, accuracyMeters: 12, provider: 'gps', isGnss: true),
+        GpsFix(latitude: biaisWifi35m, longitude: 10.18150, accuracyMeters: 18, provider: 'network'),
+        GpsFix(latitude: biaisWifi35m, longitude: 10.18150, accuracyMeters: 17, provider: 'fused'),
+      ])!;
+      expect(m.nbMesures, 2);
+      final err = GpsCalcul.distanceMetres(36.80651, 10.18150, m.latitude, m.longitude);
+      expect(err, lessThan(2.0));
+    });
+
+    test('filtre cinématique anti-saut multipath (> 20 m/s isolé)', () {
+      const pic50m = 36.8065 + (50.0 / 111320.0);
+      final m = GpsCalcul.moyenne(const [
+        GpsFix(latitude: 36.80650, longitude: 10.18150, accuracyMeters: 9, timestampMs: 1000),
+        GpsFix(latitude: pic50m, longitude: 10.18150, accuracyMeters: 10, timestampMs: 2000),
+        GpsFix(latitude: 36.80651, longitude: 10.18150, accuracyMeters: 9, timestampMs: 3000),
+      ])!;
+      expect(m.nbMesures, 2);
+      final err = GpsCalcul.distanceMetres(36.806505, 10.18150, m.latitude, m.longitude);
+      expect(err, lessThan(1.5));
+    });
   });
 
   test('distance Haversine ≈ 25 m pour 25/111320 degré de latitude', () {
@@ -69,7 +106,7 @@ void main() {
     expect(d, closeTo(25, 0.5));
   });
 
-  group('verdictTerrain (règles D-P01)', () {
+  group('verdictTerrain (règles D-P01 / D-P38 / D-P42)', () {
     test('dans la zone', () {
       expect(
         verdictTerrain(distanceMetres: 12, precisionMetres: 5, rayonMetres: 20, positionSimulee: false),
@@ -83,8 +120,76 @@ void main() {
       );
     });
     test('hors zone', () {
+      // D-P42 : à 30 m avec ±5 m dans 20 m → distance effective 25 m > 20 m (hors zone).
       expect(
-        verdictTerrain(distanceMetres: 25, precisionMetres: 5, rayonMetres: 20, positionSimulee: false),
+        verdictTerrain(distanceMetres: 30, precisionMetres: 5, rayonMetres: 20, positionSimulee: false),
+        VerdictTerrain.horsZone,
+      );
+    });
+    test('EXTERIEUR D-P42 : 34,1 m ± 18 m dans rayon 25 m accepté, 100 m refusé', () {
+      expect(
+        verdictTerrain(distanceMetres: 34.1, precisionMetres: 18, rayonMetres: 25, positionSimulee: false),
+        VerdictTerrain.dansLaZone,
+      );
+      expect(
+        verdictTerrain(distanceMetres: 100, precisionMetres: 18, rayonMetres: 25, positionSimulee: false),
+        VerdictTerrain.horsZone,
+      );
+    });
+    test('INTERIEUR D-P42 : 34,1 m ± 18 m dans rayon 25 m accepté, fraude 100 m refusée', () {
+      expect(
+        verdictTerrain(
+          distanceMetres: 34.1,
+          precisionMetres: 18,
+          rayonMetres: 25,
+          positionSimulee: false,
+          interieur: true,
+        ),
+        VerdictTerrain.dansLaZone,
+      );
+      expect(
+        verdictTerrain(
+          distanceMetres: 100,
+          precisionMetres: 18,
+          rayonMetres: 25,
+          positionSimulee: false,
+          interieur: true,
+        ),
+        VerdictTerrain.horsZone,
+      );
+    });
+    test('borne écran intérieur D-P42 : accepte signal absent/faible et distance jusqu’à 100 m effective', () {
+      expect(
+        verdictTerrain(
+          distanceMetres: 85,
+          precisionMetres: 25,
+          rayonMetres: 25,
+          positionSimulee: false,
+          interieur: true,
+          borneEcran: true,
+        ),
+        VerdictTerrain.dansLaZone,
+      );
+      expect(
+        verdictTerrain(
+          distanceMetres: 120,
+          precisionMetres: null,
+          rayonMetres: 25,
+          positionSimulee: false,
+          interieur: true,
+          borneEcran: true,
+        ),
+        VerdictTerrain.dansLaZone,
+      );
+      expect(
+        verdictTerrain(
+          distanceMetres: 200,
+          precisionMetres: 20,
+          rayonMetres: 25,
+          positionSimulee: false,
+          interieur: true,
+          borneEcran: true,
+        ),
         VerdictTerrain.horsZone,
       );
     });

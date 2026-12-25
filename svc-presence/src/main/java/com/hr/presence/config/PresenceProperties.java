@@ -332,6 +332,20 @@ public class PresenceProperties {
 		/** Précision exigée à la pose de l'emplacement du site (D-P03). */
 		private double anchorAccuracyExterieurMetres = 10;
 		private double anchorAccuracyInterieurMetres = 25;
+		/** Plafond de marge d'incertitude GPS combinée en extérieur (D-P42), borné [0, 30] m. */
+		private double margeIncertitudeExterieurMaxMetres = 15.0;
+		/** Plafond de marge d'incertitude GPS combinée en intérieur (D-P42), borné [0, 60] m. */
+		private double margeIncertitudeInterieurMaxMetres = 35.0;
+		/** Fraction maximale du rayon utilisable comme marge en extérieur (D-P42), bornée [0, 1]. */
+		private double ratioMargeExterieurRayon = 0.6;
+		/** Seuil anti-fraude distant pour borne écran 30 s en intérieur (D-P42), borné [20, 500] m. */
+		private double seuilAntiFraudeBorneInterieurMetres = 100.0;
+		/** Plafond de marge d'incertitude GPS pour borne écran 30 s en intérieur (D-P42), borné [0, 100] m. */
+		private double margeIncertitudeBorneInterieurMaxMetres = 50.0;
+		/** Facteur multiplicatif appliqué à l'incertitude combinée sqrt(acc² + ancrage²) (D-P42), borné [0, 1.5]. */
+		private double facteurIncertitude = 1.0;
+		/** Précision d'ancrage par défaut en intérieur lorsque le site n'en a pas de renseignée (D-P42), bornée [0, 25] m. */
+		private double precisionAncrageDefautInterieurMetres = 10.0;
 
 		public int defaultRadius(TypeLieu typeLieu) {
 			return typeLieu == TypeLieu.INTERIEUR
@@ -431,6 +445,76 @@ public class PresenceProperties {
 
 		public void setAlerteTropLoinCooldownMinutes(int alerteTropLoinCooldownMinutes) {
 			this.alerteTropLoinCooldownMinutes = Math.max(0, alerteTropLoinCooldownMinutes);
+		}
+
+		public double getMargeIncertitudeExterieurMaxMetres() {
+			return margeIncertitudeExterieurMaxMetres;
+		}
+
+		public void setMargeIncertitudeExterieurMaxMetres(double margeIncertitudeExterieurMaxMetres) {
+			if (Double.isFinite(margeIncertitudeExterieurMaxMetres)) {
+				this.margeIncertitudeExterieurMaxMetres = Math.clamp(margeIncertitudeExterieurMaxMetres, 0.0, 30.0);
+			}
+		}
+
+		public double getMargeIncertitudeInterieurMaxMetres() {
+			return margeIncertitudeInterieurMaxMetres;
+		}
+
+		public void setMargeIncertitudeInterieurMaxMetres(double margeIncertitudeInterieurMaxMetres) {
+			if (Double.isFinite(margeIncertitudeInterieurMaxMetres)) {
+				this.margeIncertitudeInterieurMaxMetres = Math.clamp(margeIncertitudeInterieurMaxMetres, 0.0, 60.0);
+			}
+		}
+
+		public double getRatioMargeExterieurRayon() {
+			return ratioMargeExterieurRayon;
+		}
+
+		public void setRatioMargeExterieurRayon(double ratioMargeExterieurRayon) {
+			if (Double.isFinite(ratioMargeExterieurRayon)) {
+				this.ratioMargeExterieurRayon = Math.clamp(ratioMargeExterieurRayon, 0.0, 1.0);
+			}
+		}
+
+		public double getSeuilAntiFraudeBorneInterieurMetres() {
+			return seuilAntiFraudeBorneInterieurMetres;
+		}
+
+		public void setSeuilAntiFraudeBorneInterieurMetres(double seuilAntiFraudeBorneInterieurMetres) {
+			if (Double.isFinite(seuilAntiFraudeBorneInterieurMetres)) {
+				this.seuilAntiFraudeBorneInterieurMetres = Math.clamp(seuilAntiFraudeBorneInterieurMetres, 20.0, 500.0);
+			}
+		}
+
+		public double getMargeIncertitudeBorneInterieurMaxMetres() {
+			return margeIncertitudeBorneInterieurMaxMetres;
+		}
+
+		public void setMargeIncertitudeBorneInterieurMaxMetres(double margeIncertitudeBorneInterieurMaxMetres) {
+			if (Double.isFinite(margeIncertitudeBorneInterieurMaxMetres)) {
+				this.margeIncertitudeBorneInterieurMaxMetres = Math.clamp(margeIncertitudeBorneInterieurMaxMetres, 0.0, 100.0);
+			}
+		}
+
+		public double getFacteurIncertitude() {
+			return facteurIncertitude;
+		}
+
+		public void setFacteurIncertitude(double facteurIncertitude) {
+			if (Double.isFinite(facteurIncertitude)) {
+				this.facteurIncertitude = Math.clamp(facteurIncertitude, 0.0, 1.5);
+			}
+		}
+
+		public double getPrecisionAncrageDefautInterieurMetres() {
+			return precisionAncrageDefautInterieurMetres;
+		}
+
+		public void setPrecisionAncrageDefautInterieurMetres(double precisionAncrageDefautInterieurMetres) {
+			if (Double.isFinite(precisionAncrageDefautInterieurMetres)) {
+				this.precisionAncrageDefautInterieurMetres = Math.clamp(precisionAncrageDefautInterieurMetres, 0.0, 25.0);
+			}
 		}
 	}
 

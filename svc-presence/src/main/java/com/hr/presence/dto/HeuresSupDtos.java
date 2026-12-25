@@ -2,7 +2,9 @@ package com.hr.presence.dto;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.hr.presence.domain.EtatJourHeuresSup;
+import com.hr.presence.domain.ModeQr;
 import com.hr.presence.domain.StatutHeuresSup;
+import com.hr.presence.domain.TypeLieu;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -183,8 +185,19 @@ public final class HeuresSupDtos {
 			@JsonProperty("horaire_fin") String horaireFin,
 			@JsonProperty("ouverture_debut") String ouvertureDebut,
 			@JsonProperty("ouverture_fin") String ouvertureFin,
-			@JsonProperty("heures_sup") List<HeureSupDuJour> heuresSup
+			@JsonProperty("heures_sup") List<HeureSupDuJour> heuresSup,
+			// ---- Métadonnées non sensibles de géofence (D-P42 : jamais de latitude / longitude) ----
+			@JsonProperty("type_lieu") TypeLieu typeLieu,
+			@JsonProperty("mode_qr") ModeQr modeQr,
+			@JsonProperty("rayon_metres") Integer rayonMetres
 	) {
+		/** Forme historique à 10 paramètres (avant D-P42). */
+		public FenetreDuJourResponse(UUID siteId, String siteLibelle, boolean avecHoraire, LocalDate journee,
+				boolean ferme, String horaireDebut, String horaireFin, String ouvertureDebut, String ouvertureFin,
+				List<HeureSupDuJour> heuresSup) {
+			this(siteId, siteLibelle, avecHoraire, journee, ferme, horaireDebut, horaireFin, ouvertureDebut,
+					ouvertureFin, heuresSup, null, null, null);
+		}
 	}
 
 	public record SiteMobileResponse(

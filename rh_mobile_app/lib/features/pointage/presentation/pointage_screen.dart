@@ -65,14 +65,18 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _verifierLocalisation();
+    _verifierLocalisation().then((_) {
+      if (mounted && !_localisationDesactivee) {
+        _prechauffageGps.demarrer();
+      }
+    });
     _loadSuggestion();
     _chargerEtatFacial();
   }
 
   @override
   void dispose() {
-    _prechauffageGps.arreter();
+    _prechauffageGps.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -80,7 +84,14 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _verifierLocalisation();
+      _verifierLocalisation().then((_) {
+        if (mounted && !_localisationDesactivee) {
+          _prechauffageGps.demarrer();
+        }
+      });
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _prechauffageGps.arreter();
     }
   }
 
@@ -349,6 +360,8 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
                 const SizedBox(height: 12),
                 _buildFenetre(),
                 const SizedBox(height: 8),
+                _buildGpsBadge(),
+                const SizedBox(height: 8),
                 Text(
                   'Votre position GPS sera envoyée au serveur (contrôle dans le périmètre du site).',
                   style: Theme.of(context).textTheme.bodySmall,
@@ -443,7 +456,6 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
                   onPressed: _busy
                       ? null
                       : () {
-                          _prechauffageGps.arreter();
                           setState(() {
                             _step = _PointageStep.scan;
                             _qrToken = null;
@@ -461,6 +473,81 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
           ),
         ),
       ),
+    );
+  }
+
+  double _precisionCible() {
+    final f = _fenetre;
+    if (f?.estInterieur == true) {
+      return f!.estBorneEcran ? 25.0 : 20.0;
+    }
+    final r = f?.rayonMetres;
+    return r != null ? min(r.toDouble(), 15.0) : 15.0;
+  }
+
+  Widget _buildGpsBadge() {
+    final estBorne = _fenetre?.estBorneEcran == true ||
+        (_qrToken != null && PointageRequest.estQrDynamique(_qrToken!));
+    final cible = _precisionCible();
+    return ValueListenableBuilder<GpsFix?>(
+      valueListenable: _prechauffageGps.dernierFix,
+      builder: (context, fix, _) {
+        final acc = fix?.accuracyMeters;
+        final String texte;
+        final Color fond;
+        final Color couleur;
+        final IconData icone;
+        if (estBorne && (acc == null || acc > 30.0)) {
+          texte = 'Borne écran : QR dynamique actif';
+          fond = AppTheme.primarySurface;
+          couleur = AppTheme.primary;
+          icone = Icons.qr_code_2_rounded;
+        } else if (acc == null) {
+          texte = 'Stabilisation GPS…';
+          fond = AppTheme.surfaceMuted;
+          couleur = AppTheme.textSecondary;
+          icone = Icons.gps_not_fixed_rounded;
+        } else if (acc <= cible) {
+          texte = 'Signal GPS prêt (±${acc.round()} m)';
+          fond = AppTheme.successSurface;
+          couleur = AppTheme.success;
+          icone = Icons.gps_fixed_rounded;
+        } else if (acc <= 35.0) {
+          texte = 'Stabilisation GPS (±${acc.round()} m)…';
+          fond = AppTheme.primarySurface;
+          couleur = AppTheme.primary;
+          icone = Icons.gps_not_fixed_rounded;
+        } else {
+          texte = 'Signal GPS faible (±${acc.round()} m)';
+          fond = AppTheme.warningSurface;
+          couleur = AppTheme.warning;
+          icone = Icons.signal_cellular_alt_1_bar_rounded;
+        }
+        return Center(
+          child: Container(
+            key: const Key('badge_gps_temps_reel'),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: fond,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icone, size: 15, color: couleur),
+                const SizedBox(width: 6),
+                Text(
+                  texte,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: couleur,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -588,7 +675,6 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
   }
 
   void _reset() {
-    _prechauffageGps.arreter();
     setState(() {
       _step = _PointageStep.scan;
       _qrToken = null;
@@ -601,6 +687,9 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
       _busy = false;
       _demandeEnvoyee = false;
     });
+    if (!_localisationDesactivee) {
+      _prechauffageGps.demarrer();
+    }
     _loadSuggestion();
     _chargerEtatFacial();
   }
@@ -706,9 +795,17 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
       _step = _PointageStep.submitting;
     });
 
+    if (_forcerGpsFrais) {
+      _prechauffageGps.purgerAnciennes();
+    }
     final gps = await PresenceGps.capturerPositionStabilisee(
       prechauffage: _prechauffageGps,
       forcerFrais: _forcerGpsFrais,
+      precisionCibleMetres: _precisionCible(),
+      onStatut: (msg) {
+        if (mounted) setState(() => _statutSoumission = msg);
+      },
+      arreterPrechauffageALaFin: false,
     );
     if (!mounted) return;
     setState(() => _statutSoumission = 'Enregistrement du pointage…');

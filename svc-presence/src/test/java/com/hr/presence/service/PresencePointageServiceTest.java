@@ -153,7 +153,8 @@ class PresencePointageServiceTest {
 		when(qrRepository.findByJti(credential.getJti())).thenReturn(Optional.of(credential));
 		when(siteRepository.findById(site.getId())).thenReturn(Optional.of(site));
 
-		double latFar = 36.8065 + (55.0 / 111_320.0);
+		// D-P42 : à 70 m avec précision 10 m, distanceEffective ≈ 60 m > 50 m (seuil trop loin)
+		double latFar = 36.8065 + (70.0 / 111_320.0);
 		CreatePointageRequest req = new CreatePointageRequest(
 				validToken, "ENTREE", latFar, 10.1815, 10.0, now, null, null, null);
 
@@ -271,9 +272,10 @@ class PresencePointageServiceTest {
 	void horsZone_rayonExterieur20m() {
 		site.setRayonMetres(20);
 		qrEtSiteValides();
-		double lat25m = 36.8065 + (25.0 / 111_320.0);
+		// D-P42 : à 35 m avec précision 8 m, distanceEffective ≈ 27 m > 20 m
+		double lat35m = 36.8065 + (35.0 / 111_320.0);
 
-		PointageResponse resp = pointageService.pointer("collab-1", requete(lat25m, 8.0, false));
+		PointageResponse resp = pointageService.pointer("collab-1", requete(lat35m, 8.0, false));
 
 		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
 	}
@@ -415,9 +417,10 @@ class PresencePointageServiceTest {
 	void rejetGps_neOuvrePasLEtapeVisage() {
 		site.setRayonMetres(20);
 		qrEtSiteValides();
-		double lat25m = 36.8065 + (25.0 / 111_320.0);
+		// D-P42 : à 35 m avec précision 8 m, distanceEffective ≈ 27 m > 20 m
+		double lat35m = 36.8065 + (35.0 / 111_320.0);
 
-		PointageResponse resp = pointageService.pointer("collab-1", requete(lat25m, 8.0, false));
+		PointageResponse resp = pointageService.pointer("collab-1", requete(lat35m, 8.0, false));
 
 		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
 		org.mockito.Mockito.verify(verificationFaciale, org.mockito.Mockito.never()).decider(any(), any(), any());
@@ -546,9 +549,10 @@ class PresencePointageServiceTest {
 	void horsZone_passeAvantLHoraire() {
 		site.setRayonMetres(20);
 		qrEtSiteValides();
-		double lat25m = 36.8065 + (25.0 / 111_320.0);
+		// D-P42 : à 35 m avec précision 8 m, distanceEffective ≈ 27 m > 20 m
+		double lat35m = 36.8065 + (35.0 / 111_320.0);
 
-		PointageResponse resp = pointageService.pointer("collab-1", requete(lat25m, 8.0, false));
+		PointageResponse resp = pointageService.pointer("collab-1", requete(lat35m, 8.0, false));
 
 		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
 		org.mockito.Mockito.verifyNoInteractions(fenetreHoraire);
@@ -686,7 +690,8 @@ class PresencePointageServiceTest {
 	void refusHorsZone_appelleLAlerteDEchecsAvecLeRefusEnregistre() {
 		when(qrRepository.findByJti(credential.getJti())).thenReturn(Optional.of(credential));
 		when(siteRepository.findById(site.getId())).thenReturn(Optional.of(site));
-		double latFar = 36.8065 + (55.0 / 111_320.0);
+		// D-P42 : à 70 m avec précision 10 m, distanceEffective ≈ 60 m > 50 m
+		double latFar = 36.8065 + (70.0 / 111_320.0);
 
 		pointageService.pointer("collab-1", new CreatePointageRequest(
 				validToken, "ENTREE", latFar, 10.1815, 10.0, now, null, null, null));
@@ -718,7 +723,8 @@ class PresencePointageServiceTest {
 			java.util.Collection<PresencePointage> l = inv.getArgument(0);
 			return java.util.Map.of(l.iterator().next().getId(), new EligibiliteManuelLecture.Etat(true, null));
 		});
-		double latFar = 36.8065 + (55.0 / 111_320.0);
+		// D-P42 : à 70 m avec précision 10 m, distanceEffective ≈ 60 m > 50 m
+		double latFar = 36.8065 + (70.0 / 111_320.0);
 
 		PointageResponse resp = pointageService.pointer("collab-1", new CreatePointageRequest(
 				validToken, "ENTREE", latFar, 10.1815, 10.0, now, null, null, null));
@@ -1065,5 +1071,130 @@ class PresencePointageServiceTest {
 		PointageResponse resp = pointageService.pointer("collab-1", req);
 
 		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_PRECISION_GPS);
+	}
+
+	// ─── D-P42 : Compensation d'incertitude GPS combinée strictement bornée ──
+
+	@Test
+	void dP42_interieurPapier_distance34_1m_ancrage12m_accuracy18m_valideEtDistanceBrutePersistee() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.INTERIEUR);
+		site.setRayonMetres(25);
+		site.setPrecisionAncrageMetres(12.0);
+		qrEtSiteValides();
+		double lat34m1 = 36.8065 + (34.1 / 111_320.0);
+
+		PointageResponse resp = pointageService.pointer("collab-1", requete(lat34m1, 18.0, false));
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.VALIDE);
+		assertThat(resp.distanceMetres()).isBetween(33.5, 34.7);
+		ArgumentCaptor<PresencePointage> captor = ArgumentCaptor.forClass(PresencePointage.class);
+		verify(pointageRepository).save(captor.capture());
+		assertThat(captor.getValue().getDistanceMetres()).isBetween(33.5, 34.7);
+	}
+
+	@Test
+	void dP42_exterieurPapier_distance34_1m_ancrage8m_accuracy18m_margePlafonnee15m_valide() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.EXTERIEUR);
+		site.setRayonMetres(25);
+		site.setPrecisionAncrageMetres(8.0);
+		qrEtSiteValides();
+		double lat34m1 = 36.8065 + (34.1 / 111_320.0);
+
+		// Marge plafonnée à min(25 * 0.6, 15) = 15 m → distEff ≈ 19,1 m <= 25 m → VALIDE
+		PointageResponse resp = pointageService.pointer("collab-1", requete(lat34m1, 18.0, false));
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.VALIDE);
+		assertThat(resp.distanceMetres()).isBetween(33.5, 34.7);
+	}
+
+	@Test
+	void dP42_interieurPapier_fraude100m_accuracyDegradee80m_margePlafonnee35m_rejeteEtAlerteRo() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.INTERIEUR);
+		site.setRayonMetres(25);
+		qrEtSiteValides();
+		double lat100m = 36.8065 + (100.0 / 111_320.0);
+
+		// Marge plafonnée à 35 m → distEff ≈ 65 m > max(25, 50) = 50 m → trop loin + alerte RO
+		PointageResponse resp = pointageService.pointer("collab-1", requete(lat100m, 80.0, false));
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
+		assertThat(resp.distanceMetres()).isBetween(98.0, 102.0);
+		verify(alerteEchecs).apresRefus(any(PresencePointage.class));
+		verify(alerteEchecs).apresRefusTropLoin(any(PresencePointage.class),
+				org.mockito.ArgumentMatchers.eq(site),
+				org.mockito.ArgumentMatchers.eq(25),
+				org.mockito.ArgumentMatchers.eq(50));
+	}
+
+	@Test
+	void dP42_exterieurPapier_fraude60m_accuracy12m_rejeteHorsZoneEtAlerteEchecs() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.EXTERIEUR);
+		site.setRayonMetres(25);
+		qrEtSiteValides();
+		double lat60m = 36.8065 + (60.0 / 111_320.0);
+
+		// Marge = 12 m → distEff ≈ 48 m : > rayon 25 m (REJETE_HORS_ZONE + apresRefus), mais <= seuilTropLoin 50 m
+		PointageResponse resp = pointageService.pointer("collab-1", requete(lat60m, 12.0, false));
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
+		assertThat(resp.distanceMetres()).isBetween(58.5, 61.5);
+		verify(alerteEchecs).apresRefus(any(PresencePointage.class));
+		verify(alerteEchecs, org.mockito.Mockito.never()).apresRefusTropLoin(any(), any(),
+				org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
+	}
+
+	@Test
+	void dP42_interieurEcran_deriveIndoor45m_accuracy20m_valideParSeuilAntiFraude100m() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.INTERIEUR);
+		site.setRayonMetres(25);
+		siteEnModeEcran(2);
+		String dyn = qrDynamique.construire(site.getId(), 2, QrDynamiqueService.fenetre(Instant.now()));
+		double lat45m = 36.8065 + (45.0 / 111_320.0);
+		CreatePointageRequest req = new CreatePointageRequest(
+				dyn, "ENTREE", lat45m, 10.1815, 20.0, now, "device-1", null, false);
+
+		PointageResponse resp = pointageService.pointer("collab-1", req);
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.VALIDE);
+		assertThat(resp.distanceMetres()).isBetween(44.0, 46.0);
+		org.mockito.Mockito.verifyNoInteractions(alerteEchecs);
+	}
+
+	@Test
+	void dP42_interieurEcran_fraudeWhatsapp180m_accuracy15m_rejeteEtAlerteRo() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.INTERIEUR);
+		site.setRayonMetres(25);
+		siteEnModeEcran(2);
+		String dyn = qrDynamique.construire(site.getId(), 2, QrDynamiqueService.fenetre(Instant.now()));
+		double lat180m = 36.8065 + (180.0 / 111_320.0);
+		CreatePointageRequest req = new CreatePointageRequest(
+				dyn, "ENTREE", lat180m, 10.1815, 15.0, now, "device-1", null, false);
+
+		PointageResponse resp = pointageService.pointer("collab-1", req);
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
+		assertThat(resp.distanceMetres()).isBetween(178.0, 182.0);
+		verify(alerteEchecs).apresRefus(any(PresencePointage.class));
+		verify(alerteEchecs).apresRefusTropLoin(any(PresencePointage.class),
+				org.mockito.ArgumentMatchers.eq(site),
+				org.mockito.ArgumentMatchers.eq(25),
+				org.mockito.ArgumentMatchers.eq(50));
+	}
+
+	@Test
+	void dP42_exterieur_rayon5m_distance10m_accuracy4m_margePlafonnee3m_rejeteSansAlerteTropLoin() {
+		site.setTypeLieu(com.hr.presence.domain.TypeLieu.EXTERIEUR);
+		site.setRayonMetres(5);
+		qrEtSiteValides();
+		double lat10m = 36.8065 + (10.0 / 111_320.0);
+
+		// Marge plafonnée à 0.6 × 5 = 3 m → distEff ≈ 7 m > 5 m (REJETE_HORS_ZONE) et <= 50 m (sans alerte trop loin)
+		PointageResponse resp = pointageService.pointer("collab-1", requete(lat10m, 4.0, false));
+
+		assertThat(resp.statut()).isEqualTo(PointageStatut.REJETE_HORS_ZONE);
+		assertThat(resp.distanceMetres()).isBetween(9.5, 10.5);
+		verify(alerteEchecs).apresRefus(any(PresencePointage.class));
+		verify(alerteEchecs, org.mockito.Mockito.never()).apresRefusTropLoin(any(), any(),
+				org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
 	}
 }

@@ -139,6 +139,32 @@ class _PresenceSitesAdminScreenState
       );
       return;
     }
+    if (moyenne.dispersionMetres > 12.0) {
+      final enregistrerQuandMeme = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Signal instable pendant la pose'),
+          content: Text(
+            'Signal instable pendant la pose : écart de ${moyenne.dispersionMetres.toStringAsFixed(1)} m. '
+            'Voulez-vous remesurer ou enregistrer quand même ?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Enregistrer quand même'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Remesurer'),
+            ),
+          ],
+        ),
+      );
+      if (enregistrerQuandMeme != true || !mounted) {
+        if (mounted) setState(() => _savingSiteId = null);
+        return;
+      }
+    }
 
     try {
       await ref.read(presenceRepositoryProvider).enregistrerEmplacement(
@@ -303,13 +329,22 @@ class _MesureDialog extends StatelessWidget {
         valueListenable: progression,
         builder: (context, mesures, _) {
           final moyenne = GpsCalcul.moyenne(mesures);
+          final dernier = mesures.isNotEmpty ? mesures.last : null;
+          final source = dernier == null
+              ? null
+              : ((dernier.isGnss || dernier.provider == 'gps')
+                  ? 'GNSS'
+                  : 'Fused');
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const LinearProgressIndicator(),
               const SizedBox(height: 16),
-              Text('Restez immobile. ${mesures.length} mesure(s)…'),
+              Text(
+                'Restez immobile. ${mesures.length} mesure(s)'
+                '${source != null ? ' · Source : $source' : ''}…',
+              ),
               if (moyenne != null) ...[
                 const SizedBox(height: 6),
                 Text(

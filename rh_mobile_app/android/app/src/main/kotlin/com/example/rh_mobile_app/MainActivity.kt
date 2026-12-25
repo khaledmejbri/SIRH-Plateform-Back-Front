@@ -120,17 +120,27 @@ class MainActivity : FlutterActivity() {
                 lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
         }
 
-    private fun hasLocationPermission(): Boolean {
-        val fine = ContextCompat.checkSelfPermission(
+    private fun hasFineLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.ACCESS_FINE_LOCATION,
         ) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasLocationPermission(): Boolean {
         val coarse = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.ACCESS_COARSE_LOCATION,
         ) == PackageManager.PERMISSION_GRANTED
-        return fine || coarse
+        return hasFineLocationPermission() || coarse
     }
+
+    /** Vrai si la mesure provient du GNSS pur ou d'une source fusionnée fine (altitude + <= 12 m, hors réseau). */
+    private fun isGnssLocation(location: Location): Boolean =
+        location.provider == LocationManager.GPS_PROVIDER ||
+            (location.provider != LocationManager.NETWORK_PROVIDER &&
+                location.hasAltitude() &&
+                location.hasAccuracy() &&
+                location.accuracy <= 12f)
 
     private fun isPlayServicesAvailable(): Boolean = try {
         GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(this) == ConnectionResult.SUCCESS
@@ -148,11 +158,15 @@ class MainActivity : FlutterActivity() {
         return if (wallDelta >= 0L) wallDelta else 0L
     }
 
-    /** Score de qualité (plus petit = meilleur) : pénalise NETWORK_PROVIDER seul, souvent biaisé en intérieur. */
+    /** Score de qualité (plus petit = meilleur) : favorise GPS_PROVIDER (-4 m) et pénalise NETWORK_PROVIDER (+15 m). */
     private fun accuracyScore(location: Location): Float {
         val acc = if (location.hasAccuracy()) location.accuracy else 999f
-        val networkPenalty = if (location.provider == LocationManager.NETWORK_PROVIDER) 15f else 0f
-        return acc + networkPenalty
+        val providerAdjust = when (location.provider) {
+            LocationManager.GPS_PROVIDER -> -4f
+            LocationManager.NETWORK_PROVIDER -> 15f
+            else -> 0f
+        }
+        return acc + providerAdjust
     }
 
     private fun buildHighAccuracyRequest(): LocationRequest =
@@ -179,8 +193,43 @@ class MainActivity : FlutterActivity() {
         }
 
     /**
-     * Flux continu haute précision (FusedLocationProviderClient avec repli LocationManager) :
-     * garde la puce GNSS / fusion active sans coupure pour la pose 15 s, le préchauffage pointage et le test terrain.
+     * Filtre anti-biais Wi-Fi / NLP (D-P42) :
+     * mémorise le dernier fix GNSS pur et rejette les fixes fusionnés/réseau moins précis
+     * ou décalés de plus de 15 m tant que ce GNSS a moins de 3 s.
+     * Un faux GPS (isMock) n'est JAMAIS filtré.
+     */
+    private class GnssAntiBiasFilter(private val maxAgeMs: Long) {
+        private var lastGnssLocation: Location? = null
+        private var lastGnssElapsedNanos: Long = 0L
+
+        fun shouldAccept(location: Location, isMock: Boolean, ageMs: Long): Boolean {
+            if (isMock) return true
+            if (ageMs > maxAgeMs) return false
+            val nowNanos = SystemClock.elapsedRealtimeNanos()
+            if (location.provider == LocationManager.GPS_PROVIDER) {
+                if (location.hasAccuracy() && location.accuracy <= 20f) {
+                    lastGnssLocation = location
+                    lastGnssElapsedNanos = nowNanos
+                }
+                return true
+            }
+            val lastGnss = lastGnssLocation
+            if (lastGnss != null && lastGnss.hasAccuracy() && lastGnss.accuracy <= 15f) {
+                val gnssAgeMs = (nowNanos - lastGnssElapsedNanos) / 1_000_000L
+                if (gnssAgeMs in 0L..2_999L) {
+                    val lessAccurate = !location.hasAccuracy() || location.accuracy > lastGnss.accuracy + 3f
+                    val jumped = location.distanceTo(lastGnss) > 15f
+                    if (lessAccurate || jumped) return false
+                }
+            }
+            return true
+        }
+    }
+
+    /**
+     * Flux continu haute précision (D-P42) :
+     * écoute simultanée FusedLocationProviderClient + LocationManager.GPS_PROVIDER quand Play Services est dispo,
+     * avec filtrage anti-biais Wi-Fi/NLP.
      */
     @SuppressLint("MissingPermission")
     private fun startLocationStream(events: EventChannel.EventSink) {
@@ -199,17 +248,21 @@ class MainActivity : FlutterActivity() {
 
         val mainHandler = Handler(Looper.getMainLooper())
         var active = true
+        val filter = GnssAntiBiasFilter(maxAgeMs = 6_000L)
 
         fun emitIfFresh(location: Location) {
             if (!active) return
-            // Anti-fraude : un faux GPS est toujours remonté immédiatement ; les fixes normaux périmés (> 8 s) sont ignorés.
-            if (!isMock(location) && locationAgeMs(location) > 8_000L) return
+            // Anti-fraude : un faux GPS est toujours remonté immédiatement sans filtre.
+            if (!filter.shouldAccept(location, isMock(location), locationAgeMs(location))) return
             mainHandler.post {
                 if (active) {
                     events.success(locationMap(location))
                 }
             }
         }
+
+        val stoppers = mutableListOf<() -> Unit>()
+        var fusedStarted = false
 
         if (isPlayServicesAvailable()) {
             try {
@@ -222,17 +275,62 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 client.requestLocationUpdates(buildHighAccuracyRequest(), callback, Looper.getMainLooper())
-                activeStreamStopper = {
-                    active = false
+                stoppers.add {
                     try {
                         client.removeLocationUpdates(callback)
                     } catch (_: Exception) {
                     }
                 }
-                return
+                fusedStarted = true
             } catch (_: Exception) {
-                // Repli transparent vers LocationManager si Play Services échoue.
+                fusedStarted = false
             }
+
+            if (fusedStarted && hasFineLocationPermission()) {
+                val gpsEnabled = try {
+                    lm.allProviders.contains(LocationManager.GPS_PROVIDER) &&
+                        lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                } catch (_: Exception) {
+                    false
+                }
+                if (gpsEnabled) {
+                    val gpsListener = object : LocationListener {
+                        override fun onLocationChanged(location: Location) {
+                            emitIfFresh(location)
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                        override fun onProviderEnabled(provider: String) {}
+                        override fun onProviderDisabled(provider: String) {}
+                    }
+                    try {
+                        lm.requestLocationUpdates(
+                            LocationManager.GPS_PROVIDER,
+                            500L,
+                            0f,
+                            gpsListener,
+                            Looper.getMainLooper(),
+                        )
+                        stoppers.add {
+                            try {
+                                lm.removeUpdates(gpsListener)
+                            } catch (_: Exception) {
+                            }
+                        }
+                    } catch (_: SecurityException) {
+                    } catch (_: IllegalArgumentException) {
+                    }
+                }
+            }
+        }
+
+        if (fusedStarted) {
+            activeStreamStopper = {
+                active = false
+                for (stopper in stoppers) stopper()
+            }
+            return
         }
 
         val providers = enabledLocationManagerProviders(lm)
@@ -283,10 +381,10 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Acquisition ponctuelle avec fenêtre de convergence (3,5 s) :
-     * - ne renvoie plus un cache NETWORK_PROVIDER imprécis ou périmé ;
-     * - utilise FusedLocationProviderClient (Play Services) avec repli LocationManager ;
-     * - n'interrompt plus l'écoute au 1er fix réseau <= 25 m (souvent biaisé de 30-50 m en intérieur).
+     * Acquisition ponctuelle double source avec grâce adaptative (3,5 s -> 6,5 s, timeout 12 s) :
+     * - ne renvoie jamais un cache NETWORK_PROVIDER ou périmé (>= 6 s) ;
+     * - écoute FusedLocationProviderClient + GPS_PROVIDER en parallèle avec filtre anti-biais ;
+     * - prolonge automatiquement jusqu'à 6,5 s si la meilleure précision dépasse 15 m à 3,5 s.
      */
     @SuppressLint("MissingPermission")
     private fun obtainPosition(result: MethodChannel.Result, fresh: Boolean = false) {
@@ -313,16 +411,16 @@ class MainActivity : FlutterActivity() {
                 }
             }.filter { loc ->
                 !isMock(loc) &&
-                    locationAgeMs(loc) < 8_000L &&
+                    locationAgeMs(loc) < 6_000L &&
                     loc.hasAccuracy() &&
                     loc.accuracy <= 10f &&
-                    loc.provider != LocationManager.NETWORK_PROVIDER
+                    isGnssLocation(loc)
             }.minByOrNull { accuracyScore(it) }
         } else {
             null
         }
 
-        // Cache utilisé uniquement s'il est très récent (< 8 s), très précis (<= 10 m) et hors NETWORK_PROVIDER seul.
+        // Cache utilisé uniquement s'il est très récent (< 6 s), très précis (<= 10 m) et GNSS (jamais NETWORK_PROVIDER).
         if (freshCached != null) {
             result.success(locationMap(freshCached))
             return
@@ -334,15 +432,19 @@ class MainActivity : FlutterActivity() {
         var bestLocation: Location? = null
         var preciseCount = 0
         var graceElapsed = false
-        var stopUpdates: (() -> Unit)? = null
+        val stoppers = mutableListOf<() -> Unit>()
+        val filter = GnssAntiBiasFilter(maxAgeMs = 8_000L)
         lateinit var graceRunnable: Runnable
+        lateinit var extendedGraceRunnable: Runnable
         lateinit var timeoutRunnable: Runnable
 
         fun cleanup() {
             mainHandler.removeCallbacks(graceRunnable)
+            mainHandler.removeCallbacks(extendedGraceRunnable)
             mainHandler.removeCallbacks(timeoutRunnable)
-            stopUpdates?.invoke()
-            stopUpdates = null
+            val snapshot = stoppers.toList()
+            stoppers.clear()
+            for (stopper in snapshot) stopper()
         }
 
         fun deliverSuccess(location: Location) {
@@ -361,14 +463,13 @@ class MainActivity : FlutterActivity() {
 
         fun handleFix(location: Location) {
             if (delivered) return
+            val mock = isMock(location)
             // Un faux GPS est toujours détecté et transmis immédiatement (zéro contournement).
-            if (isMock(location)) {
+            if (mock) {
                 deliverSuccess(location)
                 return
             }
-            // Ignore les positions périmées rejouées par Android au démarrage de l'écoute.
-            val maxAgeMs = if (fresh) 8_000L else 10_000L
-            if (locationAgeMs(location) > maxAgeMs) return
+            if (!filter.shouldAccept(location, mock, locationAgeMs(location))) return
 
             val currentBest = bestLocation
             if (currentBest == null || accuracyScore(location) < accuracyScore(currentBest)) {
@@ -389,12 +490,23 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        graceRunnable = Runnable {
+        extendedGraceRunnable = Runnable {
             if (delivered) return@Runnable
             graceElapsed = true
             val best = bestLocation
             if (best != null) {
                 deliverSuccess(best)
+            }
+        }
+
+        graceRunnable = Runnable {
+            if (delivered) return@Runnable
+            val best = bestLocation
+            if (best != null && best.hasAccuracy() && best.accuracy <= 15f) {
+                deliverSuccess(best)
+            } else {
+                // Prolongation adaptative de 3,5 s à 6,5 s pour laisser converger la puce GNSS.
+                mainHandler.postDelayed(extendedGraceRunnable, 3_000L)
             }
         }
 
@@ -423,7 +535,7 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 client.requestLocationUpdates(buildHighAccuracyRequest(), callback, Looper.getMainLooper())
-                stopUpdates = {
+                stoppers.add {
                     try {
                         client.removeLocationUpdates(callback)
                     } catch (_: Exception) {
@@ -432,6 +544,44 @@ class MainActivity : FlutterActivity() {
                 started = true
             } catch (_: Exception) {
                 started = false
+            }
+
+            if (started && hasFineLocationPermission()) {
+                val gpsEnabled = try {
+                    lm.allProviders.contains(LocationManager.GPS_PROVIDER) &&
+                        lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                } catch (_: Exception) {
+                    false
+                }
+                if (gpsEnabled) {
+                    val gpsListener = object : LocationListener {
+                        override fun onLocationChanged(location: Location) {
+                            handleFix(location)
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                        override fun onProviderEnabled(provider: String) {}
+                        override fun onProviderDisabled(provider: String) {}
+                    }
+                    try {
+                        lm.requestLocationUpdates(
+                            LocationManager.GPS_PROVIDER,
+                            500L,
+                            0f,
+                            gpsListener,
+                            Looper.getMainLooper(),
+                        )
+                        stoppers.add {
+                            try {
+                                lm.removeUpdates(gpsListener)
+                            } catch (_: Exception) {
+                            }
+                        }
+                    } catch (_: SecurityException) {
+                    } catch (_: IllegalArgumentException) {
+                    }
+                }
             }
         }
 
@@ -467,7 +617,7 @@ class MainActivity : FlutterActivity() {
                 deliverError("PERMISSION", "Localisation non autorisée")
                 return
             }
-            stopUpdates = {
+            stoppers.add {
                 try {
                     lm.removeUpdates(listener)
                 } catch (_: Exception) {
@@ -487,6 +637,9 @@ class MainActivity : FlutterActivity() {
             "isMock" to isMock(location),
             "timestampMs" to location.time,
             "provider" to location.provider,
+            "isGnss" to isGnssLocation(location),
+            "elapsedAgeMs" to locationAgeMs(location),
+            "speedMps" to if (location.hasSpeed()) location.speed.toDouble() else null,
         )
 
     /** Position fournie par une appli de faux GPS (D-P01 / D-P02). */
