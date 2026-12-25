@@ -389,13 +389,13 @@ function AppShellContenu() {
                 const ouvert = !!ouverts[m.id];
                 const Ic = m.icon;
                 return (
-                  <div key={m.id} className="shell__nav-groupe">
+                  <div key={m.id} className={`shell__nav-groupe${ouvert ? ' shell__nav-groupe--ouvert' : ''}`}>
                     <button
                       type="button"
-                      className={`shell__nav-groupe-btn${groupeActif === m.id ? ' shell__nav-groupe-btn--actif' : ''}`}
+                      className={`shell__nav-groupe-btn${groupeActif === m.id ? ' shell__nav-groupe-btn--actif' : ''}${ouvert ? ' shell__nav-groupe-btn--ouvert' : ''}`}
                       aria-expanded={ouvert}
                       aria-controls={`nav-${m.id}`}
-                      onClick={() => setOuverts((o) => ({ ...o, [m.id]: !o[m.id] }))}
+                      onClick={() => setOuverts((o) => ({ [m.id]: !o[m.id] }))}
                     >
                       <Ic className="shell__nav-icon" />
                       <span className="shell__nav-label">{m.label}</span>

@@ -49,7 +49,8 @@ summary {
     position: sticky;
     top: 0;
     height: 100vh;
-    overflow-y: auto;
+    width: 272px;
+    overflow: hidden;
     flex-shrink: 0;
     transform: none;
   }
@@ -90,6 +91,9 @@ summary {
 .shell__nav {
   gap: 2px;
   min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-right: 2px;
   padding-bottom: 0.5rem;
 }
 
@@ -105,19 +109,19 @@ summary {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: #64748b;
-  padding: 14px 12px 6px;
+  padding: 12px 10px 4px;
   user-select: none;
 }
 
 .shell__nav-section--first {
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
 .shell__nav-item {
   align-items: center;
   gap: 10px;
-  min-height: 40px;
-  padding: 8px 12px;
+  min-height: 36px;
+  padding: 6px 10px;
   border: none;
   border-radius: var(--radius-sm);
   color: var(--muted);
@@ -141,14 +145,18 @@ summary {
 }
 
 .shell__nav-icon {
-  width: 19px;
-  height: 19px;
+  width: 18px;
+  height: 18px;
   margin-top: 0;
 }
 
 .shell__nav-label {
-  font-size: 0.875rem;
+  font-size: 0.84rem;
   font-weight: 600;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .shell__nav-desc {
