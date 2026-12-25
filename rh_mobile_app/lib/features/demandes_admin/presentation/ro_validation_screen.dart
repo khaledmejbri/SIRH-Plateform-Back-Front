@@ -156,10 +156,7 @@ class _DemandeCard extends ConsumerWidget {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        [
-                          item.demandeurNom ?? 'Demandeur inconnu',
-                          if (item.demandeurMatricule != null) item.demandeurMatricule!,
-                        ].join(' · '),
+                        item.demandeurNom ?? 'Demandeur inconnu',
                         style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,

@@ -1,10 +1,12 @@
 package com.hr.engagement.notes;
 
 import com.hr.commun.societe.SocieteContexte;
+import com.hr.engagement.chatbot.ChatbotReferentielClient;
 import com.hr.engagement.notes.NoteDtos.*;
 import com.hr.engagement.web.EngagementMetierException;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -41,6 +43,7 @@ public class NoteServiceMetier {
 	private final StockageImageService stockageImageService;
 	private final ApplicationEventPublisher eventPublisher;
 	private final TransactionTemplate txTemplate;
+	private final ChatbotReferentielClient referentielClient;
 
 	public NoteServiceMetier(
 			NoteServiceRepository noteRepo,
@@ -51,6 +54,21 @@ public class NoteServiceMetier {
 			StockageImageService stockageImageService,
 			ApplicationEventPublisher eventPublisher,
 			ObjectProvider<PlatformTransactionManager> txManagerProvider) {
+		this(noteRepo, compteurRepo, likeRepo, commentaireRepo, lectureRepo,
+				stockageImageService, eventPublisher, txManagerProvider, null);
+	}
+
+	@Autowired
+	public NoteServiceMetier(
+			NoteServiceRepository noteRepo,
+			CompteurNumeroRepository compteurRepo,
+			NoteLikeRepository likeRepo,
+			NoteCommentaireRepository commentaireRepo,
+			NoteLectureRepository lectureRepo,
+			StockageImageService stockageImageService,
+			ApplicationEventPublisher eventPublisher,
+			ObjectProvider<PlatformTransactionManager> txManagerProvider,
+			ChatbotReferentielClient referentielClient) {
 		this.noteRepo = noteRepo;
 		this.compteurRepo = compteurRepo;
 		this.likeRepo = likeRepo;
@@ -60,6 +78,7 @@ public class NoteServiceMetier {
 		this.eventPublisher = eventPublisher;
 		PlatformTransactionManager txManager = txManagerProvider != null ? txManagerProvider.getIfAvailable() : null;
 		this.txTemplate = txManager != null ? new TransactionTemplate(txManager) : null;
+		this.referentielClient = referentielClient;
 	}
 
 	@Transactional(readOnly = true)
@@ -386,7 +405,12 @@ public class NoteServiceMetier {
 		Pageable pageable = PageRequest.of(Math.max(0, page), Math.min(100, Math.max(1, taille)));
 		Page<NoteLecture> result = lectureRepo.findByNoteIdOrderByLuLeDesc(noteId, pageable);
 		List<LectureResponse> contenu = result.getContent().stream()
-				.map(l -> new LectureResponse(l.getId(), l.getNoteId(), l.getCompteId(), l.getNomComplet(), l.getLuLe()))
+				.map(l -> new LectureResponse(
+						l.getId(),
+						l.getNoteId(),
+						l.getCompteId(),
+						resoudreNomAffiche(l.getCompteId(), l.getNomComplet(), "Collaborateur"),
+						l.getLuLe()))
 				.toList();
 		return new PageResponse<>(contenu, result.getNumber(), result.getSize(), result.getTotalElements(), result.getTotalPages());
 	}
@@ -479,7 +503,7 @@ public class NoteServiceMetier {
 				aImage,
 				imageUrl,
 				n.getAuteurCompteId(),
-				n.getAuteurNom(),
+				resoudreNomAffiche(n.getAuteurCompteId(), n.getAuteurNom(), "Direction RH"),
 				n.getAuteurRole(),
 				nbLikes,
 				nbCommentaires,
@@ -499,12 +523,23 @@ public class NoteServiceMetier {
 				c.getId(),
 				c.getNoteId(),
 				c.getAuteurCompteId(),
-				c.getAuteurNom(),
+				resoudreNomAffiche(c.getAuteurCompteId(), c.getAuteurNom(), "Collaborateur"),
 				c.getAuteurRole(),
 				c.getContenu(),
 				supprimable,
 				c.getCreeLe()
 		);
+	}
+
+	private String resoudreNomAffiche(UUID compteId, String nomStocke, String repli) {
+		if (!ChatbotReferentielClient.estCodeOuVide(nomStocke)) {
+			return nomStocke.trim();
+		}
+		if (referentielClient != null && compteId != null) {
+			UUID societeId = SocieteContexte.couranteOuVide().orElse(null);
+			return referentielClient.resoudreNomComplet(societeId, compteId, null, repli);
+		}
+		return repli;
 	}
 
 	private record ImageMeta(String cleObjet, String contentType) {

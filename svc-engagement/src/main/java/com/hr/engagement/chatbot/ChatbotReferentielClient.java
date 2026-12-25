@@ -10,14 +10,18 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * Couche 2 du chatbot : appel lecture seule en Virtual Thread vers {@code svc-referentiel-rh}
@@ -27,10 +31,13 @@ import java.util.concurrent.TimeUnit;
 public class ChatbotReferentielClient {
 
 	private static final Logger log = LoggerFactory.getLogger(ChatbotReferentielClient.class);
+	private static final Duration CACHE_NOM_TTL = Duration.ofMinutes(10);
+	private static final Pattern CODE_OU_UUID = Pattern.compile("^[A-Za-z0-9._-]+$");
 
 	private final RestClient restClient;
 	private final Semaphore semaphore;
 	private final ExecutorService virtualExecutor;
+	private final ConcurrentHashMap<String, NomEnCache> cacheNoms = new ConcurrentHashMap<>();
 
 	public ChatbotReferentielClient(
 			@Qualifier("referentielRestClient") RestClient restClient,
@@ -70,6 +77,49 @@ public class ChatbotReferentielClient {
 			log.debug("Appel synthèse assistant en erreur : {}", ex.getMessage());
 			return Optional.empty();
 		}
+	}
+
+	/**
+	 * Vrai si la valeur est vide ou ressemble à un code/matricule/UUID plutôt qu'à un nom complet (ex. DRH01, COL-WEB).
+	 */
+	public static boolean estCodeOuVide(String nom) {
+		if (nom == null || nom.isBlank()) {
+			return true;
+		}
+		String trimmed = nom.trim();
+		return !trimmed.contains(" ") && CODE_OU_UUID.matcher(trimmed).matches();
+	}
+
+	/**
+	 * Résout le nom complet du collaborateur via {@code svc-referentiel-rh} (cache mémoire 10 min)
+	 * afin de ne jamais afficher son code/matricule dans les notes, commentaires, lectures ou le chatbot.
+	 */
+	public String resoudreNomComplet(UUID societeId, UUID compteId, String nomJwt, String repli) {
+		if (!estCodeOuVide(nomJwt)) {
+			return nomJwt.trim();
+		}
+		if (societeId == null || compteId == null) {
+			return repli;
+		}
+		String cle = societeId + ":" + compteId;
+		Instant maintenant = Instant.now();
+		NomEnCache enCache = cacheNoms.get(cle);
+		if (enCache != null && enCache.expireLe().isAfter(maintenant)) {
+			return enCache.nom();
+		}
+		Optional<SyntheseAssistantResponse> synthese = chargerSyntheseAsync(societeId, compteId);
+		if (synthese.isPresent()) {
+			String nom = synthese.get().nomComplet();
+			if (nom != null && !nom.isBlank()) {
+				String propre = nom.trim();
+				cacheNoms.put(cle, new NomEnCache(propre, maintenant.plus(CACHE_NOM_TTL)));
+				return propre;
+			}
+		}
+		return repli;
+	}
+
+	private record NomEnCache(String nom, Instant expireLe) {
 	}
 
 	@JsonIgnoreProperties(ignoreUnknown = true)

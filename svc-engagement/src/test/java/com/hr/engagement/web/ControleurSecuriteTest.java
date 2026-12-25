@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hr.commun.societe.SocieteContexte;
 import com.hr.engagement.chatbot.ChatbotAdminFaqController;
 import com.hr.engagement.chatbot.ChatbotController;
+import com.hr.engagement.chatbot.ChatbotReferentielClient;
 import com.hr.engagement.chatbot.ChatbotService;
 import com.hr.engagement.config.SecurityConfig;
 import com.hr.engagement.idempotence.IdempotencyService;
@@ -57,6 +58,8 @@ class ControleurSecuriteTest {
 	private SseHubService sseHubService;
 	@MockitoBean
 	private ChatbotService chatbotService;
+	@MockitoBean
+	private ChatbotReferentielClient chatbotReferentielClient;
 	@MockitoBean(name = "engagementVirtualExecutor")
 	private ExecutorService engagementVirtualExecutor;
 

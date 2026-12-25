@@ -329,7 +329,7 @@ class _DashboardPage extends ConsumerWidget {
               ),
             ),
 
-            // ── File validation : JWT RO/RESPONSABLE ou file non vide (manager nœud) ──
+            // ── File validation : affichée uniquement s'il y a au moins une demande en attente ──
             SliverToBoxAdapter(
               child: userAsync.when(
                 loading: () => const SizedBox.shrink(),
@@ -339,19 +339,16 @@ class _DashboardPage extends ConsumerWidget {
                         data: (l) => l.length,
                         orElse: () => 0,
                       );
-                  final montre = (user?.peutValiderFile == true) || pending > 0;
-                  if (user == null || !montre) {
+                  if (user == null || pending == 0) {
                     return const SizedBox.shrink();
                   }
-                  final libelle = user.jwtRoles.libelleHabilitation ??
-                      (pending > 0
-                          ? 'Responsable d’unité'
-                          : 'Responsable opérationnel');
+                  final libelle =
+                      '$pending demande${pending > 1 ? 's' : ''} en attente de validation';
                   return Padding(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                     child: _RoBanner(
                       libelle: libelle,
-                      isRo: user.isRo || (!user.isChefDept && pending > 0),
+                      isRo: user.isRo || !user.isChefDept,
                     ),
                   );
                 },
@@ -523,7 +520,7 @@ class _DashboardPage extends ConsumerWidget {
               ),
             ),
 
-            const SliverToBoxAdapter(child: SizedBox(height: 24)),
+            const SliverToBoxAdapter(child: SizedBox(height: 96)),
           ],
         ),
       ),
@@ -677,7 +674,7 @@ class _RoBanner extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '$libelle — demandes de votre nœud à valider',
+                    libelle,
                     style: const TextStyle(
                       fontSize: 12,
                       color: AppTheme.textTertiary,

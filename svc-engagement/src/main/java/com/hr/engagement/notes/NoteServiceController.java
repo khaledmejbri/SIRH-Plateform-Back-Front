@@ -1,6 +1,7 @@
 package com.hr.engagement.notes;
 
 import com.hr.commun.societe.SocieteContexte;
+import com.hr.engagement.chatbot.ChatbotReferentielClient;
 import com.hr.engagement.idempotence.IdempotencyService;
 import com.hr.engagement.notes.NoteDtos.*;
 import com.hr.engagement.tempsreel.SseHubService;
@@ -36,14 +37,17 @@ public class NoteServiceController {
 	private final NoteServiceMetier service;
 	private final IdempotencyService idempotencyService;
 	private final SseHubService sseHubService;
+	private final ChatbotReferentielClient referentielClient;
 
 	public NoteServiceController(
 			NoteServiceMetier service,
 			IdempotencyService idempotencyService,
-			SseHubService sseHubService) {
+			SseHubService sseHubService,
+			ChatbotReferentielClient referentielClient) {
 		this.service = service;
 		this.idempotencyService = idempotencyService;
 		this.sseHubService = sseHubService;
+		this.referentielClient = referentielClient;
 	}
 
 	@GetMapping
@@ -83,7 +87,10 @@ public class NoteServiceController {
 
 	@PutMapping("/{id}/lecture")
 	public NoteResponse accuserLecture(@PathVariable UUID id, Authentication auth) {
-		return service.accuserLecture(id, IdentiteJwt.compteId(auth), IdentiteJwt.nomAffiche(auth));
+		UUID compteId = IdentiteJwt.compteId(auth);
+		String nom = referentielClient.resoudreNomComplet(
+				SocieteContexte.courante(), compteId, IdentiteJwt.nomAffiche(auth), "Collaborateur");
+		return service.accuserLecture(id, compteId, nom);
 	}
 
 	@GetMapping("/{id}/commentaires")
@@ -103,7 +110,8 @@ public class NoteServiceController {
 			@Valid @RequestBody CreerCommentaireRequest request,
 			Authentication auth) {
 		UUID compteId = IdentiteJwt.compteId(auth);
-		String nom = IdentiteJwt.nomAffiche(auth);
+		String nom = referentielClient.resoudreNomComplet(
+				SocieteContexte.courante(), compteId, IdentiteJwt.nomAffiche(auth), "Collaborateur");
 		String role = IdentiteJwt.rolePrincipal(auth);
 		return idempotencyService.executer(
 				compteId,

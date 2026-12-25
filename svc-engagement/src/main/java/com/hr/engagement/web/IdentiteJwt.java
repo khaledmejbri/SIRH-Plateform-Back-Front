@@ -49,12 +49,9 @@ public final class IdentiteJwt {
 			if (nom != null && !nom.isBlank()) {
 				return nom.trim();
 			}
-			String sub = jwt.getSubject();
-			if (sub != null && !sub.isBlank()) {
-				return sub.trim();
-			}
 		}
-		return "Utilisateur";
+		// Ne jamais retourner jwt.getSubject() : c'est le code/matricule du collaborateur.
+		return null;
 	}
 
 	public static String rolePrincipal(Authentication auth) {

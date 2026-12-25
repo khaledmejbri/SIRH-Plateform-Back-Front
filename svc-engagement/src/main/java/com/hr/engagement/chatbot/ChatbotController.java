@@ -80,7 +80,7 @@ public class ChatbotController {
 			Authentication auth) {
 		UUID societeId = SocieteContexte.courante();
 		UUID compteId = IdentiteJwt.compteId(auth);
-		String nom = IdentiteJwt.nomAffiche(auth);
+		String nom = IdentiteJwt.nomAffiche(auth) != null ? IdentiteJwt.nomAffiche(auth) : "Collaborateur";
 		Set<String> roles = extraireRoles(auth);
 
 		return idempotencyService.executer(
@@ -105,7 +105,7 @@ public class ChatbotController {
 
 		UUID societeId = SocieteContexte.courante();
 		UUID compteId = IdentiteJwt.compteId(auth);
-		String nom = IdentiteJwt.nomAffiche(auth);
+		String nom = IdentiteJwt.nomAffiche(auth) != null ? IdentiteJwt.nomAffiche(auth) : "Collaborateur";
 		Set<String> roles = extraireRoles(auth);
 
 		// Exécuter l'idempotence et le traitement avant d'ouvrir le stream asynchrone

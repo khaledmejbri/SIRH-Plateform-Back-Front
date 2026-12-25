@@ -1,5 +1,7 @@
 package com.hr.engagement.notes;
 
+import com.hr.commun.societe.SocieteContexte;
+import com.hr.engagement.chatbot.ChatbotReferentielClient;
 import com.hr.engagement.idempotence.IdempotencyService;
 import com.hr.engagement.notes.NoteDtos.*;
 import com.hr.engagement.web.IdentiteJwt;
@@ -29,10 +31,15 @@ public class NoteServiceAdminController {
 
 	private final NoteServiceMetier service;
 	private final IdempotencyService idempotencyService;
+	private final ChatbotReferentielClient referentielClient;
 
-	public NoteServiceAdminController(NoteServiceMetier service, IdempotencyService idempotencyService) {
+	public NoteServiceAdminController(
+			NoteServiceMetier service,
+			IdempotencyService idempotencyService,
+			ChatbotReferentielClient referentielClient) {
 		this.service = service;
 		this.idempotencyService = idempotencyService;
+		this.referentielClient = referentielClient;
 	}
 
 	@GetMapping
@@ -59,7 +66,8 @@ public class NoteServiceAdminController {
 			@Valid @RequestBody CreerNoteRequest request,
 			Authentication auth) {
 		UUID compteId = IdentiteJwt.compteId(auth);
-		String nom = IdentiteJwt.nomAffiche(auth);
+		String nom = referentielClient.resoudreNomComplet(
+				SocieteContexte.courante(), compteId, IdentiteJwt.nomAffiche(auth), "Direction RH");
 		String role = IdentiteJwt.rolePrincipal(auth);
 		return idempotencyService.executer(
 				compteId,
