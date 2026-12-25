@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - UAT
+      - UAT2
       - delivery
   workflow_dispatch:
 

@@ -443,7 +443,7 @@ export default function CollaborateursPage() {
                   : <p className="detail-vide">Aucun collaborateur.</p>
               ) : (
               <div className="table-wrap">
-                <table className="data-table">
+                <table className="data-table data-table--collab">
                   <thead>
                     <tr>
                       <th>Matricule</th>
@@ -453,17 +453,17 @@ export default function CollaborateursPage() {
                       <th>Famille / niveau</th>
                       <th>Statut</th>
                       <th>Compte</th>
-                      <th><span className="sr-only">Actions</span></th>
+                      <th className="cell-actions"><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody>
                     {pageRows.map((r) => (
                       <tr key={r.identifiant}>
-                        <td className="mono">{r.matricule}</td>
-                        <td>
+                        <td className="mono cell-nowrap">{r.matricule}</td>
+                        <td className="cell-nowrap">
                           <DetailLink type="collaborateur" id={r.identifiant} libelle={`${r.prenom} ${nomCollaborateur(r)}`.trim()} />
                         </td>
-                        <td className="muted">{r.courriel_professionnel ?? '—'}</td>
+                        <td className="muted cell-email">{r.courriel_professionnel ?? '—'}</td>
                         <td>
                           {libelleProfilAcces(r.profil_acces ?? PROFIL_DEFAUT)}
                         </td>
@@ -482,9 +482,9 @@ export default function CollaborateursPage() {
                         </td>
                         <td><StatusBadge referentiel="STATUT_COLLABORATEUR" statut={r.statut} label={libelle('statutCollaborateur', r.statut)} /></td>
                         <td>{r.compte_utilisateur_id ? <StatusBadge referentiel="STATUT_COLLABORATEUR" statut="VALIDE" label="Lié" /> : '—'}</td>
-                        <td>
+                        <td className="cell-actions">
                           {lectureSeule ? (
-                            <div className="page__head-actions">
+                            <div className="collab-actions">
                               <button
                                 type="button"
                                 className="btn btn--ghost btn--sm"
@@ -494,7 +494,7 @@ export default function CollaborateursPage() {
                               </button>
                             </div>
                           ) : (
-                            <div className="page__head-actions">
+                            <div className="collab-actions">
                               <button
                                 type="button"
                                 className="btn btn--ghost btn--sm"

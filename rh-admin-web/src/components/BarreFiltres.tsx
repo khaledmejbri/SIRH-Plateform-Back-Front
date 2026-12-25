@@ -174,6 +174,13 @@ export default function BarreFiltres({
           </div>
         ) : null}
         {children}
+      </div>
+      <div className="barre-filtres__pied">
+        <p className="barre-filtres__compteur muted small" aria-live="polite" role="status">
+          {pluriel(nbResultats, 'résultat')}
+          {nbTotal != null && nbTotal !== nbResultats ? ` sur ${nbTotal}` : ''}
+          {note ? ` · ${note}` : ''}
+        </p>
         {nbActifs > 0 ? (
           <button type="button" className="btn btn--ghost btn--sm" onClick={onReinitialiser}>
             <Icon name="refresh" size={14} />
@@ -181,11 +188,6 @@ export default function BarreFiltres({
           </button>
         ) : null}
       </div>
-      <p className="barre-filtres__compteur muted small" aria-live="polite" role="status">
-        {pluriel(nbResultats, 'résultat')}
-        {nbTotal != null && nbTotal !== nbResultats ? ` sur ${nbTotal}` : ''}
-        {note ? ` · ${note}` : ''}
-      </p>
     </div>
   );
 }

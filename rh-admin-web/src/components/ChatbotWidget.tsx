@@ -19,9 +19,22 @@ export function estRouteWebInterne(route?: string | null): route is string {
   return typeof route === 'string' && route.startsWith('/app/');
 }
 
-export default function ChatbotWidget() {
+export default function ChatbotWidget({
+  ouvert: ouvertProp,
+  onToggle,
+}: {
+  ouvert?: boolean;
+  onToggle?: (ouvert: boolean) => void;
+} = {}) {
   const navigate = useNavigate();
-  const [ouvert, setOuvert] = useState(false);
+  const estControle = ouvertProp !== undefined;
+  const [ouvertLocal, setOuvertLocal] = useState(false);
+  const ouvert = estControle ? ouvertProp : ouvertLocal;
+  const setOuvert = (val: boolean | ((prev: boolean) => boolean)) => {
+    const next = typeof val === 'function' ? val(ouvert) : val;
+    if (estControle) onToggle?.(next);
+    else setOuvertLocal(next);
+  };
   const [vueHistorique, setVueHistorique] = useState(false);
 
   const [suggestions, setSuggestions] = useState<ChatbotSuggestionDto[]>([]);
@@ -390,16 +403,18 @@ export default function ChatbotWidget() {
         </section>
       ) : null}
 
-      <button
-        type="button"
-        className="chatbot-fab"
-        aria-label={ouvert ? 'Fermer l’assistant RH' : 'Ouvrir l’assistant RH'}
-        aria-expanded={ouvert}
-        onClick={() => setOuvert((v) => !v)}
-      >
-        <Icon name="info" size={18} />
-        <span>Assistant RH</span>
-      </button>
+      {!estControle ? (
+        <button
+          type="button"
+          className="btn btn--primary btn--sm"
+          aria-label={ouvert ? 'Fermer l’assistant RH' : 'Ouvrir l’assistant RH'}
+          aria-expanded={ouvert}
+          onClick={() => setOuvert((v) => !v)}
+        >
+          <Icon name="info" size={16} />
+          <span>Assistant RH</span>
+        </button>
+      ) : null}
     </>
   );
 }

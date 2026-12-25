@@ -104,7 +104,10 @@ export function StatusBadge({ referentiel, statut, label }: { referentiel: strin
   const info = statusInfo(referentiel, statut);
   const couleur = couleurStatut(referentiel, statut);
   return (
-    <span className={`status status--${info.tone}`} style={couleur ? { ...styleCouleur(couleur), border: '1px solid' } : undefined}>
+    <span
+      className={`status status--${info.tone}`}
+      style={couleur ? { background: styleCouleur(couleur).background, color: styleCouleur(couleur).color, border: '1px solid transparent' } : undefined}
+    >
       <Icon name={TONE_ICON[info.tone]} size={12} />
       {label ?? info.label}
     </span>

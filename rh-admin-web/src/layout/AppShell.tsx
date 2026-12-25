@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { getToken, signOut } from '../api/auth';
-import { canWriteBackoffice, isDirectionOnly, isRoWeb } from '../auth/jwtRoles';
+import { canWriteBackoffice, decodeJwtPayload, isDirectionOnly, isRoWeb } from '../auth/jwtRoles';
 import NotificationBell from './NotificationBell';
 import ChatbotWidget from '../components/ChatbotWidget';
 import ErrorBoundary from '../components/ErrorBoundary';
@@ -142,6 +142,30 @@ function libelleEntree(id: string): string | undefined {
   return undefined;
 }
 
+const SECTIONS_MENU: Record<string, string> = {
+  accueil: 'Quotidien',
+  pointage: 'Gestion RH',
+  parametrage: 'Administration',
+};
+
+function lireProfilUtilisateur(token: string | null, roOnly: boolean, direction: boolean): { nom: string; role: string } {
+  const p = decodeJwtPayload(token);
+  const nomBrut =
+    (typeof p?.nom_complet === 'string' && p.nom_complet.trim()) ||
+    [p?.prenom, p?.nom].filter((v): v is string => typeof v === 'string' && v.trim().length > 0).join(' ').trim() ||
+    (typeof p?.name === 'string' && p.name.trim()) ||
+    (typeof p?.sub === 'string' && p.sub.trim()) ||
+    '';
+  const role = roOnly ? 'Responsable' : direction ? 'Direction' : 'Administration RH';
+  return { nom: nomBrut || role, role };
+}
+
+function initialesUtilisateur(nom: string): string {
+  const parts = nom.split(/[\s._@+-]+/).filter(Boolean);
+  if (parts.length === 0) return 'RH';
+  return parts.map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+}
+
 export default function AppShell() {
   return (
     <GardeNavigationProvider>
@@ -153,6 +177,8 @@ export default function AppShell() {
 function AppShellContenu() {
   const garde = useGardeNavigation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [assistantOuvert, setAssistantOuvert] = useState(false);
+  const [rechercheRapide, setRechercheRapide] = useState('');
   const navigate = useNavigate();
   const location = useLocation();
   const token = getToken();
@@ -162,6 +188,21 @@ function AppShellContenu() {
   const menuBtn = useRef<HTMLButtonElement>(null);
   const actif = entreeActive(location.pathname, location.search);
   const parametres = useParametres();
+  const profil = useMemo(() => lireProfilUtilisateur(token, roOnly, direction), [token, roOnly, direction]);
+  const dateJour = useMemo(() => {
+    try {
+      const s = new Intl.DateTimeFormat('fr-FR', {
+        timeZone: 'Africa/Tunis',
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      }).format(new Date());
+      return s.charAt(0).toUpperCase() + s.slice(1);
+    } catch {
+      return '';
+    }
+  }, []);
 
   // Libellés paramétrés (lot 3) : chargés à la connexion, revalidés toutes les 60 s.
   useEffect(() => demarrerParametres(), []);
@@ -234,6 +275,20 @@ function AppShellContenu() {
     navigate('/login', { replace: true });
   }
 
+  async function naviguerAvecGarde(cible: string) {
+    if (garde.estActive() && !(await garde.confirmerSortie())) return;
+    setSidebarOpen(false);
+    navigate(cible);
+  }
+
+  function soumettreRecherche(ev: React.FormEvent) {
+    ev.preventDefault();
+    const terme = rechercheRapide.trim();
+    const base = roOnly ? '/app/equipe' : '/app/collaborateurs';
+    const cible = terme ? `${base}?q=${encodeURIComponent(terme)}` : base;
+    void naviguerAvecGarde(cible);
+  }
+
   const lien = (e: Entree, Ic?: Icone) => {
     const estActif = actif === e.id || (actif === 'organigramme' && e.id === 'organigramme-param');
     return (
@@ -304,41 +359,128 @@ function AppShellContenu() {
           </div>
 
           <nav className="shell__nav" aria-label="Navigation principale">
-            {menu.map((m) => {
-              if (m.kind === 'lien') return lien(m, m.icon);
-              const ouvert = !!ouverts[m.id];
-              const Ic = m.icon;
-              return (
-                <div key={m.id} className="shell__nav-groupe">
-                  <button
-                    type="button"
-                    className={`shell__nav-groupe-btn${groupeActif === m.id ? ' shell__nav-groupe-btn--actif' : ''}`}
-                    aria-expanded={ouvert}
-                    aria-controls={`nav-${m.id}`}
-                    onClick={() => setOuverts((o) => ({ ...o, [m.id]: !o[m.id] }))}
-                  >
-                    <Ic className="shell__nav-icon" />
-                    <span className="shell__nav-label">{m.label}</span>
-                    <span className={`shell__nav-chevron${ouvert ? ' shell__nav-chevron--ouvert' : ''}`} aria-hidden>▸</span>
-                    <span className="sr-only">{ouvert ? 'déplié' : 'replié'}</span>
-                  </button>
-                  <div id={`nav-${m.id}`} className="shell__nav-sous" hidden={!ouvert}>
-                    {m.enfants.map((e) => lien(e))}
+            {menu.map((m, idx) => {
+              const titreSection = !roOnly ? SECTIONS_MENU[m.id] : undefined;
+              const noeud = m.kind === 'lien' ? (
+                lien(m, m.icon)
+              ) : (() => {
+                const ouvert = !!ouverts[m.id];
+                const Ic = m.icon;
+                return (
+                  <div key={m.id} className="shell__nav-groupe">
+                    <button
+                      type="button"
+                      className={`shell__nav-groupe-btn${groupeActif === m.id ? ' shell__nav-groupe-btn--actif' : ''}`}
+                      aria-expanded={ouvert}
+                      aria-controls={`nav-${m.id}`}
+                      onClick={() => setOuverts((o) => ({ ...o, [m.id]: !o[m.id] }))}
+                    >
+                      <Ic className="shell__nav-icon" />
+                      <span className="shell__nav-label">{m.label}</span>
+                      <span className={`shell__nav-chevron${ouvert ? ' shell__nav-chevron--ouvert' : ''}`} aria-hidden>▸</span>
+                      <span className="sr-only">{ouvert ? 'déplié' : 'replié'}</span>
+                    </button>
+                    <div id={`nav-${m.id}`} className="shell__nav-sous" hidden={!ouvert}>
+                      {m.enfants.map((e) => lien(e))}
+                    </div>
                   </div>
+                );
+              })();
+
+              if (!titreSection) return noeud;
+              return (
+                <div key={`section-${m.id}`} className="shell__nav-section-bloc">
+                  <div className={`shell__nav-section${idx === 0 ? ' shell__nav-section--first' : ''}`}>
+                    {titreSection}
+                  </div>
+                  {noeud}
                 </div>
               );
             })}
           </nav>
+
+          <div className="shell__sidebar-footer">
+            <button
+              type="button"
+              className={`shell__assistant-btn${assistantOuvert ? ' shell__assistant-btn--active' : ''}`}
+              aria-expanded={assistantOuvert}
+              aria-label={assistantOuvert ? 'Fermer l’assistant RH' : 'Ouvrir l’assistant RH'}
+              onClick={() => {
+                setAssistantOuvert((v) => !v);
+                setSidebarOpen(false);
+              }}
+            >
+              <span className="shell__assistant-icon" aria-hidden>
+                <IconSparkle />
+              </span>
+              <span className="shell__assistant-label">Assistant RH</span>
+              <svg className="shell__assistant-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+                <path d="M9 18l6-6-6-6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </div>
         </aside>
 
         <div className="shell__main">
           <header className="shell__header">
-            <h1 className="shell__header-title">
-              {roOnly ? 'Espace Responsable d’équipe' : direction ? 'Espace Direction' : 'Espace Ressources Humaines'}
-            </h1>
+            <div className="shell__header-left">
+              <h1 className="shell__header-title">
+                {libelleEntree(actif) ?? (roOnly ? 'Mon équipe' : 'Tableau de bord')}
+              </h1>
+              <p className="shell__header-sub">
+                <span>{roOnly ? 'Espace Responsable d’équipe' : direction ? 'Espace Direction' : 'Espace Ressources Humaines'}</span>
+                {dateJour ? <span aria-hidden> · </span> : null}
+                {dateJour ? <span>{dateJour}</span> : null}
+              </p>
+            </div>
+
+            <form className="shell__search-form" role="search" onSubmit={soumettreRecherche}>
+              <svg className="shell__search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden>
+                <circle cx="11" cy="11" r="8" />
+                <path d="M21 21l-4.35-4.35" strokeLinecap="round" />
+              </svg>
+              <input
+                type="search"
+                className="shell__search-input"
+                placeholder="Rechercher un collaborateur…"
+                aria-label="Rechercher un collaborateur"
+                value={rechercheRapide}
+                onChange={(e) => setRechercheRapide(e.target.value)}
+              />
+            </form>
+
             <div className="shell__header-actions">
+              {!roOnly ? (
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm shell__new-note-btn"
+                  onClick={() => void naviguerAvecGarde('/app/notes-service?nouvelle=1')}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden>
+                    <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+                  </svg>
+                  <span>Nouvelle note</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm shell__assistant-topbar-btn"
+                aria-label={assistantOuvert ? 'Fermer l’assistant RH' : 'Ouvrir l’assistant RH'}
+                aria-expanded={assistantOuvert}
+                title="Assistant RH"
+                onClick={() => setAssistantOuvert((v) => !v)}
+              >
+                <IconSparkle />
+              </button>
               <NotificationBell />
-              <button type="button" className="btn btn--ghost" onClick={() => void logout()}>
+              <div className="shell__profile" title={profil.nom}>
+                <span className="shell__profile-avatar" aria-hidden>{initialesUtilisateur(profil.nom)}</span>
+                <span className="shell__profile-info">
+                  <span className="shell__profile-name">{profil.nom}</span>
+                  <span className="shell__profile-role">{profil.role}</span>
+                </span>
+              </div>
+              <button type="button" className="btn btn--ghost btn--sm shell__logout-btn" onClick={() => void logout()}>
                 Déconnexion
               </button>
             </div>
@@ -368,7 +510,7 @@ function AppShellContenu() {
           </main>
         </div>
       </div>
-      <ChatbotWidget />
+      <ChatbotWidget ouvert={assistantOuvert} onToggle={setAssistantOuvert} />
     </DetailProvider>
   );
 }
@@ -408,4 +550,12 @@ function IconWorkflow({ className }: { className?: string }) {
 }
 function IconMegaphone({ className }: { className?: string }) {
   return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"><path d="M3 11v2a1 1 0 001 1h2l4 5h2l-2-5h3l7 4V6l-7 4H4a1 1 0 00-1 1z" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+}
+function IconSparkle({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+      <path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.5l-1.9-5.4L5 10.2l5.1-1.9L12 3z" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M19 3v3M20.5 4.5h-3M5 17v2.5M6.25 18.25h-2.5" strokeLinecap="round" />
+    </svg>
+  );
 }

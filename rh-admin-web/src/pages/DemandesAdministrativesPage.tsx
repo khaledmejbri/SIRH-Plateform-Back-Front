@@ -23,12 +23,17 @@ import BarreFiltres, { AucunResultat, ChampSelect, FiltresUnite } from '../compo
 import { correspond, libelleDansSelection, unitesRetenues, useFiltresUrl } from '../utils/filtres';
 import { DialogPanel } from '../components/useDialogA11y';
 import { Avatar, Chip, EmptyState, ErrorAlert, Icon, LoadingState, PageHeader, StatusBadge, type IconName, type Tone } from '../components/ui';
-import { formatDateHeure, formatPersonne } from '../utils/format';
+import { formatDate, formatDateHeure, formatHeure } from '../utils/format';
 import { libelle, libelleConnu } from '../utils/libelles';
 import { optionsFiltre } from '../utils/parametresStore';
 import { commentaireLisible, contenuLignes, intituleDemande, periodeDemande } from '../utils/demandes';
-import DetailLink, { LienPersonne } from '../detail/DetailLink';
+import DetailLink from '../detail/DetailLink';
 import { statutObjetFinal } from '../workflow/libelles';
+
+function nomDemandeur(nom?: string | null): string {
+  const n = (nom ?? '').trim();
+  return n || 'Collaborateur introuvable';
+}
 
 /** Par défaut la RH arrive sur sa file : demandes en attente de décision RH (§ 6.1). */
 type StatutFilter = string;
@@ -101,7 +106,7 @@ export default function DemandesAdministrativesPage() {
   async function decider(kind: 'approuver' | 'refuser') {
     if (!selected) return;
     const cible = selected;
-    const qui = `${intituleDemande(cible)}${cible.numero ? ` ${cible.numero}` : ''} de ${formatPersonne(cible.demandeur_nom, cible.demandeur_matricule)}`;
+    const qui = `${intituleDemande(cible)}${cible.numero ? ` ${cible.numero}` : ''} de ${nomDemandeur(cible.demandeur_nom)}`;
     let conflit: string | null = null;
     const ok = await confirm({
       message: kind === 'approuver' ? `Approuver la demande : ${qui} ?` : `Refuser la demande : ${qui} ?`,
@@ -139,7 +144,7 @@ export default function DemandesAdministrativesPage() {
   async function annulerConge() {
     if (!selected) return;
     const cible = selected;
-    const qui = `${intituleDemande(cible)}${cible.numero ? ` ${cible.numero}` : ''} de ${formatPersonne(cible.demandeur_nom, cible.demandeur_matricule)}`;
+    const qui = `${intituleDemande(cible)}${cible.numero ? ` ${cible.numero}` : ''} de ${nomDemandeur(cible.demandeur_nom)}`;
     let echec: unknown = null;
     const ok = await confirm({
       title: 'Annuler ce congé ?',
@@ -266,11 +271,10 @@ export default function DemandesAdministrativesPage() {
           <AucunResultat onReinitialiser={filtres.reinitialiser} />
         ) : (
           <div className="table-wrap">
-            <table className="data-table data-table--responsive">
+            <table className="data-table data-table--responsive data-table--demandes">
               <caption className="sr-only">Liste des demandes administratives</caption>
               <thead>
                 <tr>
-                  <th scope="col">Numéro</th>
                   <th scope="col">Créée le</th>
                   <th scope="col">Type</th>
                   <th scope="col">Statut</th>
@@ -281,9 +285,9 @@ export default function DemandesAdministrativesPage() {
                     </>
                   ) : null}
                   <th scope="col">Période</th>
-                  <th scope="col">Jours décomptés</th>
+                  <th scope="col" className="col-jours">Jours</th>
                   <th scope="col">Demandeur</th>
-                  <th scope="col"><span className="sr-only">Actions</span></th>
+                  <th scope="col" className="cell-actions"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -293,19 +297,29 @@ export default function DemandesAdministrativesPage() {
                     d.type_demande === 'CONGE'
                       ? formatTypeConge((d.contenu as { type_conge?: string } | undefined)?.type_conge)
                       : null;
+                  const aMoteur = affichees.some((x) => x.workflow_mode === 'MOTEUR');
                   return (
                     <tr key={d.identifiant}>
-                      <td data-label="Numéro" className="cell-meta"><DetailLink type="demande" id={d.identifiant} libelle={d.numero} /></td>
-                      <td data-label="Créée le" className="cell-meta">{formatDateHeure(d.cree_le)}</td>
-                      <td data-label="Type">
-                        <Chip tone={chip.tone} icon={chip.icon}>
-                          {typeConge ?? formatTypeDemande(d.type_demande)}
-                        </Chip>
+                      <td data-label="Créée le" className="cell-meta col-date">
+                        <div>{formatDate(d.cree_le)}</div>
+                        <div className="col-sub">{formatHeure(d.cree_le)}</div>
+                      </td>
+                      <td data-label="Type" className="col-type">
+                        <div>
+                          <Chip tone={chip.tone} icon={chip.icon}>
+                            {typeConge ?? formatTypeDemande(d.type_demande)}
+                          </Chip>
+                        </div>
+                        {d.numero ? (
+                          <div className="col-sub">
+                            <DetailLink type="demande" id={d.identifiant} libelle={d.numero} />
+                          </div>
+                        ) : null}
                       </td>
                       <td data-label="Statut">
                         <StatusBadge referentiel="STATUT_DEMANDE" statut={d.statut} />
                       </td>
-                      {affichees.some((x) => x.workflow_mode === 'MOTEUR') ? (
+                      {aMoteur ? (
                         <>
                           <td data-label="Étape en cours" className="cell-meta">
                             {d.workflow_mode === 'MOTEUR' ? (d.etape_courante_libelle ?? '—') : '—'}
@@ -315,29 +329,31 @@ export default function DemandesAdministrativesPage() {
                           </td>
                         </>
                       ) : null}
-                      <td data-label="Période" className="cell-meta">{periodeDemande(d)}</td>
-                      <td data-label="Jours décomptés" className="cell-meta">{d.type_demande === 'CONGE' ? joursDecomptes(d) : '—'}</td>
-                      <td data-label="Demandeur">
+                      <td data-label="Période" className="cell-meta col-periode">{periodeDemande(d)}</td>
+                      <td data-label="Jours" className="cell-meta col-jours">{d.type_demande === 'CONGE' ? joursDecomptes(d) : '—'}</td>
+                      <td data-label="Demandeur" className="col-demandeur">
                         <span className="cell-user">
-                          <Avatar name={d.demandeur_nom ?? '?'} size={28} />
-                          <span>
-                            <div><LienPersonne id={d.demandeur_identifiant} nom={d.demandeur_nom} matricule={d.demandeur_matricule} /></div>
-                            <div className="cell-meta">{d.demandeur_unite ?? ''}</div>
+                          <Avatar name={nomDemandeur(d.demandeur_nom)} size={28} />
+                          <span className="col-demandeur__info">
+                            <div className="col-demandeur__nom">
+                              <DetailLink type="collaborateur" id={d.demandeur_identifiant} libelle={nomDemandeur(d.demandeur_nom)} />
+                            </div>
+                            {d.demandeur_unite ? <div className="cell-meta col-sub">{d.demandeur_unite}</div> : null}
                           </span>
                         </span>
                       </td>
-                      <td data-label="Actions" style={{ textAlign: 'right' }}>
+                      <td data-label="Actions" className="cell-actions">
                         {d.workflow_mode === 'MOTEUR' && !statutObjetFinal(d.statut) ? (
                           <Link
                             to={`/app/taches?objet_type=${encodeURIComponent(d.type_demande)}&objet_id=${encodeURIComponent(d.identifiant)}`}
                             className="btn btn--sm btn--secondary"
                           >
-                            Voir dans Mes tâches
+                            Mes tâches
                             <Icon name="chevronRight" size={14} />
                           </Link>
                         ) : (
                           <button type="button" className="btn btn--sm btn--secondary" onClick={() => void openDetail(d)}>
-                            {!lectureSeule && d.statut === 'EN_VALIDATION_RRH' ? 'Traiter' : 'Voir le détail'}
+                            {!lectureSeule && d.statut === 'EN_VALIDATION_RRH' ? 'Traiter' : 'Détail'}
                             <Icon name="chevronRight" size={14} />
                           </button>
                         )}
@@ -358,7 +374,7 @@ export default function DemandesAdministrativesPage() {
               <div>
                 <h3 className="modal__title" style={{ margin: 0 }}>{intituleDemande(selected)}</h3>
                 <p className="cell-meta" style={{ margin: 0 }}>
-                  {[selected.numero, formatPersonne(selected.demandeur_nom, selected.demandeur_matricule)].filter(Boolean).join(' · ')}
+                  {[selected.numero, nomDemandeur(selected.demandeur_nom)].filter(Boolean).join(' · ')}
                 </p>
               </div>
               <button type="button" className="modal__close" aria-label="Fermer" onClick={closeDetail}>
@@ -379,7 +395,7 @@ export default function DemandesAdministrativesPage() {
                 <div>
                   <dt>Demandeur</dt>
                   <dd>
-                    {formatPersonne(selected.demandeur_nom, selected.demandeur_matricule)}
+                    {nomDemandeur(selected.demandeur_nom)}
                   </dd>
                 </div>
                 <div><dt>Unité</dt><dd>{selected.demandeur_unite ?? '—'}</dd></div>

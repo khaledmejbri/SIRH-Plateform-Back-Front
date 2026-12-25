@@ -123,8 +123,9 @@ function NoteImage({ noteId, titre }: { noteId: string; titre: string }) {
 }
 
 export default function NotesServicePage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const noteIdCible = searchParams.get('noteId');
+  const nouvelleParam = searchParams.get('nouvelle');
   const confirm = useConfirm();
   const token = getToken();
   const userId = useMemo(() => lireUserId(), []);
@@ -356,6 +357,17 @@ export default function NotesServicePage() {
     setFormErr(null);
     setModalEdition({ ouverte: true, note: null });
   }
+
+  useEffect(() => {
+    if (nouvelleParam === '1' && peutCreer) {
+      ouvrirCreation();
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('nouvelle');
+        return next;
+      }, { replace: true });
+    }
+  }, [nouvelleParam, peutCreer, setSearchParams]);
 
   function ouvrirModification(note: NoteServiceDto) {
     setFormTitre(note.titre);
