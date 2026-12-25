@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Réglage « Jours acquis par mois » du référentiel (D-S07, D-R06) : décimal de 0 à 5 par pas de 0,5, défaut 1,5,
+ * Réglage « Jours acquis par mois » du référentiel (D-S07, D-R06) : décimal de 0 à 5 par pas de 0,1, défaut 1,5,
  * journalisé. La date de début des acquisitions (D-S07.b) est en lecture seule.
  */
 @Service
@@ -30,7 +30,7 @@ public class ReglagesCongeService {
 	public static final BigDecimal DEFAUT = new BigDecimal("1.5");
 	public static final BigDecimal MIN = BigDecimal.ZERO;
 	public static final BigDecimal MAX = new BigDecimal("5");
-	public static final BigDecimal PAS = new BigDecimal("0.5");
+	public static final BigDecimal PAS = new BigDecimal("0.1");
 
 	private final ReglagesCongesRepository repository;
 	private final AcquisitionMoisRepository acquisitionMoisRepository;
@@ -74,9 +74,9 @@ public class ReglagesCongeService {
 		}
 		BigDecimal valeur = lireDecimal(valeurBrute);
 		if (valeur == null || valeur.compareTo(MIN) < 0 || valeur.compareTo(MAX) > 0
-				|| valeur.multiply(new BigDecimal("2")).stripTrailingZeros().scale() > 0) {
+				|| valeur.stripTrailingZeros().scale() > 1) {
 			throw ReferentielMetierException.badRequest("REGLAGE_HORS_BORNES",
-					"Jours acquis par mois : la valeur doit être comprise entre 0 et 5, par pas de 0,5.");
+					"Jours acquis par mois : la valeur doit être comprise entre 0 et 5, avec au plus 1 décimale.");
 		}
 		if (version == null) {
 			throw ReferentielMetierException.badRequest("CORPS_INVALIDE", "La version du réglage est obligatoire.");

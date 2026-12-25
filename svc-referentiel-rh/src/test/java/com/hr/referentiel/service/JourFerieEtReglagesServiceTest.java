@@ -174,22 +174,23 @@ class JourFerieEtReglagesServiceTest {
 	}
 
 	@Test
-	@DisplayName("critère 3 / C8-05 : 0, 0,5, 2, 5 acceptés ; −0,5, 1,2, 5,5, 6 -> 400 REGLAGE_HORS_BORNES ; journalisé (avant -> après)")
+	@DisplayName("critère 3 / C8-05 : 0, 0,5, 1,7, 1,8, 2, 2,1, 5 acceptés ; −0,5, 1,25, 5,5, 6 -> 400 REGLAGE_HORS_BORNES ; journalisé (avant -> après)")
 	void reglageBornes() {
 		prepareReglage();
-		for (String ok : new String[] {"0", "0.5", "2", "5"}) {
+		String[] valides = new String[] {"0", "0.5", "1.7", "1.8", "2", "2.1", "5"};
+		for (String ok : valides) {
 			Reglage r = reglages.modifier(ReglagesCongeService.CLE_JOURS_PAR_MOIS, new BigDecimal(ok), 0L, DRH);
 			assertThat(r.valeur()).isEqualByComparingTo(ok);
-			assertThat(r.pas()).isEqualByComparingTo("0.5");
+			assertThat(r.pas()).isEqualByComparingTo("0.1");
 			assertThat(r.max()).isEqualByComparingTo("5");
 		}
-		for (String ko : new String[] {"-0.5", "1.2", "5.5", "6"}) {
+		for (String ko : new String[] {"-0.5", "1.25", "5.5", "6"}) {
 			assertThatThrownBy(() -> reglages.modifier(ReglagesCongeService.CLE_JOURS_PAR_MOIS, new BigDecimal(ko), 0L, DRH))
 					.satisfies(e -> assertThat(code(e)).isEqualTo("REGLAGE_HORS_BORNES"));
 		}
 		assertThatThrownBy(() -> reglages.modifier(ReglagesCongeService.CLE_JOURS_PAR_MOIS, null, 0L, DRH))
 				.satisfies(e -> assertThat(code(e)).isEqualTo("REGLAGE_HORS_BORNES"));
-		verify(journal, times(4)).tracer(eq(JournalParametres.REF_REGLAGE), eq("jours_acquis_par_mois"),
+		verify(journal, times(valides.length)).tracer(eq(JournalParametres.REF_REGLAGE), eq("jours_acquis_par_mois"),
 				eq(ActionJournalParametre.REGLAGE), any(Map.class), any(Map.class), eq(DRH));
 	}
 
