@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { getToken, signOut } from '../api/auth';
+import { apiFetch, getToken, signOut } from '../api/auth';
 import { canWriteBackoffice, decodeJwtPayload, isDirectionOnly, isRoWeb } from '../auth/jwtRoles';
 import NotificationBell from './NotificationBell';
 import ChatbotWidget from '../components/ChatbotWidget';
@@ -154,7 +154,6 @@ function lireProfilUtilisateur(token: string | null, roOnly: boolean, direction:
     (typeof p?.nom_complet === 'string' && p.nom_complet.trim()) ||
     [p?.prenom, p?.nom].filter((v): v is string => typeof v === 'string' && v.trim().length > 0).join(' ').trim() ||
     (typeof p?.name === 'string' && p.name.trim()) ||
-    (typeof p?.sub === 'string' && p.sub.trim()) ||
     '';
   const role = roOnly ? 'Responsable' : direction ? 'Direction' : 'Administration RH';
   return { nom: nomBrut || role, role };
@@ -188,7 +187,30 @@ function AppShellContenu() {
   const menuBtn = useRef<HTMLButtonElement>(null);
   const actif = entreeActive(location.pathname, location.search);
   const parametres = useParametres();
-  const profil = useMemo(() => lireProfilUtilisateur(token, roOnly, direction), [token, roOnly, direction]);
+  const profilBase = useMemo(() => lireProfilUtilisateur(token, roOnly, direction), [token, roOnly, direction]);
+  const [nomResolu, setNomResolu] = useState<string | null>(null);
+  useEffect(() => {
+    if (!token) return undefined;
+    let cancel = false;
+    void apiFetch('/api/referentiel/v1/collaborateurs/moi')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { nomComplet?: string; nom_complet?: string; prenom?: string; nom?: string } | null) => {
+        if (cancel || !data) return;
+        const complet =
+          (typeof data.nomComplet === 'string' && data.nomComplet.trim()) ||
+          (typeof data.nom_complet === 'string' && data.nom_complet.trim()) ||
+          [data.prenom, data.nom].filter((v): v is string => typeof v === 'string' && v.trim().length > 0).join(' ').trim();
+        if (complet) setNomResolu(complet);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancel = true;
+    };
+  }, [token]);
+  const profil = useMemo(
+    () => ({ nom: nomResolu || profilBase.nom, role: profilBase.role }),
+    [nomResolu, profilBase],
+  );
   const dateJour = useMemo(() => {
     try {
       const s = new Intl.DateTimeFormat('fr-FR', {
