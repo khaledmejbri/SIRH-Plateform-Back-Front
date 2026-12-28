@@ -97,6 +97,9 @@ export const libelleTypeChangement = (c: string | null | undefined) => lire(TYPE
 
 const ELEMENT_COMPARAISON: Readonly<Record<string, string>> = {
   NOTIFICATIONS_DYNAMIQUES: 'Notifications dynamiques',
+  REGLES_METIER: 'Règles métier',
+  MODE_EVALUATION: 'Mode d’évaluation des règles',
+  ACTIONS_PAR_DEFAUT: 'Actions par défaut (SINON)',
 };
 
 /** Libellé d'un élément dans le tableau de comparaison de versions (étape ou bloc dynamique). */
@@ -104,10 +107,13 @@ export function libelleElementComparaison(code: string): string {
   return ELEMENT_COMPARAISON[code] ?? code;
 }
 
-/** Libellé du type de changement adapté aux blocs non-étapes comme `NOTIFICATIONS_DYNAMIQUES`. */
+/** Libellé du type de changement adapté aux blocs non-étapes (`NOTIFICATIONS_DYNAMIQUES`, `REGLES_METIER`, `MODE_EVALUATION`, `ACTIONS_PAR_DEFAUT`). */
 export function libelleTypeChangementElement(code: string, typeChangement: string | null | undefined): string {
-  if (code === 'NOTIFICATIONS_DYNAMIQUES' && typeChangement === 'MODIFIEE') {
+  if ((code === 'NOTIFICATIONS_DYNAMIQUES' || code === 'REGLES_METIER') && typeChangement === 'MODIFIEE') {
     return 'Configuration modifiée';
+  }
+  if ((code === 'MODE_EVALUATION' || code === 'ACTIONS_PAR_DEFAUT') && typeChangement === 'MODIFIEE') {
+    return 'Règle / Paramètre modifié';
   }
   return libelleTypeChangement(typeChangement);
 }
@@ -136,6 +142,20 @@ const CHAMP_MODIFIE: Readonly<Record<string, string>> = {
   types_pointage: 'Types de pointage',
   canal: 'Canal de notification',
   NOTIFICATIONS_DYNAMIQUES: 'Notifications dynamiques',
+  regles_metier: 'Règles métier',
+  REGLES_METIER: 'Règles métier',
+  mode_evaluation: 'Mode d’évaluation',
+  regles: 'Liste des règles',
+  actions_par_defaut: 'Règle par défaut (SINON)',
+  description: 'Description',
+  active: 'Activation',
+  comptabiliser_jour_ferie: 'Comptabiliser les jours fériés (calcul)',
+  exporter_jour_ferie_excel: 'Exporter les jours fériés dans Excel (« JF »)',
+  valeur_cellule_jf_exclu: 'Cellule Excel si jour férié exclu',
+  generer_heures_sup: 'Générer les heures supplémentaires',
+  seuil_jour_travaille_heures: 'Seuil d’un jour travaillé (heures)',
+  inclure_dans_export_excel: 'Inclure dans l’export Excel',
+  observation_excel: 'Observation ajoutée dans Excel',
 };
 export const libelleChampModifie = (c: string | null | undefined) => lire(CHAMP_MODIFIE, c);
 

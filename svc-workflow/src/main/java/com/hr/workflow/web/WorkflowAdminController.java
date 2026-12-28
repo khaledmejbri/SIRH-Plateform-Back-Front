@@ -15,7 +15,9 @@ import com.hr.workflow.dto.AdminWorkflowDtos.ModifierActivationRequest;
 import com.hr.workflow.dto.AdminWorkflowDtos.ModifierModeleRequest;
 import com.hr.workflow.dto.AdminWorkflowDtos.ModifierVersionRequest;
 import com.hr.workflow.dto.AdminWorkflowDtos.PageResponse;
+import com.hr.workflow.dto.AdminWorkflowDtos.SimulationReglesResponse;
 import com.hr.workflow.dto.AdminWorkflowDtos.SimulationResponse;
+import com.hr.workflow.dto.AdminWorkflowDtos.SimulerReglesRequest;
 import com.hr.workflow.dto.AdminWorkflowDtos.SimulerVersionRequest;
 import com.hr.workflow.dto.AdminWorkflowDtos.ValidationResponse;
 import com.hr.workflow.dto.AdminWorkflowDtos.VersionDetailResponse;
@@ -31,6 +33,7 @@ import com.hr.workflow.service.ActivationService;
 import com.hr.workflow.service.DelegationService;
 import com.hr.workflow.service.ModeleVersionService;
 import com.hr.workflow.service.ReaffectationService;
+import com.hr.workflow.service.RegleMetierInterneService;
 import com.hr.workflow.service.SimulationService;
 import com.hr.workflow.service.SupervisionService;
 import jakarta.validation.Valid;
@@ -65,6 +68,7 @@ public class WorkflowAdminController {
 	private final ActivationService activationService;
 	private final ModeleVersionService modeleVersionService;
 	private final SimulationService simulationService;
+	private final RegleMetierInterneService regleMetierInterneService;
 	private final SupervisionService supervisionService;
 	private final ReaffectationService reaffectationService;
 	private final DelegationService delegationService;
@@ -75,6 +79,7 @@ public class WorkflowAdminController {
 			ActivationService activationService,
 			ModeleVersionService modeleVersionService,
 			SimulationService simulationService,
+			RegleMetierInterneService regleMetierInterneService,
 			SupervisionService supervisionService,
 			ReaffectationService reaffectationService,
 			DelegationService delegationService,
@@ -83,6 +88,7 @@ public class WorkflowAdminController {
 		this.activationService = activationService;
 		this.modeleVersionService = modeleVersionService;
 		this.simulationService = simulationService;
+		this.regleMetierInterneService = regleMetierInterneService;
 		this.supervisionService = supervisionService;
 		this.reaffectationService = reaffectationService;
 		this.delegationService = delegationService;
@@ -211,6 +217,14 @@ public class WorkflowAdminController {
 			@PathVariable("vid") UUID vid,
 			@Valid @RequestBody SimulerVersionRequest req) {
 		return simulationService.simuler(vid, req);
+	}
+
+	@PostMapping("/versions/{vid}/simuler-regles")
+	@PreAuthorize(WorkflowSecurityExpressions.BACKOFFICE_LECTURE)
+	public SimulationReglesResponse simulerRegles(
+			@PathVariable("vid") UUID vid,
+			@RequestBody(required = false) SimulerReglesRequest req) {
+		return regleMetierInterneService.simuler(vid, req);
 	}
 
 	@PostMapping("/versions/{vid}/publier")

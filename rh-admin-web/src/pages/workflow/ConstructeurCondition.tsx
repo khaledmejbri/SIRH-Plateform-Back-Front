@@ -13,6 +13,7 @@ import {
   estNon,
   estOu,
   libelleOperateur,
+  libelleValeurListeCatalogue,
   LIMITE_ENFANTS_GROUPE,
   LIMITE_FEUILLES_CONDITION,
   LIMITE_PROFONDEUR_CONDITION,
@@ -20,6 +21,7 @@ import {
   profondeurApresNon,
   profondeurCondition,
   resumeCondition,
+  type OptionListeCondition,
 } from '../../workflow/conditions';
 import { estCodeListeValide, optionsVariableListe, referentielPourVariable } from '../../workflow/valeursListes';
 
@@ -27,34 +29,86 @@ type Props = {
   valeur: ConditionWorkflow | null | undefined;
   catalogue: CatalogueWorkflow;
   objetType: string;
+  optionsDynamiques?: Record<string, OptionListeCondition[]>;
+  inclureVariablesCommunes?: boolean;
   disabled?: boolean;
   onChange: (nouvelle: ConditionWorkflow | null) => void;
 };
 
-function toutesVariables(catalogue: CatalogueWorkflow, objetType: string): VariableCatalogue[] {
+function toutesVariables(
+  catalogue: CatalogueWorkflow,
+  objetType: string,
+  inclureVariablesCommunes: boolean,
+): VariableCatalogue[] {
   const type = catalogue.types.find((t) => t.objet_type === objetType);
-  return [...(type?.variables ?? []), ...(catalogue.variables_communes ?? [])];
+  return inclureVariablesCommunes
+    ? [...(type?.variables ?? []), ...(catalogue.variables_communes ?? [])]
+    : [...(type?.variables ?? [])];
+}
+
+function resoudreOptionsListe(
+  variable: VariableCatalogue | undefined,
+  optionsDynamiques?: Record<string, OptionListeCondition[]>,
+): OptionListeCondition[] {
+  if (!variable || variable.type !== 'LISTE') return [];
+  const dyn = optionsDynamiques?.[variable.nom];
+  if (dyn && dyn.length > 0) return dyn;
+  const ref = referentielPourVariable(variable.nom);
+  if (ref) {
+    const opts = optionsVariableListe(variable.nom);
+    if (opts.length > 0) return opts;
+  }
+  if (Array.isArray(variable.valeurs) && variable.valeurs.length > 0) {
+    return variable.valeurs.map((code) => ({
+      code,
+      libelle: libelleValeurListeCatalogue(code),
+    }));
+  }
+  return [];
 }
 
 function feuilleParDefaut(variables: VariableCatalogue[], catalogue: CatalogueWorkflow): ConditionFeuille {
   const v = variables[0];
   const ops = v ? catalogue.operateurs[v.type] ?? ['egal'] : ['egal'];
-  return { champ: v?.nom ?? '', op: ops[0] ?? 'egal', valeur: v?.type === 'BOOLEEN' ? true : '' };
+  const op = ops[0] ?? 'egal';
+  return {
+    champ: v?.nom ?? '',
+    op,
+    valeur: v?.type === 'BOOLEEN' ? true : op === 'dans' || op === 'hors' ? [] : '',
+  };
 }
 
-export default function ConstructeurCondition({ valeur, catalogue, objetType, disabled, onChange }: Props) {
-  const variables = useMemo(() => toutesVariables(catalogue, objetType), [catalogue, objetType]);
+export default function ConstructeurCondition({
+  valeur,
+  catalogue,
+  objetType,
+  optionsDynamiques,
+  inclureVariablesCommunes = true,
+  disabled,
+  onChange,
+}: Props) {
+  const variables = useMemo(
+    () => toutesVariables(catalogue, objetType, inclureVariablesCommunes),
+    [catalogue, objetType, inclureVariablesCommunes],
+  );
   const libelles = useMemo(() => {
     const map: Record<string, string> = {};
     for (const v of variables) {
       if (v.type === 'LISTE') {
-        for (const opt of optionsVariableListe(v.nom)) {
+        for (const opt of resoudreOptionsListe(v, optionsDynamiques)) {
           map[opt.code] = opt.libelle;
         }
       }
     }
+    if (optionsDynamiques) {
+      for (const opts of Object.values(optionsDynamiques)) {
+        for (const opt of opts) {
+          if (!map[opt.code]) map[opt.code] = opt.libelle;
+        }
+      }
+    }
     return map;
-  }, [variables]);
+  }, [variables, optionsDynamiques]);
 
   const nbFeuilles = compterFeuillesCondition(valeur);
   const profondeur = profondeurCondition(valeur);
@@ -87,6 +141,7 @@ export default function ConstructeurCondition({ valeur, catalogue, objetType, di
             nbFeuillesTotal={nbFeuilles}
             variables={variables}
             catalogue={catalogue}
+            optionsDynamiques={optionsDynamiques}
             disabled={disabled}
             onChange={(n) => onChange(n)}
             onSupprimer={() => onChange(null)}
@@ -106,6 +161,7 @@ function NoeudCondition({
   nbFeuillesTotal,
   variables,
   catalogue,
+  optionsDynamiques,
   disabled,
   onChange,
   onSupprimer,
@@ -115,6 +171,7 @@ function NoeudCondition({
   nbFeuillesTotal: number;
   variables: VariableCatalogue[];
   catalogue: CatalogueWorkflow;
+  optionsDynamiques?: Record<string, OptionListeCondition[]>;
   disabled?: boolean;
   onChange: (n: ConditionWorkflow) => void;
   onSupprimer: () => void;
@@ -233,6 +290,7 @@ function NoeudCondition({
             nbFeuillesTotal={nbFeuillesTotal}
             variables={variables}
             catalogue={catalogue}
+            optionsDynamiques={optionsDynamiques}
             disabled={disabled}
             onChange={(maj) => majEnfants(enfants.map((x, i) => (i === idx ? maj : x)))}
             onSupprimer={() => {
@@ -271,6 +329,7 @@ function NoeudCondition({
           nbFeuillesTotal={nbFeuillesTotal}
           variables={variables}
           catalogue={catalogue}
+          optionsDynamiques={optionsDynamiques}
           disabled={disabled}
           onChange={(maj) => onChange({ non: maj })}
           onSupprimer={onSupprimer}
@@ -335,6 +394,7 @@ function NoeudCondition({
           variable={variable}
           op={noeud.op}
           valeur={noeud.valeur}
+          optionsDynamiques={optionsDynamiques}
           disabled={disabled}
           onChange={(val) => onChange({ ...noeud, valeur: val })}
         />
@@ -373,12 +433,14 @@ function ChampValeurCondition({
   variable,
   op,
   valeur,
+  optionsDynamiques,
   disabled,
   onChange,
 }: {
   variable: VariableCatalogue | undefined;
   op: string;
   valeur: unknown;
+  optionsDynamiques?: Record<string, OptionListeCondition[]>;
   disabled?: boolean;
   onChange: (val: unknown) => void;
 }) {
@@ -430,8 +492,7 @@ function ChampValeurCondition({
   }
 
   if (variable.type === 'LISTE') {
-    const ref = referentielPourVariable(variable.nom);
-    const options = ref ? optionsVariableListe(variable.nom) : [];
+    const options = resoudreOptionsListe(variable, optionsDynamiques);
     const listeCourante = Array.isArray(valeur)
       ? valeur.map(String)
       : valeur

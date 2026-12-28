@@ -345,4 +345,14 @@ class DemarrageServiceTest {
 				.hasFieldOrPropertyWithValue("httpStatus", 422)
 				.hasFieldOrPropertyWithValue("code", "TYPE_OBJET_SANS_INSTANCE");
 	}
+
+	@Test
+	void tempsTravailReglesMetier_422_TYPE_OBJET_SANS_INSTANCE() {
+		DemarrerInstanceRequest r = req("TEMPS_TRAVAIL", Map.of());
+
+		assertThatThrownBy(() -> service.demarrer("cle-tt", r))
+				.isInstanceOf(WorkflowMetierException.class)
+				.hasFieldOrPropertyWithValue("httpStatus", 422)
+				.hasFieldOrPropertyWithValue("code", "TYPE_OBJET_SANS_INSTANCE");
+	}
 }

@@ -13,6 +13,7 @@ import com.hr.workflow.definition.ErreurDefinition;
 import com.hr.workflow.definition.EtapeDefinition;
 import com.hr.workflow.definition.IntervenantsDefinition;
 import com.hr.workflow.definition.NotificationsDynamiquesDefinition;
+import com.hr.workflow.definition.ReglesMetierDefinition;
 import com.hr.workflow.domain.ActionJournalModele;
 import com.hr.workflow.domain.StatutVersion;
 import com.hr.workflow.dto.AdminWorkflowDtos.ActionVersionRequest;
@@ -507,6 +508,7 @@ public class ModeleVersionService {
 		if (!Objects.equals(nd1, nd2)) {
 			diffs.add(new DiffEtape("NOTIFICATIONS_DYNAMIQUES", "MODIFIEE", champsModifiesNotifications(nd1, nd2)));
 		}
+		comparerReglesMetier(d1.reglesMetier(), d2.reglesMetier(), diffs);
 		return new ComparaisonVersionsResponse(vid, autreVid, diffs);
 	}
 
@@ -568,6 +570,82 @@ public class ModeleVersionService {
 		return champs;
 	}
 
+	private static void comparerReglesMetier(
+			ReglesMetierDefinition rm1,
+			ReglesMetierDefinition rm2,
+			List<DiffEtape> diffs) {
+		if (rm1 == null && rm2 == null) {
+			return;
+		}
+		String mode1 = rm1 != null ? rm1.modeEvaluation() : null;
+		String mode2 = rm2 != null ? rm2.modeEvaluation() : null;
+		if (!Objects.equals(mode1, mode2)) {
+			diffs.add(new DiffEtape("MODE_EVALUATION", "MODIFIEE", List.of("mode_evaluation")));
+		}
+
+		Map<String, Object> actions1 = rm1 != null && rm1.actionsParDefaut() != null ? rm1.actionsParDefaut() : Map.of();
+		Map<String, Object> actions2 = rm2 != null && rm2.actionsParDefaut() != null ? rm2.actionsParDefaut() : Map.of();
+		if (!Objects.equals(actions1, actions2)) {
+			List<String> clesModifiees = new ArrayList<>();
+			for (Map.Entry<String, Object> e : actions2.entrySet()) {
+				if (!Objects.equals(actions1.get(e.getKey()), e.getValue())) {
+					clesModifiees.add(e.getKey());
+				}
+			}
+			for (String cle : actions1.keySet()) {
+				if (!actions2.containsKey(cle)) {
+					clesModifiees.add(cle);
+				}
+			}
+			diffs.add(new DiffEtape("ACTIONS_PAR_DEFAUT", "MODIFIEE", clesModifiees));
+		}
+
+		Map<String, ReglesMetierDefinition.RegleMetierItem> r1Map = new LinkedHashMap<>();
+		if (rm1 != null && rm1.regles() != null) {
+			rm1.regles().forEach(r -> {
+				if (r != null && r.code() != null) {
+					r1Map.put(r.code(), r);
+				}
+			});
+		}
+		Map<String, ReglesMetierDefinition.RegleMetierItem> r2Map = new LinkedHashMap<>();
+		if (rm2 != null && rm2.regles() != null) {
+			rm2.regles().forEach(r -> {
+				if (r != null && r.code() != null) {
+					r2Map.put(r.code(), r);
+				}
+			});
+		}
+
+		for (Map.Entry<String, ReglesMetierDefinition.RegleMetierItem> entry : r2Map.entrySet()) {
+			String code = entry.getKey();
+			ReglesMetierDefinition.RegleMetierItem r2 = entry.getValue();
+			ReglesMetierDefinition.RegleMetierItem r1 = r1Map.get(code);
+			if (r1 == null) {
+				diffs.add(new DiffEtape(code, "AJOUTEE", List.of()));
+			} else if (!r1.equals(r2)) {
+				diffs.add(new DiffEtape(code, "MODIFIEE", champsModifiesRegle(r1, r2)));
+			}
+		}
+		for (String code : r1Map.keySet()) {
+			if (!r2Map.containsKey(code)) {
+				diffs.add(new DiffEtape(code, "RETIREE", List.of()));
+			}
+		}
+	}
+
+	private static List<String> champsModifiesRegle(
+			ReglesMetierDefinition.RegleMetierItem r1,
+			ReglesMetierDefinition.RegleMetierItem r2) {
+		List<String> champs = new ArrayList<>();
+		if (!Objects.equals(r1.libelle(), r2.libelle())) champs.add("libelle");
+		if (!Objects.equals(r1.description(), r2.description())) champs.add("description");
+		if (!Objects.equals(r1.active(), r2.active())) champs.add("active");
+		if (!Objects.equals(r1.condition(), r2.condition())) champs.add("condition");
+		if (!Objects.equals(r1.actions(), r2.actions())) champs.add("actions");
+		return champs;
+	}
+
 	private DefinitionWorkflow definitionParDefaut(String objetType) {
 		if ("POINTAGE".equals(objetType)) {
 			return new DefinitionWorkflow(
@@ -576,6 +654,16 @@ public class ModeleVersionService {
 					new DefinitionWorkflow.OptionsWorkflow(false),
 					List.of(),
 					NotificationsDynamiquesDefinition.parDefautPointage()
+			);
+		}
+		if (CatalogueTypesObjet.OBJET_TYPE_TEMPS_TRAVAIL.equals(objetType)) {
+			return new DefinitionWorkflow(
+					1,
+					objetType,
+					new DefinitionWorkflow.OptionsWorkflow(false),
+					List.of(),
+					null,
+					ReglesMetierDefinition.parDefautTempsTravail()
 			);
 		}
 		EtapeDefinition etapeDefaut = new EtapeDefinition(

@@ -44,6 +44,7 @@ public class CalculHebdoRegimeService {
 		TRAVAILLE,
 		CONGE,
 		JOUR_FERIE,
+		JOUR_FERIE_EXCLU,
 		REPOS,
 		FUTUR,
 		ABSENCE
@@ -56,7 +57,23 @@ public class CalculHebdoRegimeService {
 			BigDecimal heuresPointees,
 			BigDecimal heuresCreditees,
 			BigDecimal heuresTotales,
-			boolean compteJourTravaille) {
+			boolean compteJourTravaille,
+			String texteCelluleExcel,
+			Boolean genereHeuresSupEffectif,
+			BigDecimal seuilJourTravailleEffectif) {
+
+		/** Constructeur rétro-compatible à 7 arguments (sans surcharge de politique dynamique). */
+		public JourCalcule(
+				LocalDate date,
+				StatutJourPresence statut,
+				PresenceRegimeTravail regime,
+				BigDecimal heuresPointees,
+				BigDecimal heuresCreditees,
+				BigDecimal heuresTotales,
+				boolean compteJourTravaille) {
+			this(date, statut, regime, heuresPointees, heuresCreditees, heuresTotales,
+					compteJourTravaille, null, null, null);
+		}
 	}
 
 	public record TrancheHebdo(
@@ -139,6 +156,20 @@ public class CalculHebdoRegimeService {
 			Set<LocalDate> joursFeries,
 			Map<UUID, List<CongeApprouve>> congesParCollab,
 			LocalDate aujourdhui) {
+		return calculerPourCollaborateurs(
+				collaborateurIds, du, au, minutesParCollabJour, joursFeries, congesParCollab, aujourdhui, Map.of());
+	}
+
+	@Transactional(readOnly = true)
+	public Map<UUID, ResultatPeriodeCollaborateur> calculerPourCollaborateurs(
+			Collection<UUID> collaborateurIds,
+			LocalDate du,
+			LocalDate au,
+			Map<UUID, Map<LocalDate, Long>> minutesParCollabJour,
+			Set<LocalDate> joursFeries,
+			Map<UUID, List<CongeApprouve>> congesParCollab,
+			LocalDate aujourdhui,
+			Map<String, PolitiqueTempsTravail> politiques) {
 		if (collaborateurIds == null || collaborateurIds.isEmpty()) {
 			return Map.of();
 		}
@@ -157,6 +188,7 @@ public class CalculHebdoRegimeService {
 		Map<UUID, ResultatPeriodeCollaborateur> resultats = new LinkedHashMap<>();
 		for (UUID collabId : collaborateurIds) {
 			ResultatPeriodeCollaborateur res = calculerCollaborateur(
+					collabId,
 					du,
 					au,
 					minutesParCollabJour.getOrDefault(collabId, Map.of()),
@@ -165,7 +197,8 @@ public class CalculHebdoRegimeService {
 					affsParCollab.getOrDefault(collabId, List.of()),
 					regimesParId,
 					regimeDefaut,
-					aujourdhui);
+					aujourdhui,
+					politiques);
 			resultats.put(collabId, res);
 		}
 		return resultats;
@@ -184,6 +217,26 @@ public class CalculHebdoRegimeService {
 			Map<UUID, PresenceRegimeTravail> regimesParId,
 			PresenceRegimeTravail regimeDefaut,
 			LocalDate aujourdhui) {
+		return calculerCollaborateur(
+				null, du, au, minutesParJour, joursFeries, conges,
+				affectationsCollab, regimesParId, regimeDefaut, aujourdhui, Map.of());
+	}
+
+	/**
+	 * Calcul pur pour un collaborateur sur {@code [du, au]} avec politiques dynamiques {@code TEMPS_TRAVAIL} (D-P43).
+	 */
+	public ResultatPeriodeCollaborateur calculerCollaborateur(
+			UUID collaborateurId,
+			LocalDate du,
+			LocalDate au,
+			Map<LocalDate, Long> minutesParJour,
+			Set<LocalDate> joursFeries,
+			List<CongeApprouve> conges,
+			List<PresenceCollaborateurRegime> affectationsCollab,
+			Map<UUID, PresenceRegimeTravail> regimesParId,
+			PresenceRegimeTravail regimeDefaut,
+			LocalDate aujourdhui,
+			Map<String, PolitiqueTempsTravail> politiques) {
 
 		List<PresenceCollaborateurRegime> affsTriees = affectationsCollab == null
 				? List.of()
@@ -195,15 +248,21 @@ public class CalculHebdoRegimeService {
 		List<JourCalcule> jours = new ArrayList<>();
 		int nbJoursTravailles = 0;
 		int nbJoursFeries = 0;
+		int nbJoursFeriesNonCredites = 0;
 		int nbJoursAbsence = 0;
 		BigDecimal totalPointees = BigDecimal.ZERO;
 		BigDecimal totalHnBrut = BigDecimal.ZERO;
 
 		Map<UUID, Integer> joursParRegime = new LinkedHashMap<>();
 		List<SegmentRegime> segments = new ArrayList<>();
+		Set<String> observationsPolitiques = new LinkedHashSet<>();
 
 		for (LocalDate d = du; !d.isAfter(au); d = d.plusDays(1)) {
 			PresenceRegimeTravail regime = regimeAuJour(d, affsTriees, regimesParId, regimeDefaut);
+			PolitiqueTempsTravail pol = politiquePour(politiques, collaborateurId, regime.getCode());
+			if (pol.observationExcel() != null && !pol.observationExcel().isBlank()) {
+				observationsPolitiques.add(pol.observationExcel());
+			}
 			joursParRegime.merge(regime.getId(), 1, Integer::sum);
 			if (segments.isEmpty() || !segments.get(segments.size() - 1).regime().getId().equals(regime.getId())) {
 				segments.add(new SegmentRegime(regime, d, d));
@@ -219,14 +278,20 @@ public class CalculHebdoRegimeService {
 			BigDecimal hCreditees = BigDecimal.ZERO;
 			boolean jourOuvre = regime.joursOuvresSet().contains(d.getDayOfWeek());
 			boolean compteJourTravaille = false;
+			BigDecimal seuilEffectif = pol.seuilJourTravailleHeures() != null
+					? pol.seuilJourTravailleHeures()
+					: (regime.getSeuilJourTravailleHeures() != null
+							? regime.getSeuilJourTravailleHeures()
+							: new BigDecimal("6.00"));
+			boolean genereHsEffectif = pol.genererHeuresSup() != null
+					? pol.genererHeuresSup()
+					: regime.isGenereHeuresSup();
+			String texteCelluleExcel = null;
 			StatutJourPresence statut;
 
 			if (min > 0) {
 				statut = StatutJourPresence.TRAVAILLE;
-				BigDecimal seuil = regime.getSeuilJourTravailleHeures() != null
-						? regime.getSeuilJourTravailleHeures()
-						: new BigDecimal("6.00");
-				if (hPointees.compareTo(seuil) > 0) {
+				if (hPointees.compareTo(seuilEffectif) > 0) {
 					nbJoursTravailles++;
 					compteJourTravaille = true;
 				}
@@ -236,10 +301,30 @@ public class CalculHebdoRegimeService {
 					hCreditees = regime.getHeuresJourReference();
 				}
 			} else if (joursFeries != null && joursFeries.contains(d)) {
-				statut = StatutJourPresence.JOUR_FERIE;
-				nbJoursFeries++;
-				if (jourOuvre) {
-					hCreditees = regime.getHeuresJourReference();
+				if (!pol.comptabiliserJourFerie()) {
+					hCreditees = BigDecimal.ZERO;
+					if ("A".equals(pol.valeurCelluleJfExclu())) {
+						statut = StatutJourPresence.ABSENCE;
+						nbJoursAbsence++;
+					} else {
+						statut = StatutJourPresence.JOUR_FERIE_EXCLU;
+						texteCelluleExcel = pol.texteCelluleJfExclu();
+						if (jourOuvre) {
+							nbJoursFeriesNonCredites++;
+						}
+					}
+				} else if (!pol.exporterJourFerieExcel()) {
+					if (jourOuvre) {
+						hCreditees = regime.getHeuresJourReference();
+					}
+					statut = StatutJourPresence.JOUR_FERIE_EXCLU;
+					texteCelluleExcel = pol.texteCelluleJfExclu();
+				} else {
+					statut = StatutJourPresence.JOUR_FERIE;
+					nbJoursFeries++;
+					if (jourOuvre) {
+						hCreditees = regime.getHeuresJourReference();
+					}
 				}
 			} else if (!jourOuvre) {
 				statut = StatutJourPresence.REPOS;
@@ -253,7 +338,9 @@ public class CalculHebdoRegimeService {
 			BigDecimal hTotales = hPointees.add(hCreditees);
 			totalPointees = totalPointees.add(hPointees);
 			totalHnBrut = totalHnBrut.add(hTotales);
-			jours.add(new JourCalcule(d, statut, regime, hPointees, hCreditees, hTotales, compteJourTravaille));
+			jours.add(new JourCalcule(
+					d, statut, regime, hPointees, hCreditees, hTotales,
+					compteJourTravaille, texteCelluleExcel, genereHsEffectif, seuilEffectif));
 		}
 
 		// Étape 3 : découpage en semaines civiles (Lundi -> Dimanche) dans [du, au]
@@ -306,7 +393,10 @@ public class CalculHebdoRegimeService {
 			int forfaitJours = rf.getForfaitJoursMensuel() != null ? rf.getForfaitJoursMensuel() : 26;
 			BigDecimal baseForfaitaire = BigDecimal.valueOf(forfaitJours).multiply(rf.getHeuresJourReference());
 			absenceHeures = BigDecimal.valueOf(nbJoursAbsence).multiply(rf.getHeuresJourReference());
-			hnFinal = baseForfaitaire.subtract(absenceHeures).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+			BigDecimal minorationJfNonCredites = BigDecimal.valueOf(nbJoursFeriesNonCredites)
+					.multiply(rf.getHeuresJourReference());
+			hnFinal = baseForfaitaire.subtract(absenceHeures).subtract(minorationJfNonCredites)
+					.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
 			hsFinal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
 			heures100 = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
 			plafondMensuelRef = baseForfaitaire.setScale(2, RoundingMode.HALF_UP);
@@ -336,7 +426,7 @@ public class CalculHebdoRegimeService {
 		Set<UUID> distinctRegimes = new LinkedHashSet<>(joursParRegime.keySet());
 		String codePrincipal = distinctRegimes.size() > 1 ? "Multiple" : dernierRegime.getCode();
 		String libellePrincipal = dernierRegime.getLibelle();
-		String observation = construireObservation(segments);
+		String observation = construireObservation(segments, observationsPolitiques);
 
 		return new ResultatPeriodeCollaborateur(
 				jours,
@@ -376,7 +466,12 @@ public class CalculHebdoRegimeService {
 			boolean jourOuvre = r.joursOuvresSet().contains(jc.date().getDayOfWeek());
 			if (r.getModeCalcul() == ModeCalculRegime.FORFAIT_JOURS) {
 				contientForfait = true;
-				if (jourOuvre && jc.statut() != StatutJourPresence.ABSENCE && jc.statut() != StatutJourPresence.FUTUR) {
+				boolean jfExcluNonCredite = jc.statut() == StatutJourPresence.JOUR_FERIE_EXCLU
+						&& jc.heuresCreditees().compareTo(BigDecimal.ZERO) == 0
+						&& jc.heuresPointees().compareTo(BigDecimal.ZERO) == 0;
+				if (jourOuvre && jc.statut() != StatutJourPresence.ABSENCE
+						&& jc.statut() != StatutJourPresence.FUTUR
+						&& !jfExcluNonCredite) {
 					hnForfait = hnForfait.add(r.getHeuresJourReference());
 				}
 			} else {
@@ -386,7 +481,10 @@ public class CalculHebdoRegimeService {
 					int nbJoursOuvres = Math.max(1, r.joursOuvresSet().size());
 					plafondHebdoFrac = plafondHebdoFrac.add(Fraction.of(r.getHeuresHebdomadaires(), nbJoursOuvres));
 				}
-				if (!r.isGenereHeuresSup()) {
+				boolean genereHs = jc.genereHeuresSupEffectif() != null
+						? jc.genereHeuresSupEffectif()
+						: r.isGenereHeuresSup();
+				if (!genereHs) {
 					tousGenereHs = false;
 				}
 				pointeesHebdo = pointeesHebdo.add(jc.heuresPointees());
@@ -459,17 +557,37 @@ public class CalculHebdoRegimeService {
 		return regimeDefaut;
 	}
 
-	private static String construireObservation(List<SegmentRegime> segments) {
-		if (segments.isEmpty()) {
-			return "";
+	private static PolitiqueTempsTravail politiquePour(
+			Map<String, PolitiqueTempsTravail> politiques, UUID collabId, String regimeCode) {
+		if (politiques == null || politiques.isEmpty() || collabId == null) {
+			return PolitiqueTempsTravail.STANDARD;
 		}
-		if (segments.size() == 1) {
-			PresenceRegimeTravail r = segments.get(0).regime();
-			return r.isEstDefaut() ? "" : r.getLibelle();
+		PolitiqueTempsTravail pol = politiques.get(PolitiqueTempsTravail.cle(collabId, regimeCode));
+		return pol != null ? pol : PolitiqueTempsTravail.STANDARD;
+	}
+
+	private static String construireObservation(List<SegmentRegime> segments, Set<String> observationsPolitiques) {
+		Set<String> parties = new LinkedHashSet<>();
+		if (!segments.isEmpty()) {
+			if (segments.size() == 1) {
+				PresenceRegimeTravail r = segments.get(0).regime();
+				if (!r.isEstDefaut() && r.getLibelle() != null && !r.getLibelle().isBlank()) {
+					parties.add(r.getLibelle().trim());
+				}
+			} else {
+				parties.add("Régimes: " + segments.stream()
+						.map(s -> s.regime().getCode() + " (" + s.debut().format(FORMAT_COURT) + "-" + s.fin().format(FORMAT_COURT) + ")")
+						.collect(Collectors.joining(", ")));
+			}
 		}
-		return "Régimes: " + segments.stream()
-				.map(s -> s.regime().getCode() + " (" + s.debut().format(FORMAT_COURT) + "-" + s.fin().format(FORMAT_COURT) + ")")
-				.collect(Collectors.joining(", "));
+		if (observationsPolitiques != null) {
+			for (String obs : observationsPolitiques) {
+				if (obs != null && !obs.isBlank()) {
+					parties.add(obs.trim());
+				}
+			}
+		}
+		return parties.isEmpty() ? "" : String.join(" · ", parties);
 	}
 
 	private static boolean estEnConge(LocalDate date, List<CongeApprouve> conges) {

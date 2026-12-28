@@ -7,6 +7,7 @@ import com.hr.workflow.domain.OrigineCandidat;
 import com.hr.workflow.domain.StatutInstance;
 import com.hr.workflow.domain.StatutTache;
 import com.hr.workflow.domain.TypeTache;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -101,6 +102,43 @@ public final class WorkflowMoteurDtos {
 			return new RegleActivePointageResponse(
 					false, mode, null, null, false,
 					"TOUTE_LA_SOCIETE", List.of(), List.of(), "WEBSOCKET");
+		}
+	}
+
+	// ─── Règles métier dynamiques (D-P43 : TEMPS_TRAVAIL) ────────────────────
+
+	public record ContexteEvaluationDto(
+			@NotBlank @JsonProperty("cle") String cle,
+			@NotNull @JsonProperty("variables") Map<String, Object> variables
+	) {
+	}
+
+	public record EvaluerLotReglesRequest(
+			@NotNull @Valid @JsonProperty("contextes") List<ContexteEvaluationDto> contextes
+	) {
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	public record ResultatContexteRegleDto(
+			@JsonProperty("cle") String cle,
+			@JsonProperty("actions") Map<String, Object> actions,
+			@JsonProperty("regles_appliquees") List<String> reglesAppliquees,
+			@JsonProperty("regles_libelles") List<String> reglesLibelles,
+			@JsonProperty("utilise_defaut") boolean utiliseDefaut
+	) {
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	public record EvaluerLotReglesResponse(
+			@JsonProperty("actif_effectif") boolean actifEffectif,
+			@JsonProperty("mode") ModeActivation mode,
+			@JsonProperty("modele_code") String modeleCode,
+			@JsonProperty("version_numero") Integer versionNumero,
+			@JsonProperty("mode_evaluation") String modeEvaluation,
+			@JsonProperty("resultats") Map<String, ResultatContexteRegleDto> resultats
+	) {
+		public static EvaluerLotReglesResponse inactive(ModeActivation mode) {
+			return new EvaluerLotReglesResponse(false, mode, null, null, null, Map.of());
 		}
 	}
 

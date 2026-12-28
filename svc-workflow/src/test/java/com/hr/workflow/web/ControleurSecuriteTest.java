@@ -6,6 +6,7 @@ import com.hr.workflow.config.SecurityConfig;
 import com.hr.workflow.domain.ModeActivation;
 import com.hr.workflow.dto.AdminWorkflowDtos.PageResponse;
 import com.hr.workflow.dto.WorkflowMoteurDtos.CompteurTachesResponse;
+import com.hr.workflow.dto.WorkflowMoteurDtos.EvaluerLotReglesResponse;
 import com.hr.workflow.dto.WorkflowMoteurDtos.RegleActivePointageResponse;
 import com.hr.workflow.moteur.DecisionService;
 import com.hr.workflow.moteur.DemarrageService;
@@ -15,6 +16,7 @@ import com.hr.workflow.service.InstanceInterneService;
 import com.hr.workflow.service.ModeleVersionService;
 import com.hr.workflow.service.PointageRegleInterneService;
 import com.hr.workflow.service.ReaffectationService;
+import com.hr.workflow.service.RegleMetierInterneService;
 import com.hr.workflow.service.SimulationService;
 import com.hr.workflow.service.SupervisionService;
 import com.hr.workflow.service.WorkflowUtilisateurService;
@@ -72,6 +74,7 @@ class ControleurSecuriteTest {
 	@MockitoBean private ActivationService activationService;
 	@MockitoBean private ModeleVersionService modeleVersionService;
 	@MockitoBean private SimulationService simulationService;
+	@MockitoBean private RegleMetierInterneService regleMetierInterneService;
 	@MockitoBean private SupervisionService supervisionService;
 	@MockitoBean private ReaffectationService reaffectationService;
 	@MockitoBean private DelegationService delegationService;
@@ -107,6 +110,8 @@ class ControleurSecuriteTest {
 				new Object[]{HttpMethod.POST, "/api/rh/v1/admin/workflow/versions/" + ID_TEST + "/valider", null, true, true, true, true},
 				new Object[]{HttpMethod.POST, "/api/rh/v1/admin/workflow/versions/" + ID_TEST + "/simuler",
 						"{\"demandeur_id\":\"" + ID_TEST + "\",\"variables\":{}}", true, true, true, true},
+				new Object[]{HttpMethod.POST, "/api/rh/v1/admin/workflow/versions/" + ID_TEST + "/simuler-regles",
+						"{\"variables\":{}}", true, true, true, true},
 				new Object[]{HttpMethod.GET, "/api/rh/v1/admin/workflow/versions/" + ID_TEST + "/comparer/" + ID_TEST_2, null, true, true, true, true},
 				new Object[]{HttpMethod.GET, "/api/rh/v1/admin/workflow/modeles/" + ID_TEST + "/journal", null, true, true, true, true},
 				new Object[]{HttpMethod.GET, "/api/rh/v1/admin/workflow/instances", null, true, true, true, true},
@@ -223,7 +228,9 @@ class ControleurSecuriteTest {
 				Arguments.of(HttpMethod.POST, "/internal/workflow/v1/instances/" + ID_TEST + "/complement-fourni", null),
 				Arguments.of(HttpMethod.GET, "/internal/workflow/v1/activations/CONGE", null),
 				Arguments.of(HttpMethod.GET, "/internal/workflow/v1/objets/CONGE/" + ID_TEST, null),
-				Arguments.of(HttpMethod.GET, "/internal/workflow/v1/pointage/regle-active", null)
+				Arguments.of(HttpMethod.GET, "/internal/workflow/v1/pointage/regle-active", null),
+				Arguments.of(HttpMethod.POST, "/internal/workflow/v1/regles-metier/TEMPS_TRAVAIL/evaluer-lot",
+						"{\"contextes\":[{\"cle\":\"c1\",\"variables\":{\"regime_code\":\"CADRE_26J\"}}]}")
 		);
 	}
 
@@ -235,6 +242,8 @@ class ControleurSecuriteTest {
 				.thenReturn(new DemarrageService.ResultatDemarrage(false, null));
 		lenient().when(pointageRegleInterneService.lireRegleActive())
 				.thenReturn(RegleActivePointageResponse.inactive(ModeActivation.HERITE));
+		lenient().when(regleMetierInterneService.evaluerLot(any(), any()))
+				.thenReturn(EvaluerLotReglesResponse.inactive(ModeActivation.HERITE));
 
 		MockHttpServletRequestBuilder sansJeton = request(method, path);
 		if (body != null) {

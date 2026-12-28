@@ -1,5 +1,6 @@
 package com.hr.workflow.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.hr.workflow.definition.DefinitionWorkflow;
 import com.hr.workflow.definition.ErreurDefinition;
@@ -166,6 +167,34 @@ public final class AdminWorkflowDtos {
 
 	public record SimulationResponse(
 			@JsonProperty("etapes") List<EtapeSimulee> etapes
+	) {
+	}
+
+	public record SimulerReglesRequest(
+			@JsonProperty("variables") Map<String, Object> variables,
+			@JsonProperty("definition") JsonNode definition
+	) {
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	public record RegleEvalueeDto(
+			@JsonProperty("code") String code,
+			@JsonProperty("libelle") String libelle,
+			@JsonProperty("active") boolean active,
+			@JsonProperty("correspond") boolean correspond,
+			@JsonProperty("appliquee") boolean appliquee,
+			@JsonProperty("actions") Map<String, Object> actions
+	) {
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	public record SimulationReglesResponse(
+			@JsonProperty("mode_evaluation") String modeEvaluation,
+			@JsonProperty("regles_evaluees") List<RegleEvalueeDto> reglesEvaluees,
+			@JsonProperty("regles_appliquees") List<String> reglesAppliquees,
+			@JsonProperty("regles_libelles") List<String> reglesLibelles,
+			@JsonProperty("utilise_defaut") boolean utiliseDefaut,
+			@JsonProperty("actions_finales") Map<String, Object> actionsFinales
 	) {
 	}
 

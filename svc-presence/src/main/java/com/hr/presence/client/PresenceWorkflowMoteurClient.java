@@ -10,6 +10,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
@@ -98,6 +101,52 @@ public class PresenceWorkflowMoteurClient {
 			log.warn("Lecture règle active POINTAGE impossible : {}", ex.getClass().getSimpleName());
 			return Optional.empty();
 		}
+	}
+
+	/**
+	 * Évalue un lot de contextes métier {@code TEMPS_TRAVAIL} dans {@code svc-workflow} (D-P43, connect 1s, read 2s).
+	 * Non-bloquant : toute erreur réseau ou HTTP retourne {@link Optional#empty()}.
+	 */
+	public Optional<EvaluerLotReglesResponse> evaluerLotReglesTempsTravail(List<ContexteRegleTempsTravail> contextes) {
+		if (contextes == null || contextes.isEmpty()) {
+			return Optional.empty();
+		}
+		try {
+			var req = reglePointageRestClient.post()
+					.uri("/internal/workflow/v1/regles-metier/TEMPS_TRAVAIL/evaluer-lot")
+					.contentType(MediaType.APPLICATION_JSON)
+					.header(EN_TETE_JETON, jetonInterne);
+			String societeId = societeCouranteOuJwt();
+			if (societeId != null) {
+				req = req.header(EN_TETE_SOCIETE, societeId);
+			}
+			EvaluerLotReglesResponse rep = req
+					.body(new EvaluerLotReglesRequest(contextes))
+					.retrieve()
+					.body(EvaluerLotReglesResponse.class);
+			return Optional.ofNullable(rep);
+		} catch (RestClientException ex) {
+			log.warn("Évaluation lot règles TEMPS_TRAVAIL impossible : {}", ex.getClass().getSimpleName());
+			return Optional.empty();
+		}
+	}
+
+	private static String societeCouranteOuJwt() {
+		Optional<UUID> societeId = SocieteContexte.couranteOuVide();
+		if (societeId.isPresent() && !SocieteContexte.AUCUNE.equals(societeId.get())) {
+			return societeId.get().toString();
+		}
+		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+		if (auth instanceof JwtAuthenticationToken jwt) {
+			Object claim = jwt.getToken().getClaims().get("societe_id");
+			if (claim != null) {
+				String s = String.valueOf(claim).trim();
+				if (!s.isEmpty()) {
+					return s;
+				}
+			}
+		}
+		return null;
 	}
 
 	/** Lecture du mode d'activation d'un type d'objet ({@code HERITE} ou {@code MOTEUR}). */
@@ -306,6 +355,39 @@ public class PresenceWorkflowMoteurClient {
 			@JsonProperty("site_ids") List<UUID> siteIds,
 			@JsonProperty("types_pointage") List<String> typesPointage,
 			@JsonProperty("canal") String canal
+	) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record ContexteRegleTempsTravail(
+			@JsonProperty("cle") String cle,
+			@JsonProperty("variables") Map<String, Object> variables
+	) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record EvaluerLotReglesRequest(
+			@JsonProperty("contextes") List<ContexteRegleTempsTravail> contextes
+	) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record ResultatContexteRegle(
+			@JsonProperty("regles_appliquees") List<String> reglesAppliquees,
+			@JsonProperty("regles_libelles") List<String> reglesLibelles,
+			@JsonProperty("utilise_defaut") boolean utiliseDefaut,
+			@JsonProperty("actions") Map<String, Object> actions
+	) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record EvaluerLotReglesResponse(
+			@JsonProperty("actif_effectif") boolean actifEffectif,
+			@JsonProperty("mode") String mode,
+			@JsonProperty("modele_code") String modeleCode,
+			@JsonProperty("version_numero") Integer versionNumero,
+			@JsonProperty("mode_evaluation") String modeEvaluation,
+			@JsonProperty("resultats") Map<String, ResultatContexteRegle> resultats
 	) {
 	}
 }

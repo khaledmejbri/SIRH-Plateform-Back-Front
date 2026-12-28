@@ -31,12 +31,17 @@ type Props = {
   initialObjetType?: string;
 };
 
-/** Message de confirmation adapté selon qu'il s'agisse du workflow événementiel POINTAGE ou d'un circuit de demandes. */
+/** Message de confirmation adapté selon le type d'objet (POINTAGE, TEMPS_TRAVAIL ou circuit de demandes). */
 export function messageConfirmationBasculeMode(objetType: string, cible: ModeActivation): string {
   if (objetType === 'POINTAGE') {
     return cible === 'MOTEUR'
       ? 'Les notifications dynamiques de pointage suivront la version publiée du modèle Pointage actif.'
       : 'Les notifications dynamiques de pointage configurées dans le moteur seront désactivées (retour au circuit standard).';
+  }
+  if (objetType === 'TEMPS_TRAVAIL') {
+    return cible === 'MOTEUR'
+      ? 'Les calculs de temps de travail et exports Excel suivront les règles dynamiques publiées de ce modèle.'
+      : 'Les règles dynamiques seront désactivées (retour au calcul et à l’export standards).';
   }
   return cible === 'MOTEUR'
     ? 'Les nouvelles demandes de ce type suivront le modèle publié actif. Les demandes déjà en cours gardent leur circuit.'
@@ -154,7 +159,12 @@ export default function WorkflowsListePage({
         libelle: l,
         description: description.trim() || null,
         objet_type: objetType,
-        sous_type: objetType === 'POINTAGE' ? null : sousType.trim() ? sousType.trim().toUpperCase() : null,
+        sous_type:
+          objetType === 'POINTAGE' || objetType === 'TEMPS_TRAVAIL'
+            ? null
+            : sousType.trim()
+              ? sousType.trim().toUpperCase()
+              : null,
       });
       setFormOuvert(false);
       setCode('');
@@ -282,7 +292,7 @@ export default function WorkflowsListePage({
                 onChange={(e) => {
                   const next = e.target.value;
                   setObjetType(next);
-                  if (next === 'POINTAGE') setSousType('');
+                  if (next === 'POINTAGE' || next === 'TEMPS_TRAVAIL') setSousType('');
                 }}
               >
                 {(catalogue?.types ?? []).map((t) => (
@@ -290,7 +300,7 @@ export default function WorkflowsListePage({
                 ))}
               </select>
             </div>
-            {objetType !== 'POINTAGE' ? (
+            {objetType !== 'POINTAGE' && objetType !== 'TEMPS_TRAVAIL' ? (
               <div>
                 <label className="field-label" htmlFor="wf-new-sous">Sous-type (facultatif)</label>
                 <input

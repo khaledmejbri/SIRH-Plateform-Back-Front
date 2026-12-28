@@ -1,0 +1,604 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { RegimeTravailResponse } from '../../api/regimesApi';
+import {
+  simulerReglesWorkflow,
+  type ActivationWorkflow,
+  type CatalogueWorkflow,
+  type ModeleDetail,
+  type ReglesMetierDefinition,
+  type SimulationReglesResponse,
+  type VersionDetail,
+  type VersionResume,
+} from '../../api/workflowApi';
+import { ConfirmProvider } from '../../components/ConfirmDialog';
+import {
+  libelleChampModifie,
+  libelleElementComparaison,
+  libelleTypeChangementElement,
+} from '../../workflow/libelles';
+import ConstructeurCondition from './ConstructeurCondition';
+import PanneauReglesMetier, {
+  construireModeleJoursFeriesForfait26j,
+  construireOptionsDynamiquesRegimes,
+  deplacerRegleDansListe,
+  dupliquerRegleDansListe,
+  genererCodeRegle,
+  indexRegleDepuisChemin,
+  normaliserReglesMetier,
+  REGLES_METIER_PAR_DEFAUT,
+  supprimerRegleDansListe,
+} from './PanneauReglesMetier';
+import PanneauSimulationRegles, {
+  construireVariablesSimulation,
+  resumeActionExportExcel,
+  resumeActionHeuresSup,
+  resumeActionJfCalcul,
+  resumeActionJfExcel,
+  resumeSeuilJourTravaille,
+} from './PanneauSimulationRegles';
+import WorkflowEditeurPage from './WorkflowEditeurPage';
+import WorkflowsListePage, { messageConfirmationBasculeMode } from './WorkflowsListePage';
+
+function fauxJwt(roles: string[]): string {
+  const entete = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+  const charge = Buffer.from(JSON.stringify({ sub: 'u1', roles })).toString('base64url');
+  return `${entete}.${charge}.sig`;
+}
+
+function storeAvecToken(token: string) {
+  return {
+    getItem: (k: string) => (k === 'rh_admin_access_token' ? token : null),
+    setItem: () => undefined,
+    removeItem: () => undefined,
+  };
+}
+
+const REGIMES_EXEMPLE: RegimeTravailResponse[] = [
+  {
+    id: 'reg-1',
+    code: 'CADRE_26J',
+    libelle: 'Cadre 26 jours',
+    description: null,
+    mode_calcul: 'FORFAIT_JOURS',
+    heures_hebdomadaires: null,
+    forfait_jours_mensuel: 26,
+    heures_jour_reference: 8,
+    plafond_mensuel_heures: 208,
+    seuil_jour_travaille_heures: 4,
+    jours_ouvres: ['LUN', 'MAR', 'MER', 'JEU', 'VEN', 'SAM'],
+    genere_heures_sup: false,
+    est_defaut: false,
+    actif: true,
+    nb_affectations: 12,
+    version: 1,
+    cree_le: '2026-10-01T08:00:00Z',
+    modifie_le: '2026-10-01T08:00:00Z',
+  },
+  {
+    id: 'reg-2',
+    code: 'REGIME_48H',
+    libelle: 'Régime 48 h / semaine',
+    description: null,
+    mode_calcul: 'HEBDOMADAIRE',
+    heures_hebdomadaires: 48,
+    forfait_jours_mensuel: null,
+    heures_jour_reference: 8,
+    plafond_mensuel_heures: 208,
+    seuil_jour_travaille_heures: 4,
+    jours_ouvres: ['LUN', 'MAR', 'MER', 'JEU', 'VEN', 'SAM'],
+    genere_heures_sup: true,
+    est_defaut: true,
+    actif: true,
+    nb_affectations: 85,
+    version: 1,
+    cree_le: '2026-10-01T08:00:00Z',
+    modifie_le: '2026-10-01T08:00:00Z',
+  },
+];
+
+const CATALOGUE_TEMPS_TRAVAIL: CatalogueWorkflow = {
+  types: [
+    {
+      objet_type: 'CONGE',
+      libelle: 'Congé',
+      service_proprietaire: 'svc-referentiel-rh',
+      chemin_effet: '/internal/referentiel/v1/workflow/effets',
+      variables: [],
+      effets: ['APPROUVER', 'REFUSER'],
+      validation_humaine_obligatoire: true,
+      supporte_complement: true,
+    },
+    {
+      objet_type: 'TEMPS_TRAVAIL',
+      libelle: 'Temps de travail & Export',
+      service_proprietaire: 'svc-presence',
+      chemin_effet: '',
+      variables: [
+        { nom: 'regime_code', type: 'LISTE', libelle: 'Code du régime de travail', valeurs: null, source_valeurs: null },
+        {
+          nom: 'regime_mode',
+          type: 'LISTE',
+          libelle: 'Mode de calcul du régime',
+          valeurs: ['HEBDOMADAIRE', 'FORFAIT_JOURS'],
+          source_valeurs: null,
+        },
+        { nom: 'forfait_jours_mensuel', type: 'ENTIER', libelle: 'Forfait jours mensuel', valeurs: null, source_valeurs: null },
+        { nom: 'heures_hebdomadaires', type: 'DECIMAL', libelle: 'Heures hebdomadaires', valeurs: null, source_valeurs: null },
+        { nom: 'est_forfait_jours', type: 'BOOLEEN', libelle: 'Est au forfait jours', valeurs: null, source_valeurs: null },
+        { nom: 'est_regime_defaut', type: 'BOOLEEN', libelle: 'Est le régime par défaut', valeurs: null, source_valeurs: null },
+        { nom: 'direction', type: 'TEXTE', libelle: 'Direction', valeurs: null, source_valeurs: null },
+        { nom: 'departement', type: 'TEXTE', libelle: 'Département', valeurs: null, source_valeurs: null },
+        { nom: 'service', type: 'TEXTE', libelle: 'Service', valeurs: null, source_valeurs: null },
+        { nom: 'qualification', type: 'TEXTE', libelle: 'Qualification', valeurs: null, source_valeurs: null },
+        { nom: 'affectation', type: 'TEXTE', libelle: 'Affectation', valeurs: null, source_valeurs: null },
+      ],
+      effets: [],
+      validation_humaine_obligatoire: false,
+      supporte_complement: false,
+    },
+  ],
+  variables_communes: [
+    {
+      nom: 'demandeur_profil_acces',
+      type: 'LISTE',
+      libelle: 'Profil d’accès du demandeur',
+      valeurs: ['USER', 'RH'],
+      source_valeurs: null,
+    },
+  ],
+  effets: [],
+  regles: [],
+  operateurs: {
+    LISTE: ['egal', 'different', 'dans', 'hors'],
+    ENTIER: ['egal', 'sup', 'inf'],
+    DECIMAL: ['egal', 'sup', 'inf'],
+    BOOLEEN: ['egal'],
+    TEXTE: ['egal', 'contient'],
+  },
+  publics: [],
+  fonctions: [],
+  fonctions_disponibles: false,
+  actions_regles_metier: {
+    TEMPS_TRAVAIL: [
+      { code: 'comptabiliser_jour_ferie', libelle: 'Comptabiliser les jours fériés', type: 'BOOLEEN', valeurs: null, description: null },
+      { code: 'exporter_jour_ferie_excel', libelle: 'Exporter les jours fériés Excel', type: 'BOOLEEN', valeurs: null, description: null },
+      { code: 'valeur_cellule_jf_exclu', libelle: 'Valeur cellule JF exclu', type: 'LISTE', valeurs: ['VIDE', 'ZERO', 'RH', 'A'], description: null },
+      { code: 'generer_heures_sup', libelle: 'Générer heures sup', type: 'BOOLEEN', valeurs: null, description: null },
+      { code: 'seuil_jour_travaille_heures', libelle: 'Seuil jour travaillé', type: 'DECIMAL', valeurs: null, description: null },
+      { code: 'inclure_dans_export_excel', libelle: 'Inclure export Excel', type: 'BOOLEEN', valeurs: null, description: null },
+      { code: 'observation_excel', libelle: 'Observation Excel', type: 'TEXTE', valeurs: null, description: null },
+    ],
+  },
+};
+
+const MODELE_TT: ModeleDetail = {
+  id: 'mod-tt-1',
+  code: 'REGLES_TEMPS_TRAVAIL',
+  libelle: 'Règles temps de travail & Excel',
+  description: null,
+  objet_type: 'TEMPS_TRAVAIL',
+  sous_type: null,
+  actif: true,
+  version_publiee_numero: 1,
+  brouillon_numero: 2,
+  modifie_le: '2026-12-28T09:00:00Z',
+  version: 2,
+  cree_le: '2026-12-28T08:00:00Z',
+  brouillon_id: 'ver-tt-2',
+};
+
+const VERSIONS_TT: VersionResume[] = [
+  {
+    id: 'ver-tt-2',
+    numero: 2,
+    statut: 'BROUILLON',
+    empreinte: null,
+    modifie_le: '2026-12-28T09:00:00Z',
+    modifie_par_nom: 'Amel Trabelsi',
+    publie_le: null,
+    retire_le: null,
+    version: 1,
+  },
+  {
+    id: 'ver-tt-1',
+    numero: 1,
+    statut: 'PUBLIEE',
+    empreinte: 'xyz',
+    modifie_le: '2026-12-28T08:30:00Z',
+    modifie_par_nom: 'Amel Trabelsi',
+    publie_le: '2026-12-28T08:35:00Z',
+    retire_le: null,
+    version: 2,
+  },
+];
+
+const REGLES_EXEMPLE: ReglesMetierDefinition = construireModeleJoursFeriesForfait26j(REGIMES_EXEMPLE);
+
+const VERSION_TT_BROUILLON: VersionDetail = {
+  id: 'ver-tt-2',
+  modele_id: 'mod-tt-1',
+  numero: 2,
+  statut: 'BROUILLON',
+  definition: {
+    format: 1,
+    objet_type: 'TEMPS_TRAVAIL',
+    options: { separation_des_taches: false },
+    etapes: [],
+    regles_metier: REGLES_EXEMPLE,
+  },
+  empreinte: null,
+  version: 1,
+  modifie_le: '2026-12-28T09:00:00Z',
+  modifie_par_nom: 'Amel Trabelsi',
+  publie_le: null,
+  erreurs: [],
+};
+
+const ACTIVATIONS_TT: ActivationWorkflow[] = [
+  {
+    objet_type: 'CONGE',
+    libelle: 'Congé',
+    mode: 'MOTEUR',
+    modifie_le: '2026-11-20T08:00:00Z',
+    version: 1,
+  },
+  {
+    objet_type: 'TEMPS_TRAVAIL',
+    libelle: 'Temps de travail & Export',
+    mode: 'HERITE',
+    modifie_le: '2026-12-28T08:00:00Z',
+    version: 0,
+  },
+];
+
+describe('ConstructeurCondition — optionsDynamiques & inclureVariablesCommunes', () => {
+  it('affiche les libellés réels des régimes dans l’aperçu et masque les variables communes', () => {
+    const optionsDynamiques = construireOptionsDynamiquesRegimes(REGIMES_EXEMPLE);
+    const html = renderToStaticMarkup(
+      <ConstructeurCondition
+        valeur={{ champ: 'regime_code', op: 'dans', valeur: ['CADRE_26J'] }}
+        catalogue={CATALOGUE_TEMPS_TRAVAIL}
+        objetType="TEMPS_TRAVAIL"
+        optionsDynamiques={optionsDynamiques}
+        inclureVariablesCommunes={false}
+        onChange={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('si Code du régime de travail parmi Cadre 26 jours');
+    expect(html).not.toContain('demandeur_profil_acces');
+    expect(html).not.toContain('Profil d’accès du demandeur');
+    expect(html).toContain('Régime 48 h / semaine');
+  });
+
+  it('traduit regime_mode (HEBDOMADAIRE / FORFAIT_JOURS) depuis variable.valeurs même sans optionsDynamiques', () => {
+    const html = renderToStaticMarkup(
+      <ConstructeurCondition
+        valeur={{ champ: 'regime_mode', op: 'egal', valeur: 'FORFAIT_JOURS' }}
+        catalogue={CATALOGUE_TEMPS_TRAVAIL}
+        objetType="TEMPS_TRAVAIL"
+        inclureVariablesCommunes={false}
+        onChange={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('Forfait jours');
+    expect(html).toContain('Hebdomadaire');
+  });
+});
+
+describe('PanneauReglesMetier — modèle 26 jours, CRUD pur et erreurs serveur', () => {
+  it('génère exactement la structure attendue pour « Jours fériés uniquement pour le forfait 26 jours »', () => {
+    const modele = construireModeleJoursFeriesForfait26j(REGIMES_EXEMPLE);
+    expect(modele.mode_evaluation).toBe('PREMIERE_CORRESPONDANCE');
+    expect(modele.regles).toHaveLength(1);
+    expect(modele.regles[0].code).toBe('JF_FORFAIT_26J');
+    expect(modele.regles[0].active).toBe(true);
+    expect(modele.regles[0].condition).toEqual({
+      champ: 'regime_code',
+      op: 'dans',
+      valeur: ['CADRE_26J'],
+    });
+    expect(modele.regles[0].actions).toEqual({
+      comptabiliser_jour_ferie: true,
+      exporter_jour_ferie_excel: true,
+    });
+    expect(modele.actions_par_defaut).toEqual({
+      comptabiliser_jour_ferie: false,
+      exporter_jour_ferie_excel: false,
+      valeur_cellule_jf_exclu: 'VIDE',
+    });
+
+    // Fallback si aucun régime chargé
+    const fallback = construireModeleJoursFeriesForfait26j([]);
+    expect(fallback.regles[0].condition).toEqual({
+      champ: 'regime_code',
+      op: 'dans',
+      valeur: ['CADRE_26J'],
+    });
+  });
+
+  it('gère réordonnancement, duplication, suppression et génération de code unique', () => {
+    const r1 = { code: 'REGLE_A', libelle: 'Règle A', active: true, actions: { generer_heures_sup: true } };
+    const r2 = { code: 'REGLE_B', libelle: 'Règle B', active: true, actions: { generer_heures_sup: false } };
+
+    const depl = deplacerRegleDansListe([r1, r2], 1, -1);
+    expect(depl.map((r) => r.code)).toEqual(['REGLE_B', 'REGLE_A']);
+
+    const dupl = dupliquerRegleDansListe(depl, 0);
+    expect(dupl).toHaveLength(3);
+    expect(dupl[1].code).toBe('REGLE_B_2');
+    expect(dupl[1].libelle).toContain('(copie)');
+
+    const suppr = supprimerRegleDansListe(dupl, 1);
+    expect(suppr.map((r) => r.code)).toEqual(['REGLE_B', 'REGLE_A']);
+
+    expect(genererCodeRegle('Jours fériés (été)', ['JOURS_FERIES_ETE'])).toBe('JOURS_FERIES_ETE_2');
+    expect(genererCodeRegle('26 jours cadres')).toBe('R_26_JOURS_CADRES');
+    expect(genererCodeRegle('26 jours cadres très long libellé dépassant largement la limite').length).toBeLessThanOrEqual(40);
+    expect(genererCodeRegle('26 jours cadres très long libellé dépassant largement la limite').startsWith('R_26_')).toBe(true);
+    expect(normaliserReglesMetier(null)).toEqual(REGLES_METIER_PAR_DEFAUT);
+  });
+
+  it('rend les modèles prêts à l’emploi, les règles SI/ALORS/SINON et les erreurs serveur rattachées', () => {
+    const html = renderToStaticMarkup(
+      <PanneauReglesMetier
+        valeur={REGLES_EXEMPLE}
+        catalogue={CATALOGUE_TEMPS_TRAVAIL}
+        objetType="TEMPS_TRAVAIL"
+        regimes={REGIMES_EXEMPLE}
+        erreurs={[
+          {
+            chemin: 'regles_metier.regles[0].code',
+            code: 'CODE_REGLE_INVALIDE',
+            niveau: 'ERREUR',
+            message: 'Le code de cette règle est obligatoire.',
+          },
+        ]}
+        onChange={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('Modèles prêts à l’emploi');
+    expect(html).toContain('Jours fériés uniquement pour le forfait 26 jours');
+    expect(html).toContain('Désactiver les heures sup pour un régime ou une unité');
+    expect(html).toContain('Exclure une catégorie de l’export Excel');
+    expect(html).toContain('Première règle qui correspond (recommandé)');
+    expect(html).toContain('Cumulatif');
+    expect(html).toContain('Règle #1');
+    expect(html).toContain('SI — Condition d’application');
+    expect(html).toContain('ALORS — Actions appliquées');
+    expect(html).toContain('SINON — Règle par défaut');
+    expect(html).toContain('si Code du régime de travail parmi Cadre 26 jours');
+    expect(html).toContain('Le code de cette règle est obligatoire.');
+    expect(indexRegleDepuisChemin('regles_metier.regles[2].condition')).toBe(2);
+    expect(indexRegleDepuisChemin('regles_metier.mode_evaluation')).toBeNull();
+  });
+});
+
+describe('PanneauSimulationRegles & API simulerReglesWorkflow', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('construit les variables complètes depuis un régime et les champs d’unité', () => {
+    const vars = construireVariablesSimulation(REGIMES_EXEMPLE[0], {
+      direction: ' Operations ',
+      departement: '',
+      service: 'Évènements',
+      qualification: 'Cadre',
+      affectation: '',
+    });
+    expect(vars).toEqual({
+      regime_code: 'CADRE_26J',
+      regime_mode: 'FORFAIT_JOURS',
+      forfait_jours_mensuel: 26,
+      est_forfait_jours: true,
+      est_regime_defaut: false,
+      direction: 'Operations',
+      service: 'Évènements',
+      qualification: 'Cadre',
+    });
+  });
+
+  it('formate les résultats métier en français clair', () => {
+    expect(resumeActionJfCalcul({ comptabiliser_jour_ferie: true }).texte).toBe('Comptabilisés (crédités)');
+    expect(resumeActionJfCalcul({ comptabiliser_jour_ferie: false }).texte).toBe('Non comptabilisés (0 h)');
+    expect(resumeActionJfExcel({ exporter_jour_ferie_excel: true }).texte).toBe('Exportés (« JF »)');
+    expect(resumeActionJfExcel({ exporter_jour_ferie_excel: false, valeur_cellule_jf_exclu: 'RH' }).texte).toBe(
+      'Masqués (cellule : « RH » (Repos))',
+    );
+    expect(resumeActionHeuresSup({ generer_heures_sup: false }).texte).toBe('Désactivées');
+    expect(resumeActionExportExcel({ inclure_dans_export_excel: false }).texte).toBe('Exclu');
+    expect(resumeSeuilJourTravaille({ seuil_jour_travaille_heures: 4.5 })).toBe('4,5 h');
+  });
+
+  it('appelle POST .../simuler-regles avec { variables, definition }', async () => {
+    const reponse: SimulationReglesResponse = {
+      mode_evaluation: 'PREMIERE_CORRESPONDANCE',
+      regles_evaluees: [
+        {
+          code: 'JF_FORFAIT_26J',
+          libelle: 'Jours fériés pour le forfait 26 jours',
+          active: true,
+          correspond: true,
+          appliquee: true,
+          actions: { comptabiliser_jour_ferie: true, exporter_jour_ferie_excel: true },
+        },
+      ],
+      utilise_defaut: false,
+      actions_finales: { comptabiliser_jour_ferie: true, exporter_jour_ferie_excel: true },
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(reponse), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('sessionStorage', storeAvecToken(fauxJwt(['RH'])));
+
+    const res = await simulerReglesWorkflow('ver-tt-2', {
+      variables: { regime_code: 'CADRE_26J' },
+      definition: VERSION_TT_BROUILLON.definition,
+    });
+
+    expect(res).toEqual(reponse);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain('/api/rh/v1/admin/workflow/versions/ver-tt-2/simuler-regles');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({
+      variables: { regime_code: 'CADRE_26J' },
+      definition: VERSION_TT_BROUILLON.definition,
+    });
+  });
+
+  it('affiche les chips régimes, le résultat appliqué et le détail des règles évaluées', () => {
+    const sim: SimulationReglesResponse = {
+      mode_evaluation: 'PREMIERE_CORRESPONDANCE',
+      regles_evaluees: [
+        {
+          code: 'JF_FORFAIT_26J',
+          libelle: 'Jours fériés pour le forfait 26 jours',
+          active: true,
+          correspond: true,
+          appliquee: true,
+          actions: { comptabiliser_jour_ferie: true, exporter_jour_ferie_excel: true },
+        },
+      ],
+      utilise_defaut: false,
+      actions_finales: {
+        comptabiliser_jour_ferie: true,
+        exporter_jour_ferie_excel: true,
+        generer_heures_sup: false,
+        inclure_dans_export_excel: true,
+      },
+    };
+    const html = renderToStaticMarkup(
+      <PanneauSimulationRegles
+        versionId="ver-tt-2"
+        definition={VERSION_TT_BROUILLON.definition}
+        regimes={REGIMES_EXEMPLE}
+        modifie={true}
+        initialResultat={sim}
+      />,
+    );
+
+    expect(html).toContain('Simulation en direct sur vos modifications en cours (non enregistrées).');
+    expect(html).toContain('Cadre 26 jours');
+    expect(html).toContain('Régime 48 h / semaine');
+    expect(html).toContain('Comparer tous les régimes');
+    expect(html).toContain('Règle appliquée : Jours fériés pour le forfait 26 jours');
+    expect(html).toContain('Comptabilisés (crédités)');
+    expect(html).toContain('Exportés (« JF »)');
+    expect(html).toContain('Désactivées');
+    expect(html).toContain('Correspond');
+    expect(html).toContain('Appliquée');
+  });
+});
+
+describe('WorkflowEditeurPage & WorkflowsListePage — TEMPS_TRAVAIL', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('affiche le bandeau circuit Temps de travail & Export, l’onglet Simulation et PanneauReglesMetier', () => {
+    vi.stubGlobal('sessionStorage', storeAvecToken(fauxJwt(['RH'])));
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/app/parametres/workflows/mod-tt-1']}>
+        <ConfirmProvider>
+          <WorkflowEditeurPage
+            initialCatalogue={CATALOGUE_TEMPS_TRAVAIL}
+            initialModele={MODELE_TT}
+            initialVersions={VERSIONS_TT}
+            initialVersionActive={VERSION_TT_BROUILLON}
+            initialActivationTempsTravail={ACTIVATIONS_TT[1]}
+            initialRegimes={REGIMES_EXEMPLE}
+          />
+        </ConfirmProvider>
+      </MemoryRouter>,
+    );
+
+    expect(html).toContain('État du circuit Temps de travail &amp; Export');
+    expect(html).toContain('Passer en Circuit paramétré');
+    expect(html).toContain('>Éditeur</button>');
+    expect(html).toContain('>Simulation</button>');
+    expect(html).toContain('>Versions (2)</button>');
+    expect(html).toContain('>Journal</button>');
+    expect(html).toContain('Modèles prêts à l’emploi');
+    expect(html).toContain('SINON — Règle par défaut');
+    expect(html).not.toContain('Séparation des tâches');
+    expect(html).not.toContain('Liste des étapes');
+  });
+
+  it('passe en lecture seule complète pour DIRECTION', () => {
+    vi.stubGlobal('sessionStorage', storeAvecToken(fauxJwt(['DIRECTION'])));
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/app/parametres/workflows/mod-tt-1']}>
+        <ConfirmProvider>
+          <WorkflowEditeurPage
+            initialCatalogue={CATALOGUE_TEMPS_TRAVAIL}
+            initialModele={MODELE_TT}
+            initialVersions={VERSIONS_TT}
+            initialVersionActive={VERSION_TT_BROUILLON}
+            initialActivationTempsTravail={ACTIVATIONS_TT[1]}
+            initialRegimes={REGIMES_EXEMPLE}
+          />
+        </ConfirmProvider>
+      </MemoryRouter>,
+    );
+
+    expect(html).not.toContain('Passer en Circuit paramétré');
+    expect(html).not.toContain('Modèles prêts à l’emploi');
+    expect(html).not.toContain('>Enregistrer</button>');
+    expect(html).not.toContain('>Publier</button>');
+    expect(html).toContain('disabled=""');
+  });
+
+  it('adapte les messages et masque sous-type à la création dans WorkflowsListePage pour TEMPS_TRAVAIL', () => {
+    expect(messageConfirmationBasculeMode('TEMPS_TRAVAIL', 'MOTEUR')).toContain(
+      'règles dynamiques publiées',
+    );
+    expect(messageConfirmationBasculeMode('TEMPS_TRAVAIL', 'HERITE')).toContain(
+      'règles dynamiques seront désactivées',
+    );
+
+    vi.stubGlobal('sessionStorage', storeAvecToken(fauxJwt(['RH'])));
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <ConfirmProvider>
+          <WorkflowsListePage
+            initialCatalogue={CATALOGUE_TEMPS_TRAVAIL}
+            initialActivations={ACTIVATIONS_TT}
+            initialModeles={[MODELE_TT]}
+            initialFormOuvert={true}
+            initialObjetType="TEMPS_TRAVAIL"
+          />
+        </ConfirmProvider>
+      </MemoryRouter>,
+    );
+    expect(html).toContain('Créer un modèle de workflow');
+    expect(html).not.toContain('id="wf-new-sous"');
+    expect(html).toContain('Règles temps de travail &amp; Excel');
+  });
+
+  it('traduit les libellés de comparaison de REGLES_METIER, MODE_EVALUATION, ACTIONS_PAR_DEFAUT et des actions en français', () => {
+    expect(libelleElementComparaison('REGLES_METIER')).toBe('Règles métier');
+    expect(libelleElementComparaison('MODE_EVALUATION')).toBe('Mode d’évaluation des règles');
+    expect(libelleElementComparaison('ACTIONS_PAR_DEFAUT')).toBe('Actions par défaut (SINON)');
+    expect(libelleTypeChangementElement('REGLES_METIER', 'MODIFIEE')).toBe('Configuration modifiée');
+    expect(libelleTypeChangementElement('MODE_EVALUATION', 'MODIFIEE')).toBe('Règle / Paramètre modifié');
+    expect(libelleTypeChangementElement('ACTIONS_PAR_DEFAUT', 'MODIFIEE')).toBe('Règle / Paramètre modifié');
+    expect(libelleChampModifie('mode_evaluation')).toBe('Mode d’évaluation');
+    expect(libelleChampModifie('actions_par_defaut')).toBe('Règle par défaut (SINON)');
+    expect(libelleChampModifie('description')).toBe('Description');
+    expect(libelleChampModifie('active')).toBe('Activation');
+    expect(libelleChampModifie('comptabiliser_jour_ferie')).toBe('Comptabiliser les jours fériés (calcul)');
+    expect(libelleChampModifie('exporter_jour_ferie_excel')).toBe('Exporter les jours fériés dans Excel (« JF »)');
+    expect(libelleChampModifie('valeur_cellule_jf_exclu')).toBe('Cellule Excel si jour férié exclu');
+    expect(libelleChampModifie('generer_heures_sup')).toBe('Générer les heures supplémentaires');
+    expect(libelleChampModifie('seuil_jour_travaille_heures')).toBe('Seuil d’un jour travaillé (heures)');
+    expect(libelleChampModifie('inclure_dans_export_excel')).toBe('Inclure dans l’export Excel');
+    expect(libelleChampModifie('observation_excel')).toBe('Observation ajoutée dans Excel');
+  });
+});

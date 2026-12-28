@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
 public class DefinitionValidateur {
 
 	private static final Pattern CODE_ETAPE_PATTERN = Pattern.compile("^[A-Z][A-Z0-9_]{1,39}$");
-	private static final Pattern CODE_LISTE_PATTERN = Pattern.compile("^[A-Z0-9_]{1,40}$");
+	private static final Pattern CODE_LISTE_PATTERN = Pattern.compile("^[A-Z0-9_-]{1,40}$");
 	private static final Pattern CODE_FONCTION_PATTERN = Pattern.compile("^[A-Z][A-Z0-9_]{1,39}$");
 
 	private static final Set<String> CODES_RESERVES = Set.of("FIN_APPROBATION", "FIN_REFUS");
@@ -50,6 +50,8 @@ public class DefinitionValidateur {
 	private static final Set<String> PORTEES_SITES = Set.of("TOUTE_LA_SOCIETE", "SITES_SELECTIONNES");
 	private static final Set<String> TYPES_POINTAGE_AUTORISES = Set.of("ENTREE", "SORTIE");
 	private static final Set<String> CANAUX_POINTAGE = Set.of("WEBSOCKET", "BOTH");
+	private static final Set<String> MODES_EVALUATION_REGLES = Set.of("PREMIERE_CORRESPONDANCE", "CUMULATIVE");
+	private static final BigDecimal SEUIL_JOUR_MAX_HEURES = BigDecimal.valueOf(24);
 
 	private static final Map<TypeVariable, Set<String>> OPERATEURS_PAR_TYPE = Map.of(
 			TypeVariable.ENTIER, Set.of("egal", "different", "inf", "inf_egal", "sup", "sup_egal", "vide", "non_vide"),
@@ -97,6 +99,8 @@ public class DefinitionValidateur {
 
 		TypeObjetCatalogue typeCatalogue = typeOpt.orElse(null);
 		boolean estEvenementiel = typeCatalogue != null && typeCatalogue.estEvenementiel();
+		boolean estReglesMetier = typeCatalogue != null && typeCatalogue.estReglesMetier();
+		boolean estSansInstance = typeCatalogue != null && typeCatalogue.estSansInstance();
 		Map<String, VariableCatalogue> variables = typeCatalogue != null
 				? catalogue.variablesPour(typeCatalogue.objetType())
 				: Map.of();
@@ -108,8 +112,15 @@ public class DefinitionValidateur {
 					"Les notifications dynamiques ne sont supportées que pour le type Pointage."));
 		}
 
+		if (estReglesMetier) {
+			validerReglesMetier(def.reglesMetier(), typeCatalogue, variables, erreurs);
+		} else if (def.reglesMetier() != null) {
+			erreurs.add(ErreurDefinition.erreur("regles_metier", "CHAMP_NON_APPLICABLE",
+					"Les règles métier ne sont supportées que pour le type Temps de travail & Export."));
+		}
+
 		List<EtapeDefinition> etapes = def.etapes() != null ? def.etapes() : List.of();
-		if (!estEvenementiel && etapes.isEmpty()) {
+		if (!estSansInstance && etapes.isEmpty()) {
 			erreurs.add(ErreurDefinition.erreur("etapes", "CODE_ETAPE_INVALIDE",
 					"La définition doit contenir au moins une étape."));
 			return erreurs;
@@ -279,6 +290,160 @@ public class DefinitionValidateur {
 						"Sélectionnez au moins un type de pointage (Entrée ou Sortie)."));
 			}
 		}
+	}
+
+	private void validerReglesMetier(
+			ReglesMetierDefinition rm,
+			TypeObjetCatalogue typeCatalogue,
+			Map<String, VariableCatalogue> variables,
+			List<ErreurDefinition> erreurs) {
+		if (rm == null) {
+			erreurs.add(ErreurDefinition.erreur("regles_metier", "REGLES_METIER_REQUISES",
+					"La configuration des règles métier est obligatoire pour ce type d'objet."));
+			return;
+		}
+
+		if (rm.modeEvaluation() == null || !MODES_EVALUATION_REGLES.contains(rm.modeEvaluation())) {
+			erreurs.add(ErreurDefinition.erreur("regles_metier.mode_evaluation", "MODE_EVALUATION_INVALIDE",
+					"Le mode d'évaluation doit être PREMIERE_CORRESPONDANCE ou CUMULATIVE."));
+		}
+
+		Map<String, CatalogueTypesObjet.ActionRegleMetierCatalogue> actionsAutorisees = new HashMap<>();
+		for (CatalogueTypesObjet.ActionRegleMetierCatalogue action : catalogue.actionsReglesMetierPour(typeCatalogue.objetType())) {
+			actionsAutorisees.put(action.code(), action);
+		}
+
+		List<ReglesMetierDefinition.RegleMetierItem> regles = rm.regles();
+		if (regles != null) {
+			if (regles.size() > 30) {
+				erreurs.add(ErreurDefinition.erreur("regles_metier.regles", "DEFINITION_TROP_GRANDE",
+						"Une définition ne peut pas dépasser 30 règles."));
+			}
+			Set<String> codesVus = new HashSet<>();
+			for (int i = 0; i < regles.size(); i++) {
+				ReglesMetierDefinition.RegleMetierItem regle = regles.get(i);
+				String chemin = "regles_metier.regles[" + i + "]";
+				if (regle == null) {
+					erreurs.add(ErreurDefinition.erreur(chemin, "CODE_REGLE_INVALIDE",
+							"La règle ne peut pas être vide."));
+					continue;
+				}
+				String code = regle.code();
+				if (code == null || code.isBlank() || !CODE_ETAPE_PATTERN.matcher(code).matches()) {
+					erreurs.add(ErreurDefinition.erreur(chemin + ".code", "CODE_REGLE_INVALIDE",
+							"Code de règle invalide (attendu ^[A-Z][A-Z0-9_]{1,39}$)."));
+				} else if (!codesVus.add(code)) {
+					erreurs.add(ErreurDefinition.erreur(chemin + ".code", "CODE_REGLE_EN_DOUBLE",
+							"Le code de règle '" + code + "' est en double."));
+				}
+				if (regle.libelle() == null || regle.libelle().trim().length() < 2 || regle.libelle().trim().length() > 80) {
+					erreurs.add(ErreurDefinition.erreur(chemin + ".libelle", "LIBELLE_REGLE_INVALIDE",
+							"Le libellé d'une règle doit contenir entre 2 et 80 caractères."));
+				}
+				if (regle.description() != null && regle.description().length() > 300) {
+					erreurs.add(ErreurDefinition.erreur(chemin + ".description", "DESCRIPTION_REGLE_TROP_LONGUE",
+							"La description d'une règle ne peut pas dépasser 300 caractères."));
+				}
+				if (regle.condition() != null) {
+					validerCondition(regle.condition(), chemin + ".condition", variables, erreurs);
+				}
+				if (regle.actions() == null || regle.actions().isEmpty()) {
+					erreurs.add(ErreurDefinition.erreur(chemin + ".actions", "ACTIONS_REGLE_REQUISES",
+							"Chaque règle doit définir au moins une action."));
+				} else {
+					validerActionsRegleMetier(regle.actions(), chemin + ".actions", actionsAutorisees, erreurs);
+				}
+			}
+		}
+
+		if (rm.actionsParDefaut() != null && !rm.actionsParDefaut().isEmpty()) {
+			validerActionsRegleMetier(rm.actionsParDefaut(), "regles_metier.actions_par_defaut", actionsAutorisees, erreurs);
+		}
+
+		boolean sansRegles = regles == null || regles.isEmpty();
+		boolean sansDefaut = rm.actionsParDefaut() == null || rm.actionsParDefaut().isEmpty();
+		if (sansRegles && sansDefaut) {
+			erreurs.add(ErreurDefinition.avertissement("regles_metier", "AUCUNE_REGLE_DEFINIE",
+					"Aucune règle ni action par défaut n'est définie."));
+		}
+	}
+
+	private void validerActionsRegleMetier(
+			Map<String, Object> actions,
+			String chemin,
+			Map<String, CatalogueTypesObjet.ActionRegleMetierCatalogue> actionsAutorisees,
+			List<ErreurDefinition> erreurs) {
+		for (Map.Entry<String, Object> entry : actions.entrySet()) {
+			String cle = entry.getKey();
+			Object val = entry.getValue();
+			String cheminAction = chemin + "." + cle;
+			CatalogueTypesObjet.ActionRegleMetierCatalogue spec = cle != null ? actionsAutorisees.get(cle) : null;
+			if (spec == null) {
+				erreurs.add(ErreurDefinition.erreur(cheminAction, "ACTION_INCONNUE",
+						"Action inconnue : " + cle));
+				continue;
+			}
+			if (val == null) {
+				continue;
+			}
+			switch (spec.type()) {
+				case BOOLEEN -> {
+					if (!(val instanceof Boolean)) {
+						erreurs.add(ErreurDefinition.erreur(cheminAction, "ACTION_VALEUR_INVALIDE",
+								"La valeur de '" + cle + "' doit être un booléen."));
+					}
+				}
+				case LISTE -> {
+					List<String> autorisees = spec.valeurs() != null ? spec.valeurs() : List.of();
+					if (!(val instanceof String s) || !autorisees.contains(s)) {
+						erreurs.add(ErreurDefinition.erreur(cheminAction, "ACTION_VALEUR_INVALIDE",
+								"Valeur invalide pour '" + cle + "' (attendu : " + String.join(", ", autorisees) + ")."));
+					}
+				}
+				case DECIMAL -> {
+					BigDecimal bd = versBigDecimalStrict(val);
+					if (bd == null || bd.compareTo(BigDecimal.ZERO) < 0 || bd.compareTo(SEUIL_JOUR_MAX_HEURES) > 0) {
+						erreurs.add(ErreurDefinition.erreur(cheminAction, "ACTION_VALEUR_INVALIDE",
+								"La valeur de '" + cle + "' doit être un nombre décimal entre 0 et 24."));
+					}
+				}
+				case TEXTE -> {
+					if (!(val instanceof String s) || s.length() > 120) {
+						erreurs.add(ErreurDefinition.erreur(cheminAction, "ACTION_VALEUR_INVALIDE",
+								"La valeur de '" + cle + "' doit être un texte de 120 caractères maximum."));
+					}
+				}
+				default -> erreurs.add(ErreurDefinition.erreur(cheminAction, "ACTION_VALEUR_INVALIDE",
+						"Type d'action non supporté : " + spec.type()));
+			}
+		}
+	}
+
+	private static BigDecimal versBigDecimalStrict(Object v) {
+		if (v instanceof BigDecimal bd) {
+			return bd;
+		}
+		if (v instanceof Double d) {
+			return Double.isFinite(d) ? BigDecimal.valueOf(d) : null;
+		}
+		if (v instanceof Float f) {
+			return Float.isFinite(f) ? new BigDecimal(Float.toString(f)) : null;
+		}
+		if (v instanceof Number n) {
+			try {
+				return new BigDecimal(n.toString());
+			} catch (NumberFormatException e) {
+				return null;
+			}
+		}
+		if (v instanceof String s && !s.isBlank()) {
+			try {
+				return new BigDecimal(s.trim().replace(',', '.'));
+			} catch (NumberFormatException e) {
+				return null;
+			}
+		}
+		return null;
 	}
 
 	private void validerActionsValidation(List<String> actions, String chemin, List<ErreurDefinition> erreurs) {
@@ -670,14 +835,14 @@ public class DefinitionValidateur {
 					for (Object item : col) {
 						if (!(item instanceof String s) || !CODE_LISTE_PATTERN.matcher(s).matches()) {
 							erreurs.add(ErreurDefinition.erreur(chemin, "VALEUR_INCOMPATIBLE",
-									"Code de liste invalide (attendu ^[A-Z0-9_]{1,40}$)."));
+									"Code de liste invalide (attendu ^[A-Z0-9_-]{1,40}$)."));
 							return;
 						}
 					}
 				} else {
 					if (!(valeur instanceof String s) || !CODE_LISTE_PATTERN.matcher(s).matches()) {
 						erreurs.add(ErreurDefinition.erreur(chemin, "VALEUR_INCOMPATIBLE",
-								"Code de liste invalide (attendu ^[A-Z0-9_]{1,40}$)."));
+								"Code de liste invalide (attendu ^[A-Z0-9_-]{1,40}$)."));
 					}
 				}
 			}

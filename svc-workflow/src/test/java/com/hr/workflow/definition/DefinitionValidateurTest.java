@@ -308,4 +308,108 @@ class DefinitionValidateurTest {
 		assertThat(validateur.valider(surConge, "CONGE"))
 				.anyMatch(e -> "notifications_dynamiques".equals(e.chemin()) && "CHAMP_NON_APPLICABLE".equals(e.code()));
 	}
+
+	@Test
+	void tempsTravail_reglesMetierValide_etRoundTripJson() {
+		ReglesMetierDefinition rm = new ReglesMetierDefinition(
+				"PREMIERE_CORRESPONDANCE",
+				List.of(new ReglesMetierDefinition.RegleMetierItem(
+						"JF_CADRE", "Forfait 26 jours", "Jours fériés comptabilisés pour les cadres", true,
+						new ConditionFeuille("regime_code", "dans", List.of("CADRE_26J")),
+						Map.of("comptabiliser_jour_ferie", true, "exporter_jour_ferie_excel", true, "seuil_jour_travaille_heures", "6.5")
+				)),
+				Map.of("comptabiliser_jour_ferie", false, "exporter_jour_ferie_excel", false, "valeur_cellule_jf_exclu", "VIDE")
+		);
+		DefinitionWorkflow def = new DefinitionWorkflow(1, "TEMPS_TRAVAIL", new OptionsWorkflow(false), List.of(), null, rm);
+
+		List<ErreurDefinition> erreurs = validateur.valider(def, "TEMPS_TRAVAIL");
+		assertThat(validateur.estValide(erreurs)).as("erreurs=%s", erreurs).isTrue();
+
+		// Code de régime avec tiret (ex. CADRE-26J) autorisé
+		DefinitionWorkflow defTiret = new DefinitionWorkflow(
+				1, "TEMPS_TRAVAIL", new OptionsWorkflow(false), List.of(), null,
+				new ReglesMetierDefinition(
+						"PREMIERE_CORRESPONDANCE",
+						List.of(new ReglesMetierDefinition.RegleMetierItem(
+								"JF_CADRE_TIRET", "Forfait 26 jours tiret", null, true,
+								new ConditionFeuille("regime_code", "egal", "CADRE-26J"),
+								Map.of("comptabiliser_jour_ferie", true)
+						)),
+						Map.of()
+				)
+		);
+		assertThat(validateur.estValide(validateur.valider(defTiret, "TEMPS_TRAVAIL"))).isTrue();
+
+		DefinitionWorkflow relue = codec.deserialiser(codec.serialiser(def));
+		assertThat(relue.reglesMetier()).isNotNull();
+		assertThat(relue.reglesMetier().regles()).hasSize(1);
+		assertThat(relue.reglesMetier().regles().get(0).code()).isEqualTo("JF_CADRE");
+	}
+
+	@Test
+	void tempsTravail_rejeteActionInconnueValeurHorsBornesCodeDoublonEtChampSurConge() {
+		ReglesMetierDefinition rm = new ReglesMetierDefinition(
+				"MODE_FOO",
+				List.of(
+						new ReglesMetierDefinition.RegleMetierItem(
+								"R_1", "Règle 1", "x".repeat(301), true,
+								new ConditionFeuille("demandeur_anciennete_mois", "sup", 12),
+								Map.of("action_inconnue", true, "seuil_jour_travaille_heures", 25, "valeur_cellule_jf_exclu", "BAD")
+						),
+						new ReglesMetierDefinition.RegleMetierItem(
+								"R_1", "R", null, true, null, Map.of("observation_excel", "a".repeat(121))
+						),
+						new ReglesMetierDefinition.RegleMetierItem(
+								"bad-code", "Règle sans actions", null, true, null, Map.of()
+						)
+				),
+				Map.of("comptabiliser_jour_ferie", "oui")
+		);
+		DefinitionWorkflow def = new DefinitionWorkflow(1, "TEMPS_TRAVAIL", new OptionsWorkflow(false), List.of(), null, rm);
+		List<ErreurDefinition> erreurs = validateur.valider(def, "TEMPS_TRAVAIL");
+
+		assertThat(erreurs).extracting(ErreurDefinition::code).contains(
+				"MODE_EVALUATION_INVALIDE",
+				"DESCRIPTION_REGLE_TROP_LONGUE",
+				"VARIABLE_INCONNUE",
+				"ACTION_INCONNUE",
+				"ACTION_VALEUR_INVALIDE",
+				"CODE_REGLE_EN_DOUBLE",
+				"LIBELLE_REGLE_INVALIDE",
+				"CODE_REGLE_INVALIDE",
+				"ACTIONS_REGLE_REQUISES"
+		);
+
+		DefinitionWorkflow surConge = new DefinitionWorkflow(
+				1, "CONGE", new OptionsWorkflow(false), List.of(validationRhValide("E1")),
+				null, ReglesMetierDefinition.parDefautTempsTravail());
+		assertThat(validateur.valider(surConge, "CONGE"))
+				.anyMatch(e -> "regles_metier".equals(e.chemin()) && "CHAMP_NON_APPLICABLE".equals(e.code()));
+
+		DefinitionWorkflow sansRm = new DefinitionWorkflow(
+				1, "TEMPS_TRAVAIL", new OptionsWorkflow(false), List.of(), null, null);
+		assertThat(validateur.valider(sansRm, "TEMPS_TRAVAIL"))
+				.anyMatch(e -> "regles_metier".equals(e.chemin()) && "REGLES_METIER_REQUISES".equals(e.code()));
+	}
+
+	@Test
+	void tempsTravail_avertissementAucuneRegleEtErreurPlusDe30() {
+		DefinitionWorkflow vide = new DefinitionWorkflow(
+				1, "TEMPS_TRAVAIL", new OptionsWorkflow(false), List.of(),
+				null, new ReglesMetierDefinition("PREMIERE_CORRESPONDANCE", List.of(), Map.of()));
+		List<ErreurDefinition> errsVide = validateur.valider(vide, "TEMPS_TRAVAIL");
+		assertThat(validateur.estValide(errsVide)).isTrue();
+		assertThat(errsVide).anyMatch(e -> "AUCUNE_REGLE_DEFINIE".equals(e.code()));
+
+		List<ReglesMetierDefinition.RegleMetierItem> trop = new ArrayList<>();
+		for (int i = 1; i <= 31; i++) {
+			trop.add(new ReglesMetierDefinition.RegleMetierItem(
+					"REGLE_" + i, "Règle " + i, null, true, null, Map.of("comptabiliser_jour_ferie", true)));
+		}
+		DefinitionWorkflow defTrop = new DefinitionWorkflow(
+				1, "TEMPS_TRAVAIL", new OptionsWorkflow(false), List.of(),
+				null, new ReglesMetierDefinition("PREMIERE_CORRESPONDANCE", trop, Map.of()));
+		assertThat(validateur.valider(defTrop, "TEMPS_TRAVAIL"))
+				.extracting(ErreurDefinition::code).contains("DEFINITION_TROP_GRANDE");
+	}
 }

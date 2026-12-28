@@ -179,7 +179,21 @@ export function convertirSaisieNombre(texte: string, type: 'ENTIER' | 'DECIMAL')
   return { statut: 'ok', valeur: n };
 }
 
-/** Profondeur de l'arbre si on enveloppe `noeud` (placé au niveau `niveau`, racine = 1) dans un NON. */
+export type OptionListeCondition = { code: string; libelle: string };
+
+const LIBELLES_VALEURS_LISTE_CONNUS: Readonly<Record<string, string>> = {
+  HEBDOMADAIRE: 'Hebdomadaire',
+  FORFAIT_JOURS: 'Forfait jours',
+};
+
+/** Libellé français lisible pour un code de valeur de variable LISTE du catalogue. */
+export function libelleValeurListeCatalogue(code: string): string {
+  return LIBELLES_VALEURS_LISTE_CONNUS[code] ?? code;
+}
+
+/**
+ * Profondeur de l'arbre si on enveloppe `noeud` (placé au niveau `niveau`, racine = 1) dans un NON.
+ */
 export function profondeurApresNon(niveau: number, noeud: ConditionWorkflow): number {
   return niveau + profondeurCondition(noeud);
 }

@@ -7,6 +7,8 @@ import com.hr.workflow.dto.WorkflowMoteurDtos.ComplementFourniRequest;
 import com.hr.workflow.dto.WorkflowMoteurDtos.DecisionResponse;
 import com.hr.workflow.dto.WorkflowMoteurDtos.DemarrerInstanceRequest;
 import com.hr.workflow.dto.WorkflowMoteurDtos.DemarrerInstanceResponse;
+import com.hr.workflow.dto.WorkflowMoteurDtos.EvaluerLotReglesRequest;
+import com.hr.workflow.dto.WorkflowMoteurDtos.EvaluerLotReglesResponse;
 import com.hr.workflow.dto.WorkflowMoteurDtos.MajVariablesRequest;
 import com.hr.workflow.dto.WorkflowMoteurDtos.RegleActivePointageResponse;
 import com.hr.workflow.dto.WorkflowMoteurDtos.SuiviInstanceResponse;
@@ -15,6 +17,7 @@ import com.hr.workflow.moteur.DemarrageService.ResultatDemarrage;
 import com.hr.workflow.service.ActivationService;
 import com.hr.workflow.service.InstanceInterneService;
 import com.hr.workflow.service.PointageRegleInterneService;
+import com.hr.workflow.service.RegleMetierInterneService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -45,16 +48,19 @@ public class WorkflowInterneController {
 	private final InstanceInterneService instanceInterneService;
 	private final ActivationService activationService;
 	private final PointageRegleInterneService pointageRegleInterneService;
+	private final RegleMetierInterneService regleMetierInterneService;
 
 	public WorkflowInterneController(
 			DemarrageService demarrageService,
 			InstanceInterneService instanceInterneService,
 			ActivationService activationService,
-			PointageRegleInterneService pointageRegleInterneService) {
+			PointageRegleInterneService pointageRegleInterneService,
+			RegleMetierInterneService regleMetierInterneService) {
 		this.demarrageService = demarrageService;
 		this.instanceInterneService = instanceInterneService;
 		this.activationService = activationService;
 		this.pointageRegleInterneService = pointageRegleInterneService;
+		this.regleMetierInterneService = regleMetierInterneService;
 	}
 
 	@PostMapping("/instances")
@@ -103,5 +109,12 @@ public class WorkflowInterneController {
 	@GetMapping("/pointage/regle-active")
 	public RegleActivePointageResponse regleActivePointage() {
 		return pointageRegleInterneService.lireRegleActive();
+	}
+
+	@PostMapping("/regles-metier/{objetType}/evaluer-lot")
+	public EvaluerLotReglesResponse evaluerLotReglesMetier(
+			@PathVariable("objetType") String objetType,
+			@Valid @RequestBody EvaluerLotReglesRequest req) {
+		return regleMetierInterneService.evaluerLot(objetType, req);
 	}
 }

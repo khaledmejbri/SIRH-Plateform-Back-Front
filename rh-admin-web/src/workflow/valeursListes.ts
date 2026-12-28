@@ -10,9 +10,9 @@ export const REFERENTIEL_PAR_VARIABLE: Readonly<Record<string, string>> = {
   type_document: 'TYPE_DOCUMENT',
 };
 
-const MOTIF_CODE_LISTE = /^[A-Z0-9_]{1,40}$/;
+const MOTIF_CODE_LISTE = /^[A-Z0-9_-]{1,40}$/;
 
-/** Même règle que le serveur (D-W3-05) : majuscules, chiffres et underscore, 1 à 40 caractères. */
+/** Même règle que le serveur (D-W3-05 / régimes svc-presence) : majuscules, chiffres, underscore ou tiret, 1 à 40 caractères. */
 export function estCodeListeValide(code: string): boolean {
   return MOTIF_CODE_LISTE.test(code.trim());
 }

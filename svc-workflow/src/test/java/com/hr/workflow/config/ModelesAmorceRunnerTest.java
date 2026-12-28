@@ -65,7 +65,7 @@ class ModelesAmorceRunnerTest {
 	}
 
 	@Test
-	void amorcer_estIdempotent_cree7ModelesEt8ActivationsUneSeuleFois() {
+	void amorcer_estIdempotent_cree7ModelesEt9ActivationsUneSeuleFois() {
 		when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
 		Set<String> activationsExistantes = new HashSet<>();
 		Set<String> modelesExistants = new HashSet<>();
@@ -97,12 +97,12 @@ class ModelesAmorceRunnerTest {
 		runner.amorcer();
 		runner.amorcer();
 
-		assertThat(activationsExistantes).hasSize(8).contains("POINTAGE");
+		assertThat(activationsExistantes).hasSize(9).contains("POINTAGE", "TEMPS_TRAVAIL");
 		assertThat(modelesExistants).hasSize(7);
 		assertThat(ModelesAmorceRunner.definitionsAmorcees())
 				.extracting(ModelesAmorceRunner.ModeleAmorce::objetType)
-				.doesNotContain("POINTAGE");
-		verify(activationRepository, times(8)).save(any());
+				.doesNotContain("POINTAGE", "TEMPS_TRAVAIL");
+		verify(activationRepository, times(9)).save(any());
 		verify(modeleRepository, times(7)).saveAndFlush(any());
 		verify(versionRepository, times(7)).saveAndFlush(any());
 	}

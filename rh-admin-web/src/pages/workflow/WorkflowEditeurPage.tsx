@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getPresenceSites, type PresenceSite } from '../../api/presenceApi';
+import { getRegimesActifs, type RegimeTravailResponse } from '../../api/regimesApi';
 import { getFonctions, type FonctionRh } from '../../api/societeApi';
 import {
   creerBrouillonModele,
@@ -36,7 +37,9 @@ import { libelleNiveauErreur, libelleStatutVersion, libelleTypeEtape } from '../
 import { libelleSousTypeModele } from '../../workflow/valeursListes';
 import PanneauEtape from './PanneauEtape';
 import PanneauNotificationsPointage from './PanneauNotificationsPointage';
+import PanneauReglesMetier, { indexRegleDepuisChemin } from './PanneauReglesMetier';
 import PanneauSimulation from './PanneauSimulation';
+import PanneauSimulationRegles from './PanneauSimulationRegles';
 import { PanneauJournalModele, PanneauVersions } from './PanneauVersionsJournal';
 
 type OngletPrincipal = 'editeur' | 'simulation' | 'versions' | 'journal';
@@ -48,6 +51,8 @@ type Props = {
   initialVersionActive?: VersionDetail | null;
   initialActivationPointage?: ActivationWorkflow | null;
   initialSitesPointage?: PresenceSite[];
+  initialActivationTempsTravail?: ActivationWorkflow | null;
+  initialRegimes?: RegimeTravailResponse[];
 };
 
 export default function WorkflowEditeurPage({
@@ -57,6 +62,8 @@ export default function WorkflowEditeurPage({
   initialVersionActive = null,
   initialActivationPointage = null,
   initialSitesPointage = [],
+  initialActivationTempsTravail = null,
+  initialRegimes = [],
 }: Props = {}) {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -74,6 +81,11 @@ export default function WorkflowEditeurPage({
   const [sitesPointage, setSitesPointage] = useState<PresenceSite[]>(initialSitesPointage);
   const [sitesChargement, setSitesChargement] = useState(false);
   const [sitesErreur, setSitesErreur] = useState<string | null>(null);
+  const [activationTempsTravail, setActivationTempsTravail] = useState<ActivationWorkflow | null>(
+    initialActivationTempsTravail,
+  );
+  const [regimes, setRegimes] = useState<RegimeTravailResponse[]>(initialRegimes);
+  const [regimesChargement, setRegimesChargement] = useState(false);
   const [modifie, setModifie] = useState(false);
   const [defConflit, setDefConflit] = useState<DefinitionWorkflow | null>(null);
 
@@ -135,6 +147,9 @@ export default function WorkflowEditeurPage({
       if (mod.objet_type === 'POINTAGE') {
         setSitesChargement(true);
         setSitesErreur(null);
+        setActivationTempsTravail(null);
+        setRegimes([]);
+        setRegimesChargement(false);
         setOnglet((o) => (o === 'simulation' ? 'editeur' : o));
         const [acts, pageSites] = await Promise.all([
           getActivationsWorkflow().catch(() => []),
@@ -149,11 +164,28 @@ export default function WorkflowEditeurPage({
         setActivationPointage(acts.find((a) => a.objet_type === 'POINTAGE') ?? null);
         setSitesPointage(pageSites.contenu ?? []);
         setSitesChargement(false);
+      } else if (mod.objet_type === 'TEMPS_TRAVAIL') {
+        setActivationPointage(null);
+        setSitesPointage([]);
+        setSitesErreur(null);
+        setSitesChargement(false);
+        setRegimesChargement(true);
+        const [acts, listeRegimes] = await Promise.all([
+          getActivationsWorkflow().catch(() => []),
+          getRegimesActifs().catch(() => [] as RegimeTravailResponse[]),
+        ]);
+        if (n !== sequence.current) return;
+        setActivationTempsTravail(acts.find((a) => a.objet_type === 'TEMPS_TRAVAIL') ?? null);
+        setRegimes(listeRegimes);
+        setRegimesChargement(false);
       } else {
         setActivationPointage(null);
         setSitesPointage([]);
         setSitesErreur(null);
         setSitesChargement(false);
+        setActivationTempsTravail(null);
+        setRegimes([]);
+        setRegimesChargement(false);
       }
     } catch (e) {
       if (n === sequence.current) setErreur(messageErreurWorkflow(e));
@@ -293,7 +325,9 @@ export default function WorkflowEditeurPage({
       message:
         modele?.objet_type === 'POINTAGE'
           ? 'Cette version deviendra la version active pour les règles de notification de pointage.'
-          : 'Cette version deviendra la version active pour les nouvelles demandes de ce modèle.',
+          : modele?.objet_type === 'TEMPS_TRAVAIL'
+            ? 'Cette version deviendra la version active pour les règles de temps de travail et d’export Excel.'
+            : 'Cette version deviendra la version active pour les nouvelles demandes de ce modèle.',
       confirmLabel: 'Publier',
       envoyer: () =>
         executerPourConfirmation(() => publierVersionWorkflow(versionActive.id, versionActive.version)),
@@ -333,6 +367,31 @@ export default function WorkflowEditeurPage({
     } else if (conflit) {
       await chargerTout();
       setErreur('L’activation Pointage a été modifiée entre-temps : la page a été rechargée.');
+    }
+  }
+
+  async function activerCircuitTempsTravail() {
+    if (!activationTempsTravail || lectureSeule || activationTempsTravail.mode === 'MOTEUR') return;
+    let conflit = false;
+    const ok = await confirm({
+      title: 'Basculer « Temps de travail & Export » vers Circuit paramétré ?',
+      message: 'Les calculs de temps de travail et exports Excel suivront les règles dynamiques publiées de ce modèle.',
+      confirmLabel: 'Passer en Circuit paramétré',
+      envoyer: () =>
+        executerPourConfirmation(() =>
+          putActivationWorkflow('TEMPS_TRAVAIL', 'MOTEUR', activationTempsTravail.version),
+        ),
+      echecDefinitif: (e) => {
+        conflit = estConflitWorkflow(e);
+        return conflit;
+      },
+    });
+    if (ok) {
+      setMessage('Circuit Temps de travail & Export passé en Circuit paramétré.');
+      await chargerTout();
+    } else if (conflit) {
+      await chargerTout();
+      setErreur('L’activation Temps de travail & Export a été modifiée entre-temps : la page a été rechargée.');
     }
   }
 
@@ -430,6 +489,7 @@ export default function WorkflowEditeurPage({
   }
 
   const estPointage = modele.objet_type === 'POINTAGE';
+  const estReglesMetier = modele.objet_type === 'TEMPS_TRAVAIL';
   const etapes = definition?.etapes ?? [];
   const etapeCourante = etapes[etapeIndex] ?? null;
   const ongletsDisponibles: Array<[OngletPrincipal, string]> = estPointage
@@ -490,7 +550,9 @@ export default function WorkflowEditeurPage({
         <div className="alert alert--info" role="status" style={{ marginBottom: 12 }}>
           {estPointage
             ? 'Modifications non enregistrées. Enregistrez d’abord vos modifications avant de valider ou publier.'
-            : 'Modifications non enregistrées. « Valider » et la simulation portent sur la dernière version enregistrée : enregistrez d’abord.'}
+            : estReglesMetier
+              ? 'Modifications non enregistrées. La simulation teste déjà vos modifications en direct ; enregistrez d’abord avant de valider ou publier.'
+              : 'Modifications non enregistrées. « Valider » et la simulation portent sur la dernière version enregistrée : enregistrez d’abord.'}
         </div>
       ) : null}
       {erreur ? (
@@ -539,6 +601,7 @@ export default function WorkflowEditeurPage({
             {erreursDef.map((e, i) => {
               const { indexEtape } = rattacherErreurs(e.chemin);
               const etape = indexEtape !== null ? etapes[indexEtape] : undefined;
+              const indexRegle = estReglesMetier ? indexRegleDepuisChemin(e.chemin) : null;
               return (
                 <li key={i} className="small">
                   <strong>{libelleNiveauErreur(e.niveau)}</strong>
@@ -555,6 +618,18 @@ export default function WorkflowEditeurPage({
                         }}
                       >
                         {(indexEtape as number) + 1}. {etape.libelle || etape.code}
+                      </button>
+                    </>
+                  ) : indexRegle !== null ? (
+                    <>
+                      {' '}—{' '}
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        style={{ padding: '0 4px' }}
+                        onClick={() => setOnglet('editeur')}
+                      >
+                        Règle #{indexRegle + 1}
                       </button>
                     </>
                   ) : null}{' '}
@@ -613,6 +688,53 @@ export default function WorkflowEditeurPage({
         </div>
       ) : null}
 
+      {estReglesMetier && activationTempsTravail ? (
+        <div
+          className="card"
+          role="region"
+          aria-label="État du circuit Temps de travail & Export"
+          style={{
+            marginBottom: 14,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <strong>État du circuit Temps de travail &amp; Export :</strong>
+              <span
+                className={
+                  activationTempsTravail.mode === 'MOTEUR' ? 'status status--success' : 'status status--neutral'
+                }
+              >
+                {activationTempsTravail.mode === 'MOTEUR' ? 'Circuit paramétré' : 'Circuit standard'}
+              </span>
+              {!modele.actif ? <span className="status status--warning">Modèle inactif</span> : null}
+            </div>
+            <p className="small muted" style={{ margin: '4px 0 0 0' }}>
+              {activationTempsTravail.mode === 'MOTEUR'
+                ? 'Les calculs de temps de travail et exports Excel suivent les règles dynamiques publiées de ce modèle.'
+                : modele.version_publiee_numero != null
+                  ? 'Le circuit Temps de travail & Export est en mode standard : les règles dynamiques ne sont pas appliquées tant qu’il n’est pas activé.'
+                  : 'Le circuit Temps de travail & Export est en mode standard. Publiez d’abord une version avant de pouvoir passer en Circuit paramétré.'}
+            </p>
+          </div>
+          {!lectureSeule && activationTempsTravail.mode === 'HERITE' && modele.version_publiee_numero != null ? (
+            <button
+              type="button"
+              className="btn btn--primary btn--sm"
+              disabled={busy}
+              onClick={() => void activerCircuitTempsTravail()}
+            >
+              Passer en Circuit paramétré
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="tabs" role="tablist" aria-label="Vues du modèle" style={{ marginBottom: 16 }}>
         {ongletsDisponibles.map(([k, l]) => (
           <button
@@ -638,6 +760,17 @@ export default function WorkflowEditeurPage({
             erreurs={erreursDef}
             disabled={!estEditable}
             onChange={(nd) => majDefinition({ ...definition, notifications_dynamiques: nd })}
+          />
+        ) : estReglesMetier ? (
+          <PanneauReglesMetier
+            valeur={definition.regles_metier}
+            catalogue={catalogue}
+            objetType={modele.objet_type}
+            regimes={regimes}
+            regimesChargement={regimesChargement}
+            erreurs={erreursDef}
+            disabled={!estEditable}
+            onChange={(rm) => majDefinition({ ...definition, regles_metier: rm })}
           />
         ) : (
         <div>
@@ -787,13 +920,24 @@ export default function WorkflowEditeurPage({
       ) : null}
 
       {!estPointage && onglet === 'simulation' && versionActive ? (
-        <PanneauSimulation
-          key={versionActive.id}
-          modifie={modifie}
-          versionId={versionActive.id}
-          objetType={modele.objet_type}
-          catalogue={catalogue}
-        />
+        estReglesMetier ? (
+          <PanneauSimulationRegles
+            key={versionActive.id}
+            versionId={versionActive.id}
+            definition={definition}
+            regimes={regimes}
+            regimesChargement={regimesChargement}
+            modifie={modifie}
+          />
+        ) : (
+          <PanneauSimulation
+            key={versionActive.id}
+            modifie={modifie}
+            versionId={versionActive.id}
+            objetType={modele.objet_type}
+            catalogue={catalogue}
+          />
+        )
       ) : null}
 
       {onglet === 'versions' ? (

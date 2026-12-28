@@ -74,9 +74,15 @@ public class TempsTravailService {
 	static final Set<PointageStatut> STATUTS_RETENUS = EnumSet.of(PointageStatut.VALIDE, PointageStatut.VALIDE_MANUEL);
 	private static final DateTimeFormatter ISO_DECALAGE = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
 
-	/** Ligne calculée avec l'affectation du collaborateur (colonnes d'unité de l'export CSV). */
+	/** Ligne calculée avec l'affectation du collaborateur (colonnes d'unité de l'export CSV et règles TEMPS_TRAVAIL). */
 	public record LigneDetaillee(LigneTempsTravail ligne, String direction, String departement, String service,
-								 boolean manuel) {
+								 boolean manuel, Affectation affectation) {
+
+		/** Constructeur rétro-compatible à 5 paramètres (sans l'affectation complète). */
+		public LigneDetaillee(LigneTempsTravail ligne, String direction, String departement, String service,
+							  boolean manuel) {
+			this(ligne, direction, departement, service, manuel, null);
+		}
 	}
 
 	private final PresencePointageRepository pointageRepository;
@@ -88,6 +94,7 @@ public class TempsTravailService {
 	private final PresenceParametresService parametres;
 	private final Clock clock;
 	private final CalculHebdoRegimeService calculHebdoRegimeService;
+	private ReglesTempsTravailService reglesTempsTravailService;
 
 	public TempsTravailService(
 			PresencePointageRepository pointageRepository,
@@ -122,6 +129,11 @@ public class TempsTravailService {
 		this.parametres = parametres;
 		this.clock = clock;
 		this.calculHebdoRegimeService = calculHebdoRegimeService;
+	}
+
+	@Autowired(required = false)
+	public void setReglesTempsTravailService(ReglesTempsTravailService reglesTempsTravailService) {
+		this.reglesTempsTravailService = reglesTempsTravailService;
 	}
 
 	// ---- Vue -----------------------------------------------------------------------------------------------------
@@ -221,10 +233,26 @@ public class TempsTravailService {
 			} catch (Exception ex) {
 				log.debug("Calendrier présence non résolu pour synthèse temps de travail : {}", ex.getMessage());
 			}
+			Map<String, PolitiqueTempsTravail> politiques = Map.of();
+			if (reglesTempsTravailService != null) {
+				Map<UUID, Affectation> affectationsParFiche = new LinkedHashMap<>();
+				for (LigneDetaillee l : lignes) {
+					UUID uuid = versUuid(l.ligne().collaborateurId());
+					if (uuid != null && !affectationsParFiche.containsKey(uuid)) {
+						affectationsParFiche.put(uuid, l.affectation() != null
+								? l.affectation()
+								: new Affectation(
+										uuid, null, l.ligne().collaborateurMatricule(), l.ligne().collaborateurNom(),
+										l.direction(), l.departement(), l.service()));
+					}
+				}
+				politiques = reglesTempsTravailService.resoudrePolitiques(
+						minutesParCollabJour.keySet(), periode[0], periode[1], affectationsParFiche);
+			}
 			LocalDate aujourdhui = clock.instant().atZone(ClockConfig.ZONE_TUNIS).toLocalDate();
 			calculsHebdo = calculHebdoRegimeService.calculerPourCollaborateurs(
 					minutesParCollabJour.keySet(), periode[0], periode[1],
-					minutesParCollabJour, joursFeries, congesParCollab, aujourdhui);
+					minutesParCollabJour, joursFeries, congesParCollab, aujourdhui, politiques);
 		}
 
 		Map<UUID, CalculHebdoRegimeService.ResultatPeriodeCollaborateur> finalCalculs = calculsHebdo;
@@ -568,7 +596,7 @@ public class TempsTravailService {
 				j.derniereSortie() != null ? iso(j.derniereSortie()) : null,
 				paires, orphelins, (int) j.minutes(), etat, direction, departement, service, enCoursJusquA,
 				j.retardMinutes(), pauses, (int) j.minutesPause());
-		return new LigneDetaillee(ligne, direction, departement, service, j.manuel());
+		return new LigneDetaillee(ligne, direction, departement, service, j.manuel(), a);
 	}
 
 	private static PaireDto versPaire(Paire p) {

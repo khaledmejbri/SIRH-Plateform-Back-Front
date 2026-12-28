@@ -127,7 +127,7 @@ public class WorkflowUtilisateurService {
 
 		List<TypeOuvertResponse> out = new ArrayList<>();
 		for (TypeObjetCatalogue type : catalogue.listerTypes()) {
-			if (type.estEvenementiel()) {
+			if (type.estSansInstance()) {
 				continue;
 			}
 			ModeActivation mode = modes.getOrDefault(type.objetType(), ModeActivation.HERITE);

@@ -110,6 +110,60 @@ export type NotificationsDynamiquesDefinition = {
   canal: CanalNotificationPointage;
 };
 
+export type ModeEvaluationRegles = 'PREMIERE_CORRESPONDANCE' | 'CUMULATIVE';
+
+export type ValeurCelluleJfExclu = 'VIDE' | 'ZERO' | 'RH' | 'A';
+
+export type ActionsTempsTravail = {
+  comptabiliser_jour_ferie?: boolean | null;
+  exporter_jour_ferie_excel?: boolean | null;
+  valeur_cellule_jf_exclu?: ValeurCelluleJfExclu | null;
+  generer_heures_sup?: boolean | null;
+  seuil_jour_travaille_heures?: number | null;
+  inclure_dans_export_excel?: boolean | null;
+  observation_excel?: string | null;
+  [extra: string]: unknown;
+};
+
+export type RegleMetierItem = {
+  code: string;
+  libelle: string;
+  description?: string | null;
+  active?: boolean;
+  condition?: ConditionWorkflow | null;
+  actions: ActionsTempsTravail;
+};
+
+export type ReglesMetierDefinition = {
+  mode_evaluation: ModeEvaluationRegles;
+  regles: RegleMetierItem[];
+  actions_par_defaut?: ActionsTempsTravail | null;
+};
+
+export type ActionRegleCatalogue = {
+  code: string;
+  libelle: string;
+  type: string;
+  valeurs: string[] | null;
+  description: string | null;
+};
+
+export type RegleEvalueeSimulation = {
+  code: string;
+  libelle: string;
+  active: boolean;
+  correspond: boolean;
+  appliquee: boolean;
+  actions: ActionsTempsTravail;
+};
+
+export type SimulationReglesResponse = {
+  mode_evaluation: ModeEvaluationRegles;
+  regles_evaluees: RegleEvalueeSimulation[];
+  utilise_defaut: boolean;
+  actions_finales: ActionsTempsTravail;
+};
+
 export type DefinitionWorkflow = {
   format: number;
   objet_type: string;
@@ -119,6 +173,7 @@ export type DefinitionWorkflow = {
   } | null;
   etapes: EtapeDefinition[];
   notifications_dynamiques?: NotificationsDynamiquesDefinition | null;
+  regles_metier?: ReglesMetierDefinition | null;
   [extra: string]: unknown;
 };
 
@@ -163,6 +218,7 @@ export type CatalogueWorkflow = {
   publics: string[];
   fonctions: Array<{ code: string; libelle: string }>;
   fonctions_disponibles: boolean;
+  actions_regles_metier?: Record<string, ActionRegleCatalogue[]>;
 };
 
 export type ModeActivation = 'HERITE' | 'MOTEUR';
@@ -737,6 +793,16 @@ export function simulerVersionWorkflow(
   corps: { demandeur_id: string; beneficiaires?: string[]; variables: Record<string, unknown> },
 ): Promise<SimulationResponse> {
   return appeler<SimulationResponse>(`${ADMIN}/versions/${encodeURIComponent(versionId)}/simuler`, {
+    method: 'POST',
+    ...jsonBody(corps),
+  });
+}
+
+export function simulerReglesWorkflow(
+  versionId: string,
+  corps: { variables: Record<string, unknown>; definition?: DefinitionWorkflow | null },
+): Promise<SimulationReglesResponse> {
+  return appeler<SimulationReglesResponse>(`${ADMIN}/versions/${encodeURIComponent(versionId)}/simuler-regles`, {
     method: 'POST',
     ...jsonBody(corps),
   });

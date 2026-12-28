@@ -78,6 +78,7 @@ public class TempsTravailExcelService {
 	private final ReferentielClient referentielClient;
 	private final Clock clock;
 	private final CalculHebdoRegimeService calculHebdoRegimeService;
+	private ReglesTempsTravailService reglesTempsTravailService;
 
 	/** Constructeur rétro-compatible à 5 paramètres (tests unitaires historiques). */
 	public TempsTravailExcelService(
@@ -102,6 +103,11 @@ public class TempsTravailExcelService {
 		this.referentielClient = referentielClient;
 		this.clock = clock;
 		this.calculHebdoRegimeService = calculHebdoRegimeService;
+	}
+
+	@Autowired(required = false)
+	public void setReglesTempsTravailService(ReglesTempsTravailService reglesTempsTravailService) {
+		this.reglesTempsTravailService = reglesTempsTravailService;
 	}
 
 	/** Valide et parse le paramètre {@code mois} ({@code YYYY-MM}) ; lève HTTP 400 sinon. */
@@ -235,9 +241,24 @@ public class TempsTravailExcelService {
 			}
 		}
 
+		// 4. Résolution en lot des règles dynamiques TEMPS_TRAVAIL hors transaction (D-P43)
+		Map<String, PolitiqueTempsTravail> politiques = Map.of();
+		if (reglesTempsTravailService != null && !collaborateursRetenus.isEmpty()) {
+			politiques = reglesTempsTravailService.resoudrePolitiques(
+					collaborateursRetenus, debut, fin, affectationsParFiche);
+		}
+
 		LocalDate aujourdhui = clock.instant().atZone(ClockConfig.ZONE_TUNIS).toLocalDate();
 		Map<UUID, ResultatPeriodeCollaborateur> resultatsHebdo = calculerResultatsHebdo(
-				collaborateursRetenus, debut, fin, minutesParCollabJour, joursFeries, congesParCollab, aujourdhui);
+				collaborateursRetenus, debut, fin, minutesParCollabJour, joursFeries, congesParCollab,
+				aujourdhui, politiques);
+
+		if (!politiques.isEmpty()) {
+			Map<String, PolitiqueTempsTravail> finalPolitiques = politiques;
+			collaborateursRetenus = collaborateursRetenus.stream()
+					.filter(id -> politiquePrincipale(id, resultatsHebdo.get(id), finalPolitiques).inclureDansExportExcel())
+					.toList();
+		}
 
 		return genererClasseur(
 				ym,
@@ -248,6 +269,44 @@ public class TempsTravailExcelService {
 				resultatsHebdo);
 	}
 
+	private static PolitiqueTempsTravail politiquePrincipale(
+			UUID collabId,
+			ResultatPeriodeCollaborateur res,
+			Map<String, PolitiqueTempsTravail> politiques) {
+		if (politiques == null || politiques.isEmpty() || collabId == null) {
+			return PolitiqueTempsTravail.STANDARD;
+		}
+		if (res != null && res.jours() != null && !res.jours().isEmpty()) {
+			Map<String, Integer> comptage = new LinkedHashMap<>();
+			for (JourCalcule jc : res.jours()) {
+				if (jc.regime() != null && jc.regime().getCode() != null) {
+					comptage.merge(jc.regime().getCode(), 1, Integer::sum);
+				}
+			}
+			String codeMajoritaire = null;
+			int max = -1;
+			for (Map.Entry<String, Integer> e : comptage.entrySet()) {
+				if (e.getValue() > max) {
+					max = e.getValue();
+					codeMajoritaire = e.getKey();
+				}
+			}
+			if (codeMajoritaire != null) {
+				PolitiqueTempsTravail pol = politiques.get(PolitiqueTempsTravail.cle(collabId, codeMajoritaire));
+				if (pol != null) {
+					return pol;
+				}
+			}
+		}
+		String prefixe = collabId + "|";
+		for (Map.Entry<String, PolitiqueTempsTravail> e : politiques.entrySet()) {
+			if (e.getKey() != null && e.getKey().startsWith(prefixe) && e.getValue() != null) {
+				return e.getValue();
+			}
+		}
+		return PolitiqueTempsTravail.STANDARD;
+	}
+
 	private Map<UUID, ResultatPeriodeCollaborateur> calculerResultatsHebdo(
 			List<UUID> collaborateurs,
 			LocalDate debut,
@@ -255,14 +314,16 @@ public class TempsTravailExcelService {
 			Map<UUID, Map<LocalDate, Long>> minutesParCollabJour,
 			Set<LocalDate> joursFeries,
 			Map<UUID, List<CongeApprouve>> congesParCollab,
-			LocalDate aujourdhui) {
+			LocalDate aujourdhui,
+			Map<String, PolitiqueTempsTravail> politiques) {
 		if (collaborateurs.isEmpty()) {
 			return Map.of();
 		}
 		if (calculHebdoRegimeService != null) {
 			try {
 				return calculHebdoRegimeService.calculerPourCollaborateurs(
-						collaborateurs, debut, fin, minutesParCollabJour, joursFeries, congesParCollab, aujourdhui);
+						collaborateurs, debut, fin, minutesParCollabJour, joursFeries, congesParCollab,
+						aujourdhui, politiques);
 			} catch (NullPointerException ignored) {
 				// Fallback si instancié sans repositories dans un test unitaire
 			}
@@ -272,6 +333,7 @@ public class TempsTravailExcelService {
 		Map<UUID, ResultatPeriodeCollaborateur> out = new LinkedHashMap<>();
 		for (UUID id : collaborateurs) {
 			out.put(id, fallbackService.calculerCollaborateur(
+					id,
 					debut, fin,
 					minutesParCollabJour.getOrDefault(id, Map.of()),
 					joursFeries,
@@ -279,7 +341,8 @@ public class TempsTravailExcelService {
 					List.of(),
 					Map.of(regimeDefaut.getId(), regimeDefaut),
 					regimeDefaut,
-					aujourdhui));
+					aujourdhui,
+					politiques));
 		}
 		return out;
 	}
@@ -450,6 +513,11 @@ public class TempsTravailExcelService {
 							cell.setCellValue("JF");
 							cell.setCellStyle(styleNormal);
 						}
+						case JOUR_FERIE_EXCLU -> {
+							String texte = jc.texteCelluleExcel() != null ? jc.texteCelluleExcel() : "";
+							cell.setCellValue(texte.isEmpty() ? "" : neutraliserFormule(texte));
+							cell.setCellStyle(styleNormal);
+						}
 						case REPOS -> {
 							cell.setCellValue("RH");
 							cell.setCellStyle(styleNormal);
@@ -467,7 +535,7 @@ public class TempsTravailExcelService {
 
 				String plageJours = lettreDebutJours + excelRow + ":" + lettreFinJours + excelRow;
 				long nbSeuilsDistincts = res.jours().stream()
-						.map(j -> j.regime().getSeuilJourTravailleHeures())
+						.map(TempsTravailExcelService::seuilEffectif)
 						.distinct()
 						.count();
 
@@ -476,7 +544,7 @@ public class TempsTravailExcelService {
 				if (nbSeuilsDistincts <= 1) {
 					BigDecimal seuilPrincipal = res.jours().isEmpty()
 							? new BigDecimal("6.00")
-							: res.jours().get(0).regime().getSeuilJourTravailleHeures();
+							: seuilEffectif(res.jours().get(0));
 					String seuilStr = seuilPrincipal.stripTrailingZeros().toPlainString();
 					cJourTrav.setCellFormula("COUNTIF(" + plageJours + ", \">" + seuilStr + "\")");
 				} else {
@@ -516,8 +584,8 @@ public class TempsTravailExcelService {
 				Cell cHs = row.createCell(colHs175);
 				BigDecimal ecartBrut = res.totalHnBrut().subtract(res.heuresNormales())
 						.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
-				boolean aucunJourGenereHs = res.jours().stream().noneMatch(j -> j.regime().isGenereHeuresSup());
-				boolean mixteSansHs = res.jours().stream().anyMatch(j -> !j.regime().isGenereHeuresSup());
+				boolean aucunJourGenereHs = res.jours().stream().noneMatch(TempsTravailExcelService::genereHsEffectif);
+				boolean mixteSansHs = res.jours().stream().anyMatch(j -> !genereHsEffectif(j));
 				if (res.purForfaitJours() || aucunJourGenereHs) {
 					cHs.setCellValue(0);
 				} else if (mixteSansHs || ecartBrut.compareTo(res.heuresSup()) != 0) {
@@ -566,6 +634,19 @@ public class TempsTravailExcelService {
 		} catch (IOException ex) {
 			throw new IllegalStateException("Erreur lors de la génération du classeur Excel de pointage", ex);
 		}
+	}
+
+	private static BigDecimal seuilEffectif(JourCalcule j) {
+		BigDecimal seuil = j.seuilJourTravailleEffectif() != null
+				? j.seuilJourTravailleEffectif()
+				: j.regime().getSeuilJourTravailleHeures();
+		return (seuil != null ? seuil : new BigDecimal("6.00")).stripTrailingZeros();
+	}
+
+	private static boolean genereHsEffectif(JourCalcule j) {
+		return j.genereHeuresSupEffectif() != null
+				? j.genereHeuresSupEffectif()
+				: j.regime().isGenereHeuresSup();
 	}
 
 	private static String construireFormuleHnSemaine(
