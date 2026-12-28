@@ -41,6 +41,7 @@ public class FenetreMobileService {
 	private final FenetreHoraireService fenetreService;
 	private final PresenceAccessService accessService;
 	private final Clock clock;
+	private ReglesPointageService reglesPointageService;
 
 	public FenetreMobileService(
 			PresenceSiteRepository siteRepository,
@@ -59,7 +60,15 @@ public class FenetreMobileService {
 		this.clock = clock;
 	}
 
-	@Transactional(readOnly = true)
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	public void setReglesPointageService(ReglesPointageService reglesPointageService) {
+		this.reglesPointageService = reglesPointageService;
+	}
+
+	/**
+	 * Sans {@code @Transactional} englobant : l'appel éventuel à {@code svc-workflow}
+	 * pour résoudre {@code politique_pointage} s'exécute strictement hors transaction (D-P44).
+	 */
 	public FenetreDuJourResponse fenetreDuJour(String qrToken) {
 		PresenceSite site = siteDuQr(qrToken);
 		Instant maintenant = clock.instant();
@@ -77,9 +86,10 @@ public class FenetreMobileService {
 		} else {
 			fenetre = fenetreService.fenetreDuJour(site, compte, aujourdhui);
 		}
+		com.hr.presence.dto.PolitiquePointageMobileDto politiqueMobile = resoudrePolitiqueMobile(compte, site);
 		if (fenetre.isEmpty()) {
 			return new FenetreDuJourResponse(site.getId(), site.getLibelle(), avecHoraire, aujourdhui, avecHoraire,
-					null, null, null, null, List.of());
+					null, null, null, null, List.of(), politiqueMobile);
 		}
 		Fenetre f = fenetre.get();
 		List<HeureSupDuJour> heuresSup = fenetreService.ouverturesValidees(site.getId(), compte, List.of(journee))
@@ -90,7 +100,22 @@ public class FenetreMobileService {
 				FenetreHoraireService.HEURE_MINUTE.format(f.horaireFin()),
 				FenetreHoraireService.HEURE_MINUTE.format(f.ouvertureDebut()),
 				FenetreHoraireService.HEURE_MINUTE.format(f.ouvertureFin()),
-				heuresSup);
+				heuresSup,
+				politiqueMobile);
+	}
+
+	private com.hr.presence.dto.PolitiquePointageMobileDto resoudrePolitiqueMobile(String collabIdRaw, PresenceSite site) {
+		if (reglesPointageService == null) {
+			return PolitiquePointage.STANDARD.toMobileDto();
+		}
+		UUID collabUuid = null;
+		if (collabIdRaw != null && !collabIdRaw.isBlank()) {
+			try {
+				collabUuid = UUID.fromString(collabIdRaw.trim());
+			} catch (IllegalArgumentException ignored) {
+			}
+		}
+		return reglesPointageService.resoudrePourPointage(collabUuid, site, null, null).toMobileDto();
 	}
 
 	@Transactional(readOnly = true)

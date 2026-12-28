@@ -527,8 +527,8 @@ describe('WorkflowsListePage, libellés & PanneauEtape (POINTAGE + non-régressi
   });
 
   it('adapte le message de bascule pour POINTAGE et conserve celui de CONGE', () => {
-    expect(messageConfirmationBasculeMode('POINTAGE', 'MOTEUR')).toContain('notifications dynamiques de pointage');
-    expect(messageConfirmationBasculeMode('POINTAGE', 'HERITE')).toContain('notifications dynamiques de pointage');
+    expect(messageConfirmationBasculeMode('POINTAGE', 'MOTEUR')).toContain('règles de pointage et de notifications');
+    expect(messageConfirmationBasculeMode('POINTAGE', 'HERITE')).toContain('règles de pointage et de notifications');
     expect(messageConfirmationBasculeMode('CONGE', 'MOTEUR')).toContain('nouvelles demandes de ce type');
   });
 

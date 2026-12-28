@@ -24,6 +24,7 @@ public class KafkaWorkflowConfig {
 
 	public static final String SUJET_WORKFLOW_EVENEMENTS = "rh.workflow.evenements";
 	public static final String SUJET_NOTIFICATIONS = "rh.notifications";
+	public static final String SUJET_REGLES_MODIFIEES = "rh.workflow.regles.modifiees";
 
 	@Value("${spring.kafka.bootstrap-servers}")
 	private String bootstrapServers;
@@ -56,6 +57,14 @@ public class KafkaWorkflowConfig {
 	public NewTopic topicNotifications() {
 		return TopicBuilder.name(SUJET_NOTIFICATIONS)
 				.partitions(1)
+				.replicas(1)
+				.build();
+	}
+
+	@Bean
+	public NewTopic topicReglesModifiees() {
+		return TopicBuilder.name(SUJET_REGLES_MODIFIEES)
+				.partitions(3)
 				.replicas(1)
 				.build();
 	}

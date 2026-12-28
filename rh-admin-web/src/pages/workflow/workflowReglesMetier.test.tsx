@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RegimeTravailResponse } from '../../api/regimesApi';
 import {
+  estTypeReglesMetier,
   simulerReglesWorkflow,
   type ActivationWorkflow,
   type CatalogueWorkflow,
@@ -12,6 +13,8 @@ import {
   type VersionDetail,
   type VersionResume,
 } from '../../api/workflowApi';
+import type { PresenceSite } from '../../api/presenceApi';
+import { libelleValeurListeCatalogue } from '../../workflow/conditions';
 import { ConfirmProvider } from '../../components/ConfirmDialog';
 import {
   libelleChampModifie,
@@ -26,6 +29,7 @@ import PanneauReglesMetier, {
   dupliquerRegleDansListe,
   genererCodeRegle,
   indexRegleDepuisChemin,
+  migrerNotificationsVersReglesPointage,
   normaliserReglesMetier,
   REGLES_METIER_PAR_DEFAUT,
   supprimerRegleDansListe,
@@ -600,5 +604,271 @@ describe('WorkflowEditeurPage & WorkflowsListePage — TEMPS_TRAVAIL', () => {
     expect(libelleChampModifie('seuil_jour_travaille_heures')).toBe('Seuil d’un jour travaillé (heures)');
     expect(libelleChampModifie('inclure_dans_export_excel')).toBe('Inclure dans l’export Excel');
     expect(libelleChampModifie('observation_excel')).toBe('Observation ajoutée dans Excel');
+  });
+
+  it('couvre Lot R1 : estTypeReglesMetier, migration POINTAGE, groupes/MULTI_LISTE/presets et simulation POINTAGE', () => {
+    expect(estTypeReglesMetier('TEMPS_TRAVAIL', CATALOGUE_TEMPS_TRAVAIL)).toBe(true);
+    expect(estTypeReglesMetier('POINTAGE', CATALOGUE_TEMPS_TRAVAIL)).toBe(true);
+    expect(estTypeReglesMetier('CONGE', CATALOGUE_TEMPS_TRAVAIL)).toBe(false);
+    expect(
+      estTypeReglesMetier({
+        objet_type: 'NOUVEAU_DOMAINE',
+        libelle: 'Nouveau domaine',
+        service_proprietaire: 'svc-presence',
+        chemin_effet: '',
+        variables: [],
+        effets: [],
+        validation_humaine_obligatoire: false,
+        supporte_complement: false,
+        nature: 'REGLES_METIER',
+      }),
+    ).toBe(true);
+
+    // Traductions valeurs de listes POINTAGE
+    expect(libelleValeurListeCatalogue('EXTERIEUR')).toBe('Extérieur (chantier)');
+    expect(libelleValeurListeCatalogue('INTERIEUR')).toBe('Intérieur (siège, bureaux)');
+    expect(libelleValeurListeCatalogue('PAPIER')).toBe('QR papier');
+    expect(libelleValeurListeCatalogue('ECRAN')).toBe('Borne écran');
+    expect(libelleValeurListeCatalogue('ENTREE')).toBe('Entrée');
+    expect(libelleValeurListeCatalogue('SORTIE')).toBe('Sortie');
+    expect(libelleValeurListeCatalogue('DEBUT_PAUSE')).toBe('Début pause');
+    expect(libelleValeurListeCatalogue('FIN_PAUSE')).toBe('Fin pause');
+
+    // Migration legacy POINTAGE (alignée sur PointageDefinitionAdaptateur.java)
+    const migreDesactive = migrerNotificationsVersReglesPointage({
+      notifier_ro: false,
+      portee_sites: 'TOUTE_LA_SOCIETE',
+      site_ids: [],
+      types_pointage: ['ENTREE'],
+      canal: 'WEBSOCKET',
+    });
+    expect(migreDesactive.regles).toHaveLength(0);
+    expect(migreDesactive.actions_par_defaut?.notifier_ro).toBe(false);
+    expect(migreDesactive.actions_par_defaut?.notifier_types_pointage).toEqual(['ENTREE']);
+
+    const migreSites = migrerNotificationsVersReglesPointage({
+      notifier_ro: true,
+      portee_sites: 'SITES_SELECTIONNES',
+      site_ids: ['site-1'],
+      types_pointage: ['ENTREE', 'SORTIE'],
+      canal: 'BOTH',
+    });
+    expect(migreSites.regles).toHaveLength(1);
+    expect(migreSites.regles[0].code).toBe('LEGACY_NOTIF_RO');
+    expect(migreSites.regles[0].condition).toEqual({
+      et: [
+        { champ: 'type_pointage', op: 'dans', valeur: ['ENTREE', 'SORTIE'] },
+        { champ: 'site_id', op: 'dans', valeur: ['site-1'] },
+      ],
+    });
+    expect(migreSites.regles[0].actions.notifier_ro).toBe(true);
+    expect(migreSites.regles[0].actions.notifier_types_pointage).toEqual(['ENTREE', 'SORTIE']);
+    expect(migreSites.regles[0].actions.canal_notification).toBe('BOTH');
+
+    const migreSitesSansType = migrerNotificationsVersReglesPointage({
+      notifier_ro: true,
+      portee_sites: 'SITES_SELECTIONNES',
+      site_ids: ['site-1'],
+      types_pointage: [],
+      canal: 'WEBSOCKET',
+    });
+    expect(migreSitesSansType.regles[0].condition).toEqual({
+      champ: 'site_id',
+      op: 'dans',
+      valeur: ['site-1'],
+    });
+    expect(migreSitesSansType.regles[0].actions.notifier_types_pointage).toBeUndefined();
+
+    // Vérifie que les 22 codes exacts de CatalogueReglesMetier.java ont un libellé français valide
+    const codesCatalogue22 = [
+      // TEMPS_TRAVAIL (11)
+      'comptabiliser_jour_ferie',
+      'exporter_jour_ferie_excel',
+      'inclure_jf_dans_jours_travailles',
+      'valeur_cellule_jf_exclu',
+      'inclure_conge_dans_jours_travailles',
+      'seuil_jour_travaille_heures',
+      'generer_heures_sup',
+      'plafond_mensuel_heures',
+      'mode_arrondi_heures_jour',
+      'inclure_dans_export_excel',
+      'observation_excel',
+      // POINTAGE (11)
+      'pauses_activees',
+      'pause_auto_deduite_minutes',
+      'seuil_pause_auto_heures',
+      'mode_calcul_journee',
+      'duree_journee_forfaitaire_heures',
+      'delai_grace_retard_minutes',
+      'notifier_ro',
+      'notifier_rh',
+      'notifier_types_pointage',
+      'notifier_uniquement_si_retard',
+      'canal_notification',
+    ];
+    expect(codesCatalogue22).toHaveLength(22);
+    for (const code of codesCatalogue22) {
+      const lib = libelleChampModifie(code);
+      expect(lib, `Libellé manquant pour ${code}`).not.toBe('Valeur non reconnue');
+      expect(lib, `Libellé vide pour ${code}`).not.toBe('—');
+    }
+
+    // Rendu PanneauReglesMetier data-driven sur POINTAGE avec groupes, MULTI_LISTE et presets
+    const sites: PresenceSite[] = [
+      {
+        id: 'site-1',
+        code: 'CHANTIER',
+        libelle: 'Chantier Nord',
+        latitude: 36.8,
+        longitude: 10.1,
+        rayonMetres: 50,
+        typeLieu: 'EXTERIEUR',
+        modeQr: 'ECRAN',
+        borneActive: true,
+        borneCreeLe: null,
+        precisionAncrageMetres: null,
+        nbMesuresAncrage: null,
+        emplacementUpdatedAt: null,
+        emplacementUpdatedBy: null,
+        actif: true,
+        qrVersion: 1,
+        validFrom: null,
+        validUntil: null,
+        qrStatut: 'ACTIF',
+        expireBientot: false,
+        hasQrActif: true,
+      },
+      {
+        id: 'site-2',
+        code: 'SIEGE',
+        libelle: 'Siège Social',
+        latitude: 36.8,
+        longitude: 10.18,
+        rayonMetres: 50,
+        typeLieu: 'INTERIEUR',
+        modeQr: 'PAPIER',
+        borneActive: false,
+        borneCreeLe: null,
+        precisionAncrageMetres: null,
+        nbMesuresAncrage: null,
+        emplacementUpdatedAt: null,
+        emplacementUpdatedBy: null,
+        actif: true,
+        qrVersion: 1,
+        validFrom: null,
+        validUntil: null,
+        qrStatut: 'ACTIF',
+        expireBientot: false,
+        hasQrActif: true,
+      },
+    ];
+
+    const cataloguePointage: CatalogueWorkflow = {
+      ...CATALOGUE_TEMPS_TRAVAIL,
+      types: [
+        ...CATALOGUE_TEMPS_TRAVAIL.types,
+        {
+          objet_type: 'POINTAGE',
+          libelle: 'Pointage & Notifications',
+          service_proprietaire: 'svc-presence',
+          chemin_effet: '',
+          nature: 'REGLES_METIER',
+          inclure_variables_communes: false,
+          variables: [
+            { nom: 'site_id', type: 'LISTE', libelle: 'Site de pointage', valeurs: null, source_valeurs: null },
+            { nom: 'type_pointage', type: 'LISTE', libelle: 'Type de pointage', valeurs: ['ENTREE', 'SORTIE', 'DEBUT_PAUSE', 'FIN_PAUSE'], source_valeurs: null },
+            { nom: 'en_retard', type: 'BOOLEEN', libelle: 'En retard', valeurs: null, source_valeurs: null },
+          ],
+          effets: [],
+          validation_humaine_obligatoire: false,
+          supporte_complement: false,
+        },
+      ],
+      actions_regles_metier: {
+        POINTAGE: [
+          { code: 'pauses_activees', type: 'BOOLEEN', libelle: 'Pauses activées', groupe: 'Pauses' },
+          { code: 'delai_grace_retard_minutes', type: 'ENTIER', libelle: 'Délai de grâce retard (min)', groupe: 'Retards', min: 0, max: 120, pas: 5 },
+          {
+            code: 'notifier_types_pointage',
+            type: 'MULTI_LISTE',
+            libelle: 'Types de pointage notifiés',
+            groupe: 'Notifications',
+            valeurs: ['ENTREE', 'SORTIE', 'DEBUT_PAUSE', 'FIN_PAUSE'],
+            libelles_valeurs: { ENTREE: 'Entrée', SORTIE: 'Sortie', DEBUT_PAUSE: 'Début pause', FIN_PAUSE: 'Fin pause' },
+          },
+        ],
+      },
+      presets_regles_metier: {
+        POINTAGE: [
+          {
+            code: 'PRESET_CHANTIER',
+            libelle: 'Notifier les retards sur chantiers',
+            definition: migreSites,
+          },
+        ],
+      },
+    };
+
+    const htmlPanneauPtg = renderToStaticMarkup(
+      <PanneauReglesMetier
+        valeur={migreSites}
+        catalogue={cataloguePointage}
+        objetType="POINTAGE"
+        regimes={REGIMES_EXEMPLE}
+        sites={sites}
+        onChange={() => undefined}
+      />,
+    );
+    expect(htmlPanneauPtg).toContain('Notifier les retards sur chantiers');
+    expect(htmlPanneauPtg).toContain('Pauses');
+    expect(htmlPanneauPtg).toContain('Retards');
+    expect(htmlPanneauPtg).toContain('Notifications');
+    expect(htmlPanneauPtg).toContain('Début pause');
+    expect(htmlPanneauPtg).toContain('Résumé :');
+    expect(htmlPanneauPtg).toContain('Chantier Nord');
+
+    // Simulateur POINTAGE
+    const htmlSimPtg = renderToStaticMarkup(
+      <PanneauSimulationRegles
+        versionId="ver-ptg-r1"
+        definition={{
+          format: 1,
+          objet_type: 'POINTAGE',
+          etapes: [],
+          regles_metier: migreSites,
+        }}
+        objetType="POINTAGE"
+        catalogue={cataloguePointage}
+        regimes={REGIMES_EXEMPLE}
+        sites={sites}
+      />,
+    );
+    expect(htmlSimPtg).toContain('Simuler un pointage en direct');
+    expect(htmlSimPtg).toContain('Tester ce pointage');
+    expect(htmlSimPtg).toContain('Comparer tous les sites');
+    expect(htmlSimPtg).toContain('Chantier Nord');
+    expect(htmlSimPtg).toContain('Siège Social');
+
+    // WorkflowsListePage — Studio onglets & création rapide 1 clic
+    vi.stubGlobal('sessionStorage', storeAvecToken(fauxJwt(['RH'])));
+    const htmlStudio = renderToStaticMarkup(
+      <MemoryRouter>
+        <ConfirmProvider>
+          <WorkflowsListePage
+            initialCatalogue={cataloguePointage}
+            initialActivations={[
+              { objet_type: 'CONGE', libelle: 'Congé', mode: 'MOTEUR', modifie_le: null, version: 1 },
+              { objet_type: 'TEMPS_TRAVAIL', libelle: 'Temps de travail & Export', mode: 'MOTEUR', modifie_le: null, version: 1 },
+              { objet_type: 'POINTAGE', libelle: 'Pointage & Notifications', mode: 'HERITE', modifie_le: null, version: 0 },
+            ]}
+            initialModeles={[MODELE_TT]}
+          />
+        </ConfirmProvider>
+      </MemoryRouter>,
+    );
+    expect(htmlStudio).toContain('Moteur de règles métier (2)');
+    expect(htmlStudio).toContain('Circuits d’approbation (1)');
+    expect(htmlStudio).toContain('Configurer les règles');
+    expect(htmlStudio).toContain('Créer la politique de règles');
   });
 });

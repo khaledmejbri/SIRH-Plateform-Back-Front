@@ -23,6 +23,7 @@ import org.springframework.util.backoff.BackOffExecution;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Producteur et consommateur Kafka déclarés explicitement : Spring Boot 4 n'auto-configure plus de
@@ -84,6 +85,28 @@ public class KafkaPresenceConfig {
 			}
 		};
 		factory.setCommonErrorHandler(new DefaultErrorHandler(recoverer, backOff));
+		return factory;
+	}
+
+	@Bean
+	public ConsumerFactory<String, String> reglesCacheConsumerFactory() {
+		Map<String, Object> config = new HashMap<>();
+		config.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+		// m2 : groupId unique par instance afin que chaque pod évince son propre cache Caffeine local.
+		config.put(ConsumerConfig.GROUP_ID_CONFIG, "svc-presence-regles-cache-" + UUID.randomUUID());
+		config.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
+		return new DefaultKafkaConsumerFactory<>(config, new StringDeserializer(), new StringDeserializer());
+	}
+
+	/**
+	 * Fabrique légère dédiée à l'invalidation du cache Caffeine des règles métier
+	 * ({@code rh.workflow.regles.modifiees}) — sans DLT lourde.
+	 */
+	@Bean
+	public ConcurrentKafkaListenerContainerFactory<String, String> reglesCacheKafkaListenerContainerFactory() {
+		ConcurrentKafkaListenerContainerFactory<String, String> factory =
+				new ConcurrentKafkaListenerContainerFactory<>();
+		factory.setConsumerFactory(reglesCacheConsumerFactory());
 		return factory;
 	}
 }

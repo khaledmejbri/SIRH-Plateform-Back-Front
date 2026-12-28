@@ -184,6 +184,14 @@ export type OptionListeCondition = { code: string; libelle: string };
 const LIBELLES_VALEURS_LISTE_CONNUS: Readonly<Record<string, string>> = {
   HEBDOMADAIRE: 'Hebdomadaire',
   FORFAIT_JOURS: 'Forfait jours',
+  EXTERIEUR: 'Extérieur (chantier)',
+  INTERIEUR: 'Intérieur (siège, bureaux)',
+  PAPIER: 'QR papier',
+  ECRAN: 'Borne écran',
+  ENTREE: 'Entrée',
+  SORTIE: 'Sortie',
+  DEBUT_PAUSE: 'Début pause',
+  FIN_PAUSE: 'Fin pause',
 };
 
 /** Libellé français lisible pour un code de valeur de variable LISTE du catalogue. */

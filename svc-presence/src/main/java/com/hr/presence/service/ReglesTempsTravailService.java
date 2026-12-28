@@ -37,6 +37,7 @@ public class ReglesTempsTravailService {
 	private final PresenceWorkflowMoteurClient workflowClient;
 	private final PresenceRegimeTravailRepository regimeRepository;
 	private final PresenceCollaborateurRegimeRepository affectationRepository;
+	private ReglesMetierCachePresence cache;
 
 	public ReglesTempsTravailService(
 			PresenceWorkflowMoteurClient workflowClient,
@@ -45,6 +46,11 @@ public class ReglesTempsTravailService {
 		this.workflowClient = workflowClient;
 		this.regimeRepository = regimeRepository;
 		this.affectationRepository = affectationRepository;
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	public void setCache(ReglesMetierCachePresence cache) {
+		this.cache = cache;
 	}
 
 	/**
@@ -58,6 +64,10 @@ public class ReglesTempsTravailService {
 			LocalDate au,
 			Map<UUID, Affectation> affectationsParFiche) {
 		if (collaborateurIds == null || collaborateurIds.isEmpty() || workflowClient == null || du == null || au == null) {
+			return Map.of();
+		}
+		String societeKey = societeCouranteOuJwt();
+		if (cache != null && cache.estModeInactifConnu(societeKey, "TEMPS_TRAVAIL")) {
 			return Map.of();
 		}
 
@@ -99,19 +109,51 @@ public class ReglesTempsTravailService {
 		}
 
 		Map<String, PolitiqueTempsTravail> politiques = new LinkedHashMap<>();
-		for (int i = 0; i < contextes.size(); i += TAILLE_LOT_MAX) {
-			List<ContexteRegleTempsTravail> lot = contextes.subList(i, Math.min(i + TAILLE_LOT_MAX, contextes.size()));
+		List<ContexteRegleTempsTravail> misses = new ArrayList<>();
+		Map<String, String> empreinteParCle = new HashMap<>();
+		for (ContexteRegleTempsTravail ctx : contextes) {
+			String emp = ReglesMetierCachePresence.empreinte(ctx.variables());
+			if (cache != null) {
+				Optional<Optional<Map<String, Object>>> hit =
+						cache.lireResultat(societeKey, "TEMPS_TRAVAIL", emp);
+				if (hit.isPresent()) {
+					politiques.put(ctx.cle(), PolitiqueTempsTravail.depuisActions(hit.get().orElse(null)));
+					continue;
+				}
+			}
+			empreinteParCle.put(ctx.cle(), emp);
+			misses.add(ctx);
+		}
+
+		for (int i = 0; i < misses.size(); i += TAILLE_LOT_MAX) {
+			List<ContexteRegleTempsTravail> lot = misses.subList(i, Math.min(i + TAILLE_LOT_MAX, misses.size()));
 			Optional<EvaluerLotReglesResponse> repOpt = workflowClient.evaluerLotReglesTempsTravail(lot);
 			if (repOpt.isEmpty()) {
 				return Map.of();
 			}
 			EvaluerLotReglesResponse rep = repOpt.get();
 			if (!rep.actifEffectif()) {
+				if (cache != null) {
+					cache.marquerModeInactif(societeKey, "TEMPS_TRAVAIL", true);
+				}
 				return Map.of();
 			}
+			if (cache != null) {
+				cache.marquerModeInactif(societeKey, "TEMPS_TRAVAIL", false);
+			}
 			if (rep.resultats() != null) {
+				for (ContexteRegleTempsTravail ctx : lot) {
+					ResultatContexteRegle res = rep.resultats().get(ctx.cle());
+					Map<String, Object> actions = res != null ? res.actions() : null;
+					if (cache != null) {
+						cache.stockerResultat(societeKey, "TEMPS_TRAVAIL", empreinteParCle.get(ctx.cle()), actions);
+					}
+					if (res != null) {
+						politiques.put(ctx.cle(), PolitiqueTempsTravail.depuisActions(actions));
+					}
+				}
 				for (Map.Entry<String, ResultatContexteRegle> entry : rep.resultats().entrySet()) {
-					if (entry.getKey() == null) {
+					if (entry.getKey() == null || politiques.containsKey(entry.getKey())) {
 						continue;
 					}
 					Map<String, Object> actions = entry.getValue() != null ? entry.getValue().actions() : null;
@@ -120,6 +162,24 @@ public class ReglesTempsTravailService {
 			}
 		}
 		return politiques.isEmpty() ? Map.of() : politiques;
+	}
+
+	private static String societeCouranteOuJwt() {
+		Optional<UUID> societeId = com.hr.commun.societe.SocieteContexte.couranteOuVide();
+		if (societeId.isPresent() && !com.hr.commun.societe.SocieteContexte.AUCUNE.equals(societeId.get())) {
+			return societeId.get().toString();
+		}
+		var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+		if (auth instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwt) {
+			Object claim = jwt.getToken().getClaims().get("societe_id");
+			if (claim != null) {
+				String s = String.valueOf(claim).trim();
+				if (!s.isEmpty()) {
+					return s;
+				}
+			}
+		}
+		return null;
 	}
 
 	private static Map<String, PresenceRegimeTravail> regimesDistinctsSurPeriode(

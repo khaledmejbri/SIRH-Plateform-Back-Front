@@ -95,6 +95,7 @@ public class TempsTravailService {
 	private final Clock clock;
 	private final CalculHebdoRegimeService calculHebdoRegimeService;
 	private ReglesTempsTravailService reglesTempsTravailService;
+	private ReglesPointageService reglesPointageService;
 
 	public TempsTravailService(
 			PresencePointageRepository pointageRepository,
@@ -134,6 +135,11 @@ public class TempsTravailService {
 	@Autowired(required = false)
 	public void setReglesTempsTravailService(ReglesTempsTravailService reglesTempsTravailService) {
 		this.reglesTempsTravailService = reglesTempsTravailService;
+	}
+
+	@Autowired(required = false)
+	public void setReglesPointageService(ReglesPointageService reglesPointageService) {
+		this.reglesPointageService = reglesPointageService;
 	}
 
 	// ---- Vue -----------------------------------------------------------------------------------------------------
@@ -338,16 +344,53 @@ public class TempsTravailService {
 
 		int dureeMax = properties.getTempsTravail().getDureeMaxSansHoraireHeures();
 		Duration delaiGrace = parametres.delaiGraceRetard();
-		List<JourTravail> jours = TempsTravailCalcul.regrouper(pointages, cle, dureeMax, delaiGrace).stream()
+
+		// D-P44 : résolution par lot hors transaction des politiques POINTAGE et heures_jour_reference
+		Set<UUID> siteIdsPointages = pointages.stream()
+				.map(PresencePointage::getSiteId)
+				.filter(Objects::nonNull)
+				.collect(Collectors.toSet());
+		Map<UUID, PresenceSite> sites = siteIdsPointages.isEmpty()
+				? Map.of()
+				: siteRepository.findAllById(siteIdsPointages).stream()
+						.collect(Collectors.toMap(PresenceSite::getId, s -> s));
+
+		Map<String, PolitiquePointage> politiquesPointage = Map.of();
+		Map<String, java.math.BigDecimal> heuresRefParCollab = Map.of();
+		if (reglesPointageService != null) {
+			Set<ReglesPointageService.CleCollabSite> couples = pointages.stream()
+					.map(p -> new ReglesPointageService.CleCollabSite(cle.apply(p.getCollaborateurId()), p.getSiteId()))
+					.collect(Collectors.toCollection(LinkedHashSet::new));
+			Map<UUID, Affectation> affectationsParFiche = new LinkedHashMap<>();
+			for (Affectation a : parIdentifiant.values()) {
+				if (a != null && a.collaborateurId() != null) {
+					affectationsParFiche.putIfAbsent(a.collaborateurId(), a);
+				}
+			}
+			politiquesPointage = reglesPointageService.resoudreLotPourTempsTravail(
+					couples, sites, affectationsParFiche, periode[0], periode[1]);
+			Set<String> collabsUniques = couples.stream()
+					.map(ReglesPointageService.CleCollabSite::collaborateurId)
+					.collect(Collectors.toCollection(LinkedHashSet::new));
+			heuresRefParCollab = reglesPointageService.heuresJourReference(collabsUniques, periode[1]);
+		}
+
+		Map<String, PolitiquePointage> finalPolitiquesPointage = politiquesPointage;
+		Map<String, java.math.BigDecimal> finalHeuresRef = heuresRefParCollab;
+		List<JourTravail> jours = TempsTravailCalcul.regrouper(
+						pointages,
+						cle,
+						dureeMax,
+						delaiGrace,
+						(collabId, sId) -> finalPolitiquesPointage.getOrDefault(
+								PolitiquePointage.cle(collabId, sId), PolitiquePointage.STANDARD),
+						finalHeuresRef::get).stream()
 				.filter(j -> !j.jour().isBefore(periode[0]) && !j.jour().isAfter(periode[1]))
 				.toList();
 		if (jours.isEmpty()) {
 			return List.of();
 		}
 
-		Map<UUID, PresenceSite> sites = siteRepository.findAllById(
-				jours.stream().map(JourTravail::siteId).filter(Objects::nonNull).collect(Collectors.toSet())).stream()
-				.collect(Collectors.toMap(PresenceSite::getId, s -> s));
 		Map<String, Integer> ouvertures = ouverturesApres(jours, parIdentifiant, cle);
 		Instant maintenant = clock.instant();
 
@@ -474,10 +517,48 @@ public class TempsTravailService {
 			return a != null ? a.collaborateurId().toString() : id;
 		};
 		int dureeMax = properties.getTempsTravail().getDureeMaxSansHoraireHeures();
-		List<JourTravail> jours = TempsTravailCalcul.regrouper(contexte, cle, dureeMax);
-		Map<UUID, PresenceSite> sites = siteRepository.findAllById(
-				jours.stream().map(JourTravail::siteId).filter(Objects::nonNull).collect(Collectors.toSet())).stream()
-				.collect(Collectors.toMap(PresenceSite::getId, s -> s));
+		Set<UUID> siteIdsContexte = contexte.stream()
+				.map(PresencePointage::getSiteId)
+				.filter(Objects::nonNull)
+				.collect(Collectors.toSet());
+		Map<UUID, PresenceSite> sites = siteIdsContexte.isEmpty()
+				? Map.of()
+				: siteRepository.findAllById(siteIdsContexte).stream()
+						.collect(Collectors.toMap(PresenceSite::getId, s -> s));
+
+		// M4 : résoudre aussi les politiques POINTAGE en lot pour éviter de marquer POINTAGE_UNIQUE_PRESENCE en anomalie.
+		Map<String, PolitiquePointage> politiquesPointage = Map.of();
+		Map<String, java.math.BigDecimal> heuresRefParCollab = Map.of();
+		if (reglesPointageService != null && !contexte.isEmpty()) {
+			Set<ReglesPointageService.CleCollabSite> couples = contexte.stream()
+					.map(p -> new ReglesPointageService.CleCollabSite(cle.apply(p.getCollaborateurId()), p.getSiteId()))
+					.collect(Collectors.toCollection(LinkedHashSet::new));
+			Map<UUID, Affectation> affectationsParFiche = new LinkedHashMap<>();
+			for (Affectation a : parIdentifiant.values()) {
+				if (a != null && a.collaborateurId() != null) {
+					affectationsParFiche.putIfAbsent(a.collaborateurId(), a);
+				}
+			}
+			LocalDate dateMin = TempsTravailCalcul.dateTunis(min);
+			LocalDate dateMax = TempsTravailCalcul.dateTunis(max);
+			politiquesPointage = reglesPointageService.resoudreLotPourTempsTravail(
+					couples, sites, affectationsParFiche, dateMin, dateMax);
+			Set<String> collabsUniques = couples.stream()
+					.map(ReglesPointageService.CleCollabSite::collaborateurId)
+					.collect(Collectors.toCollection(LinkedHashSet::new));
+			heuresRefParCollab = reglesPointageService.heuresJourReference(collabsUniques, dateMax);
+		}
+
+		Map<String, PolitiquePointage> finalPolitiquesPointage = politiquesPointage;
+		Map<String, java.math.BigDecimal> finalHeuresRef = heuresRefParCollab;
+		List<JourTravail> jours = TempsTravailCalcul.regrouper(
+				contexte,
+				cle,
+				dureeMax,
+				parametres.delaiGraceRetard(),
+				(collabId, sId) -> finalPolitiquesPointage.getOrDefault(
+						PolitiquePointage.cle(collabId, sId), PolitiquePointage.STANDARD),
+				finalHeuresRef::get);
 		Map<String, Integer> ouvertures = jours.isEmpty() ? Map.of() : ouverturesApres(jours, parIdentifiant, cle);
 		Instant maintenant = clock.instant();
 

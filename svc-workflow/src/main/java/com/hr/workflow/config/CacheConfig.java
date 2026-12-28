@@ -21,6 +21,7 @@ public class CacheConfig {
 	public static final String CACHE_CALENDRIER_SOCIETE = "calendrier-societe";
 	public static final String CACHE_ACTIVATIONS = "activations";
 	public static final String CACHE_COLLABORATEUR_PAR_COMPTE = "collaborateur-par-compte";
+	public static final String CACHE_REGLES_PUBLIEES = "regles-publiees";
 
 	@Bean
 	public CacheManager cacheManager() {
@@ -35,7 +36,9 @@ public class CacheConfig {
 				new CaffeineCache(CACHE_ACTIVATIONS,
 						Caffeine.newBuilder().maximumSize(50).expireAfterWrite(Duration.ofSeconds(30)).build()),
 				new CaffeineCache(CACHE_COLLABORATEUR_PAR_COMPTE,
-						Caffeine.newBuilder().maximumSize(2_000).expireAfterWrite(Duration.ofSeconds(60)).build())
+						Caffeine.newBuilder().maximumSize(2_000).expireAfterWrite(Duration.ofSeconds(60)).build()),
+				new CaffeineCache(CACHE_REGLES_PUBLIEES,
+						Caffeine.newBuilder().maximumSize(200).expireAfterWrite(Duration.ofSeconds(60)).build())
 		));
 		return manager;
 	}

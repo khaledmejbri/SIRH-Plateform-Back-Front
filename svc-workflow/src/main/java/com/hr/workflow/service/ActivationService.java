@@ -34,6 +34,7 @@ public class ActivationService {
 	private final WfModeleVersionRepository versionRepository;
 	private final WfJournalModeleRepository journalRepository;
 	private final CatalogueTypesObjet catalogue;
+	private final RegleMetierPublicationNotifier publicationNotifier;
 	private final Clock clock;
 
 	public ActivationService(
@@ -41,11 +42,13 @@ public class ActivationService {
 			WfModeleVersionRepository versionRepository,
 			WfJournalModeleRepository journalRepository,
 			CatalogueTypesObjet catalogue,
+			RegleMetierPublicationNotifier publicationNotifier,
 			Clock clock) {
 		this.activationRepository = activationRepository;
 		this.versionRepository = versionRepository;
 		this.journalRepository = journalRepository;
 		this.catalogue = catalogue;
+		this.publicationNotifier = publicationNotifier;
 		this.clock = clock;
 	}
 
@@ -119,6 +122,10 @@ public class ActivationService {
 		journal.setAuteurNom(auteurNom);
 		journal.setHorodatage(maintenant);
 		journalRepository.save(journal);
+
+		if (type.estReglesMetier()) {
+			publicationNotifier.notifierApresCommit(objetType, act.getMode(), null);
+		}
 
 		return new ActivationResponse(objetType, type.libelle(), act.getMode(), act.getModifieLe(), act.getVersion());
 	}

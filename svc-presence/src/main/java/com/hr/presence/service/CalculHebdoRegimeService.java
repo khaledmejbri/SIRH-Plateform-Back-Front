@@ -60,7 +60,9 @@ public class CalculHebdoRegimeService {
 			boolean compteJourTravaille,
 			String texteCelluleExcel,
 			Boolean genereHeuresSupEffectif,
-			BigDecimal seuilJourTravailleEffectif) {
+			BigDecimal seuilJourTravailleEffectif,
+			boolean inclureJfDansJoursTravaillesEffectif,
+			boolean inclureCongeDansJoursTravaillesEffectif) {
 
 		/** Constructeur rétro-compatible à 7 arguments (sans surcharge de politique dynamique). */
 		public JourCalcule(
@@ -72,7 +74,24 @@ public class CalculHebdoRegimeService {
 				BigDecimal heuresTotales,
 				boolean compteJourTravaille) {
 			this(date, statut, regime, heuresPointees, heuresCreditees, heuresTotales,
-					compteJourTravaille, null, null, null);
+					compteJourTravaille, null, null, null, false, false);
+		}
+
+		/** Constructeur rétro-compatible à 10 arguments (D-P43). */
+		public JourCalcule(
+				LocalDate date,
+				StatutJourPresence statut,
+				PresenceRegimeTravail regime,
+				BigDecimal heuresPointees,
+				BigDecimal heuresCreditees,
+				BigDecimal heuresTotales,
+				boolean compteJourTravaille,
+				String texteCelluleExcel,
+				Boolean genereHeuresSupEffectif,
+				BigDecimal seuilJourTravailleEffectif) {
+			this(date, statut, regime, heuresPointees, heuresCreditees, heuresTotales,
+					compteJourTravaille, texteCelluleExcel, genereHeuresSupEffectif, seuilJourTravailleEffectif,
+					false, false);
 		}
 	}
 
@@ -107,7 +126,35 @@ public class CalculHebdoRegimeService {
 			String regimeCodePrincipal,
 			String regimeLibellePrincipal,
 			String observationRegimes,
-			boolean purForfaitJours) {
+			boolean purForfaitJours,
+			int jfOuvresCreditesNonAffiches) {
+
+		/** Constructeur rétro-compatible à 19 arguments. */
+		public ResultatPeriodeCollaborateur(
+				List<JourCalcule> jours,
+				List<TrancheHebdo> tranches,
+				int joursTravailles,
+				int joursFeries,
+				int joursAbsence,
+				BigDecimal totalHeuresPointees,
+				BigDecimal totalHnBrut,
+				BigDecimal heuresNormales,
+				BigDecimal heuresSup,
+				BigDecimal plafondMensuelRef,
+				BigDecimal absenceHeures,
+				BigDecimal heures100,
+				long minutesNormales,
+				long minutesHeuresSup,
+				long minutesHeures100,
+				String regimeCodePrincipal,
+				String regimeLibellePrincipal,
+				String observationRegimes,
+				boolean purForfaitJours) {
+			this(jours, tranches, joursTravailles, joursFeries, joursAbsence,
+					totalHeuresPointees, totalHnBrut, heuresNormales, heuresSup, plafondMensuelRef,
+					absenceHeures, heures100, minutesNormales, minutesHeuresSup, minutesHeures100,
+					regimeCodePrincipal, regimeLibellePrincipal, observationRegimes, purForfaitJours, 0);
+		}
 	}
 
 	/** Fraction exacte pour éviter tout arrondi intermédiaire sur les proratas (ex. 55/6 × 6 = 55). */
@@ -249,6 +296,7 @@ public class CalculHebdoRegimeService {
 		int nbJoursTravailles = 0;
 		int nbJoursFeries = 0;
 		int nbJoursFeriesNonCredites = 0;
+		int nbJfOuvresCreditesNonAffiches = 0;
 		int nbJoursAbsence = 0;
 		BigDecimal totalPointees = BigDecimal.ZERO;
 		BigDecimal totalHnBrut = BigDecimal.ZERO;
@@ -290,6 +338,8 @@ public class CalculHebdoRegimeService {
 			StatutJourPresence statut;
 
 			if (min > 0) {
+				// D-P44 : arrondi journalier avant comparaison au seuil et accumulation
+				hPointees = PolitiqueTempsTravail.arrondirHeures(hPointees, pol.modeArrondiHeuresJour());
 				statut = StatutJourPresence.TRAVAILLE;
 				if (hPointees.compareTo(seuilEffectif) > 0) {
 					nbJoursTravailles++;
@@ -299,7 +349,14 @@ public class CalculHebdoRegimeService {
 				statut = StatutJourPresence.CONGE;
 				if (jourOuvre) {
 					hCreditees = regime.getHeuresJourReference();
+					if (pol.inclureCongeDansJoursTravailles()) {
+						nbJoursTravailles++;
+						compteJourTravaille = true;
+					}
 				}
+			} else if (!jourOuvre) {
+				// Q1 / D-P44 : un jour férié tombant un jour non ouvré (ex. dimanche) reste REPOS ("RH")
+				statut = StatutJourPresence.REPOS;
 			} else if (joursFeries != null && joursFeries.contains(d)) {
 				if (!pol.comptabiliserJourFerie()) {
 					hCreditees = BigDecimal.ZERO;
@@ -309,25 +366,26 @@ public class CalculHebdoRegimeService {
 					} else {
 						statut = StatutJourPresence.JOUR_FERIE_EXCLU;
 						texteCelluleExcel = pol.texteCelluleJfExclu();
-						if (jourOuvre) {
-							nbJoursFeriesNonCredites++;
-						}
+						nbJoursFeriesNonCredites++;
 					}
 				} else if (!pol.exporterJourFerieExcel()) {
-					if (jourOuvre) {
-						hCreditees = regime.getHeuresJourReference();
-					}
+					hCreditees = regime.getHeuresJourReference();
 					statut = StatutJourPresence.JOUR_FERIE_EXCLU;
 					texteCelluleExcel = pol.texteCelluleJfExclu();
+					if (pol.inclureJfDansJoursTravailles()) {
+						nbJoursTravailles++;
+						compteJourTravaille = true;
+						nbJfOuvresCreditesNonAffiches++;
+					}
 				} else {
 					statut = StatutJourPresence.JOUR_FERIE;
 					nbJoursFeries++;
-					if (jourOuvre) {
-						hCreditees = regime.getHeuresJourReference();
+					hCreditees = regime.getHeuresJourReference();
+					if (pol.inclureJfDansJoursTravailles()) {
+						nbJoursTravailles++;
+						compteJourTravaille = true;
 					}
 				}
-			} else if (!jourOuvre) {
-				statut = StatutJourPresence.REPOS;
 			} else if (aujourdhui != null && d.isAfter(aujourdhui)) {
 				statut = StatutJourPresence.FUTUR;
 			} else {
@@ -340,7 +398,8 @@ public class CalculHebdoRegimeService {
 			totalHnBrut = totalHnBrut.add(hTotales);
 			jours.add(new JourCalcule(
 					d, statut, regime, hPointees, hCreditees, hTotales,
-					compteJourTravaille, texteCelluleExcel, genereHsEffectif, seuilEffectif));
+					compteJourTravaille, texteCelluleExcel, genereHsEffectif, seuilEffectif,
+					pol.inclureJfDansJoursTravailles(), pol.inclureCongeDansJoursTravailles()));
 		}
 
 		// Étape 3 : découpage en semaines civiles (Lundi -> Dimanche) dans [du, au]
@@ -379,9 +438,12 @@ public class CalculHebdoRegimeService {
 		boolean cycleMensuelComplet = estCycleMensuelComplet(du, au);
 		PresenceRegimeTravail regimeMajoritaire = determinerRegimeMajoritaire(joursParRegime, regimesParId, regimeDefaut);
 		PresenceRegimeTravail dernierRegime = jours.isEmpty() ? regimeDefaut : jours.get(jours.size() - 1).regime();
-		BigDecimal plafondMensuelRef = regimeMajoritaire.getPlafondMensuelHeures() != null
-				? regimeMajoritaire.getPlafondMensuelHeures()
-				: PLAFOND_DEFAUT;
+		PolitiqueTempsTravail polMajoritaire = politiquePour(politiques, collaborateurId, regimeMajoritaire.getCode());
+		BigDecimal plafondMensuelRef = polMajoritaire.plafondMensuelHeures() != null
+				? polMajoritaire.plafondMensuelHeures()
+				: (regimeMajoritaire.getPlafondMensuelHeures() != null
+						? regimeMajoritaire.getPlafondMensuelHeures()
+						: PLAFOND_DEFAUT);
 
 		BigDecimal hnFinal;
 		BigDecimal hsFinal;
@@ -391,7 +453,9 @@ public class CalculHebdoRegimeService {
 		if (purForfaitJours && cycleMensuelComplet) {
 			PresenceRegimeTravail rf = regimeMajoritaire;
 			int forfaitJours = rf.getForfaitJoursMensuel() != null ? rf.getForfaitJoursMensuel() : 26;
-			BigDecimal baseForfaitaire = BigDecimal.valueOf(forfaitJours).multiply(rf.getHeuresJourReference());
+			BigDecimal baseForfaitaire = polMajoritaire.plafondMensuelHeures() != null
+					? polMajoritaire.plafondMensuelHeures()
+					: BigDecimal.valueOf(forfaitJours).multiply(rf.getHeuresJourReference());
 			absenceHeures = BigDecimal.valueOf(nbJoursAbsence).multiply(rf.getHeuresJourReference());
 			BigDecimal minorationJfNonCredites = BigDecimal.valueOf(nbJoursFeriesNonCredites)
 					.multiply(rf.getHeuresJourReference());
@@ -447,7 +511,8 @@ public class CalculHebdoRegimeService {
 				codePrincipal,
 				libellePrincipal,
 				observation,
-				purForfaitJours);
+				purForfaitJours,
+				nbJfOuvresCreditesNonAffiches);
 	}
 
 	private TrancheHebdo calculerTranche(LocalDate debut, LocalDate fin, List<JourCalcule> joursSemaine) {

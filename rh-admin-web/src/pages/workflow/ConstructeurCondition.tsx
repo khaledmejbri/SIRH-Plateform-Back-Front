@@ -23,7 +23,7 @@ import {
   resumeCondition,
   type OptionListeCondition,
 } from '../../workflow/conditions';
-import { estCodeListeValide, optionsVariableListe, referentielPourVariable } from '../../workflow/valeursListes';
+import { estCodeListeValide, estUuidListe, optionsVariableListe, referentielPourVariable } from '../../workflow/valeursListes';
 
 type Props = {
   valeur: ConditionWorkflow | null | undefined;
@@ -542,23 +542,29 @@ function ChampValeurCondition({
       );
     }
 
-    // Variable LISTE sans référentiel connu : saisie libre contrôlée par ^[A-Z0-9_]{1,40}$ (D-W7-07)
+    // Variable LISTE sans référentiel connu : saisie libre contrôlée (code technique ou UUID pour site_id, D-W7-07)
+    const preserveCasse = variable.nom === 'site_id';
+    const normaliserSaisie = (brut: string) =>
+      preserveCasse || estUuidListe(brut) ? brut.trim() : brut.toUpperCase();
+
     if (!estMulti) {
       const val = listeCourante[0] ?? '';
       return (
         <div>
           <input
-            aria-label="Code technique en majuscules"
+            aria-label={preserveCasse ? 'Identifiant de site (UUID)' : 'Code technique en majuscules'}
             className="field-input"
-            style={{ width: 180 }}
+            style={{ width: preserveCasse ? 280 : 180 }}
             disabled={disabled}
-            placeholder="CODE_MAJUSCULES"
+            placeholder={preserveCasse ? 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' : 'CODE_MAJUSCULES'}
             value={val}
-            onChange={(e) => onChange(e.target.value.toUpperCase())}
+            onChange={(e) => onChange(normaliserSaisie(e.target.value))}
           />
-          <span className="small muted" style={{ display: 'block' }}>Code technique en majuscules</span>
+          <span className="small muted" style={{ display: 'block' }}>
+            {preserveCasse ? 'Identifiant UUID ou code technique' : 'Code technique en majuscules'}
+          </span>
           {val && !estCodeListeValide(val) ? (
-            <span className="small field-error">Format attendu : majuscules, chiffres ou _ (1 à 40 car.).</span>
+            <span className="small field-error">Format attendu : code (majuscules, chiffres, _ ou -) ou UUID valide.</span>
           ) : null}
         </div>
       );
@@ -587,11 +593,11 @@ function ChampValeurCondition({
               <input
                 aria-label="Ajouter un code"
                 className="field-input"
-                style={{ width: 150 }}
-                placeholder="CODE_MAJUSCULES"
+                style={{ width: preserveCasse ? 260 : 150 }}
+                placeholder={preserveCasse ? 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' : 'CODE_MAJUSCULES'}
                 value={saisieCode}
                 onChange={(e) => {
-                  setSaisieCode(e.target.value.toUpperCase());
+                  setSaisieCode(normaliserSaisie(e.target.value));
                   setErreurCode(null);
                 }}
               />
@@ -599,9 +605,9 @@ function ChampValeurCondition({
                 type="button"
                 className="btn btn--secondary btn--sm"
                 onClick={() => {
-                  const code = saisieCode.trim().toUpperCase();
+                  const code = normaliserSaisie(saisieCode);
                   if (!estCodeListeValide(code)) {
-                    setErreurCode('Code technique en majuscules (A-Z, 0-9, _, 1 à 40 car.).');
+                    setErreurCode('Format attendu : code (A-Z, 0-9, _, -, 1 à 40 car.) ou UUID valide.');
                     return;
                   }
                   if (!listeCourante.includes(code)) {
@@ -615,7 +621,9 @@ function ChampValeurCondition({
             </>
           ) : null}
         </div>
-        <span className="small muted">Code technique en majuscules</span>
+        <span className="small muted">
+          {preserveCasse ? 'Identifiant UUID ou code technique' : 'Code technique en majuscules'}
+        </span>
         {erreurCode ? <span className="small field-error">{erreurCode}</span> : null}
       </div>
     );

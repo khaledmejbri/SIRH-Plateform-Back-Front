@@ -3,6 +3,7 @@ package com.hr.presence.dto;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.hr.presence.domain.EtatJourHeuresSup;
 import com.hr.presence.domain.StatutHeuresSup;
+import com.hr.presence.service.PolitiquePointage;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -183,8 +184,31 @@ public final class HeuresSupDtos {
 			@JsonProperty("horaire_fin") String horaireFin,
 			@JsonProperty("ouverture_debut") String ouvertureDebut,
 			@JsonProperty("ouverture_fin") String ouvertureFin,
-			@JsonProperty("heures_sup") List<HeureSupDuJour> heuresSup
+			@JsonProperty("heures_sup") List<HeureSupDuJour> heuresSup,
+			@JsonProperty("politique_pointage") PolitiquePointageMobileDto politiquePointage
 	) {
+		/** Constructeur rétro-compatible à 10 paramètres (politique STANDARD par défaut). */
+		public FenetreDuJourResponse(
+				UUID siteId,
+				String siteLibelle,
+				boolean avecHoraire,
+				LocalDate journee,
+				boolean ferme,
+				String horaireDebut,
+				String horaireFin,
+				String ouvertureDebut,
+				String ouvertureFin,
+				List<HeureSupDuJour> heuresSup) {
+			this(siteId, siteLibelle, avecHoraire, journee, ferme, horaireDebut, horaireFin,
+					ouvertureDebut, ouvertureFin, heuresSup,
+					com.hr.presence.service.PolitiquePointage.STANDARD.toMobileDto());
+		}
+
+		public FenetreDuJourResponse avecPolitique(PolitiquePointageMobileDto politique) {
+			return new FenetreDuJourResponse(siteId, siteLibelle, avecHoraire, journee, ferme,
+					horaireDebut, horaireFin, ouvertureDebut, ouvertureFin, heuresSup,
+					politique != null ? politique : com.hr.presence.service.PolitiquePointage.STANDARD.toMobileDto());
+		}
 	}
 
 	public record SiteMobileResponse(

@@ -1,11 +1,15 @@
 package com.hr.workflow.service;
 
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.hr.workflow.catalogue.CatalogueReglesMetier;
 import com.hr.workflow.catalogue.CatalogueTypesObjet;
+import com.hr.workflow.config.CacheConfig;
 import com.hr.workflow.definition.Condition.ConditionFeuille;
 import com.hr.workflow.definition.DefinitionCodec;
 import com.hr.workflow.definition.DefinitionValidateur;
 import com.hr.workflow.definition.DefinitionWorkflow;
 import com.hr.workflow.definition.DefinitionWorkflow.OptionsWorkflow;
+import com.hr.workflow.definition.NotificationsDynamiquesDefinition;
 import com.hr.workflow.definition.ReglesMetierDefinition;
 import com.hr.workflow.definition.ReglesMetierDefinition.RegleMetierItem;
 import com.hr.workflow.domain.ModeActivation;
@@ -27,6 +31,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.cache.caffeine.CaffeineCache;
+import org.springframework.cache.support.SimpleCacheManager;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.NullNode;
 
@@ -37,6 +43,8 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -52,13 +60,19 @@ class RegleMetierInterneServiceTest {
 	private final DefinitionValidateur validateur = new DefinitionValidateur(catalogue, codec);
 	private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
+	private SimpleCacheManager cacheManager;
 	private RegleMetierInterneService service;
 
 	@BeforeEach
 	void setUp() {
+		cacheManager = new SimpleCacheManager();
+		cacheManager.setCaches(List.of(new CaffeineCache(
+				CacheConfig.CACHE_REGLES_PUBLIEES, Caffeine.newBuilder().maximumSize(200).build())));
+		cacheManager.initializeCaches();
+
 		service = new RegleMetierInterneService(
 				activationRepository, modeleRepository, versionRepository, modeleVersionService,
-				catalogue, codec, validateur);
+				catalogue, codec, validateur, cacheManager);
 	}
 
 	private DefinitionWorkflow defTempsTravail() {
@@ -212,5 +226,122 @@ class RegleMetierInterneServiceTest {
 				.isInstanceOf(WorkflowMetierException.class)
 				.hasFieldOrPropertyWithValue("httpStatus", 400)
 				.hasFieldOrPropertyWithValue("code", "DEFINITION_INVALIDE");
+	}
+
+	@Test
+	void evaluerLot_utiliseCacheReglesPubliees_sansReinterrogerLaBase() {
+		WfActivation act = new WfActivation();
+		act.setObjetType("TEMPS_TRAVAIL");
+		act.setMode(ModeActivation.MOTEUR);
+		when(activationRepository.findByObjetType("TEMPS_TRAVAIL")).thenReturn(Optional.of(act));
+
+		UUID modeleId = UUID.randomUUID();
+		WfModele modele = new WfModele();
+		modele.setId(modeleId);
+		modele.setCode("WF_TT");
+		when(modeleRepository.findActifParObjetTypeEtSousType("TEMPS_TRAVAIL", null)).thenReturn(Optional.of(modele));
+
+		UUID versionId = UUID.randomUUID();
+		WfModeleVersion version = new WfModeleVersion();
+		version.setId(versionId);
+		version.setNumero(1);
+		when(versionRepository.findByModeleIdAndStatut(modeleId, StatutVersion.PUBLIEE)).thenReturn(Optional.of(version));
+		when(modeleVersionService.chargerDefinition(versionId)).thenReturn(defTempsTravail());
+
+		EvaluerLotReglesRequest req = new EvaluerLotReglesRequest(
+				List.of(new ContexteEvaluationDto("c1", Map.of("regime_code", "CADRE_26J"))));
+
+		service.evaluerLot("TEMPS_TRAVAIL", req);
+		service.evaluerLot("TEMPS_TRAVAIL", req);
+
+		verify(activationRepository, times(1)).findByObjetType("TEMPS_TRAVAIL");
+		verify(modeleRepository, times(1)).findActifParObjetTypeEtSousType("TEMPS_TRAVAIL", null);
+		verify(versionRepository, times(1)).findByModeleIdAndStatut(modeleId, StatutVersion.PUBLIEE);
+		verify(modeleVersionService, times(1)).chargerDefinition(versionId);
+	}
+
+	@Test
+	void evaluerLot_pointageLegacyDP27_traduitALaVolee() {
+		WfActivation act = new WfActivation();
+		act.setObjetType("POINTAGE");
+		act.setMode(ModeActivation.MOTEUR);
+		when(activationRepository.findByObjetType("POINTAGE")).thenReturn(Optional.of(act));
+
+		UUID modeleId = UUID.randomUUID();
+		WfModele modele = new WfModele();
+		modele.setId(modeleId);
+		modele.setCode("WF_PTG_LEGACY");
+		when(modeleRepository.findActifParObjetTypeEtSousType("POINTAGE", null)).thenReturn(Optional.of(modele));
+
+		UUID versionId = UUID.randomUUID();
+		WfModeleVersion version = new WfModeleVersion();
+		version.setId(versionId);
+		version.setNumero(2);
+		when(versionRepository.findByModeleIdAndStatut(modeleId, StatutVersion.PUBLIEE)).thenReturn(Optional.of(version));
+
+		UUID site1 = UUID.randomUUID();
+		UUID site2 = UUID.randomUUID();
+		DefinitionWorkflow legacy = new DefinitionWorkflow(
+				1, "POINTAGE", new OptionsWorkflow(false), List.of(),
+				new NotificationsDynamiquesDefinition(
+						true, "SITES_SELECTIONNES", List.of(site1.toString()), List.of("ENTREE"), "BOTH"));
+		when(modeleVersionService.chargerDefinition(versionId)).thenReturn(legacy);
+
+		EvaluerLotReglesResponse res = service.evaluerLot("POINTAGE", new EvaluerLotReglesRequest(List.of(
+				new ContexteEvaluationDto("match", Map.of("type_pointage", "ENTREE", "site_id", site1.toString())),
+				new ContexteEvaluationDto("autre-site", Map.of("type_pointage", "ENTREE", "site_id", site2.toString()))
+		)));
+
+		assertThat(res.actifEffectif()).isTrue();
+		assertThat(res.resultats().get("match").reglesAppliquees()).containsExactly("LEGACY_NOTIF_RO");
+		assertThat(res.resultats().get("match").actions())
+				.containsEntry("notifier_ro", true)
+				.containsEntry("canal_notification", "BOTH")
+				.containsEntry("notifier_types_pointage", List.of("ENTREE"));
+		assertThat(res.resultats().get("autre-site").utiliseDefaut()).isTrue();
+		assertThat(res.resultats().get("autre-site").actions())
+				.containsEntry("notifier_ro", false)
+				.containsEntry("canal_notification", "BOTH");
+	}
+
+	@Test
+	void evaluerLot_pointageNouveauFormatReglesMetier() {
+		WfActivation act = new WfActivation();
+		act.setObjetType("POINTAGE");
+		act.setMode(ModeActivation.MOTEUR);
+		when(activationRepository.findByObjetType("POINTAGE")).thenReturn(Optional.of(act));
+
+		UUID modeleId = UUID.randomUUID();
+		WfModele modele = new WfModele();
+		modele.setId(modeleId);
+		modele.setCode("WF_PTG_BRMS");
+		when(modeleRepository.findActifParObjetTypeEtSousType("POINTAGE", null)).thenReturn(Optional.of(modele));
+
+		UUID versionId = UUID.randomUUID();
+		WfModeleVersion version = new WfModeleVersion();
+		version.setId(versionId);
+		version.setNumero(1);
+		when(versionRepository.findByModeleIdAndStatut(modeleId, StatutVersion.PUBLIEE)).thenReturn(Optional.of(version));
+
+		DefinitionWorkflow brms = new DefinitionWorkflow(
+				1, "POINTAGE", new OptionsWorkflow(false), List.of(), null,
+				CatalogueReglesMetier.PRESETS_POINTAGE.get(3).definition());
+		when(modeleVersionService.chargerDefinition(versionId)).thenReturn(brms);
+
+		EvaluerLotReglesResponse res = service.evaluerLot("POINTAGE", new EvaluerLotReglesRequest(List.of(
+				new ContexteEvaluationDto("en-retard", Map.of("en_retard", true)),
+				new ContexteEvaluationDto("a-l-heure", Map.of("en_retard", false))
+		)));
+
+		assertThat(res.actifEffectif()).isTrue();
+		assertThat(res.resultats().get("en-retard").actions())
+				.containsEntry("notifier_ro", true)
+				.containsEntry("notifier_rh", true)
+				.containsEntry("notifier_uniquement_si_retard", true)
+				.containsEntry("notifier_types_pointage", List.of("ENTREE"));
+		assertThat(res.resultats().get("a-l-heure").utiliseDefaut()).isTrue();
+		assertThat(res.resultats().get("a-l-heure").actions())
+				.containsEntry("notifier_ro", false)
+				.containsEntry("notifier_rh", false);
 	}
 }

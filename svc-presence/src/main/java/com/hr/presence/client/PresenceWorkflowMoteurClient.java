@@ -104,16 +104,18 @@ public class PresenceWorkflowMoteurClient {
 	}
 
 	/**
-	 * Évalue un lot de contextes métier {@code TEMPS_TRAVAIL} dans {@code svc-workflow} (D-P43, connect 1s, read 2s).
+	 * Évalue un lot de contextes métier pour un {@code objetType} donné dans {@code svc-workflow} (D-P44).
 	 * Non-bloquant : toute erreur réseau ou HTTP retourne {@link Optional#empty()}.
 	 */
-	public Optional<EvaluerLotReglesResponse> evaluerLotReglesTempsTravail(List<ContexteRegleTempsTravail> contextes) {
-		if (contextes == null || contextes.isEmpty()) {
+	public Optional<EvaluerLotReglesResponse> evaluerLotRegles(
+			String objetType, List<ContexteRegleTempsTravail> contextes) {
+		if (objetType == null || objetType.isBlank() || contextes == null || contextes.isEmpty()) {
 			return Optional.empty();
 		}
+		String typeNormalise = objetType.trim().toUpperCase();
 		try {
 			var req = reglePointageRestClient.post()
-					.uri("/internal/workflow/v1/regles-metier/TEMPS_TRAVAIL/evaluer-lot")
+					.uri("/internal/workflow/v1/regles-metier/{objetType}/evaluer-lot", typeNormalise)
 					.contentType(MediaType.APPLICATION_JSON)
 					.header(EN_TETE_JETON, jetonInterne);
 			String societeId = societeCouranteOuJwt();
@@ -126,9 +128,17 @@ public class PresenceWorkflowMoteurClient {
 					.body(EvaluerLotReglesResponse.class);
 			return Optional.ofNullable(rep);
 		} catch (RestClientException ex) {
-			log.warn("Évaluation lot règles TEMPS_TRAVAIL impossible : {}", ex.getClass().getSimpleName());
+			log.warn("Évaluation lot règles {} impossible : {}", typeNormalise, ex.getClass().getSimpleName());
 			return Optional.empty();
 		}
+	}
+
+	/**
+	 * Évalue un lot de contextes métier {@code TEMPS_TRAVAIL} dans {@code svc-workflow} (D-P43, connect 1s, read 2s).
+	 * Délégation rétro-compatible vers {@link #evaluerLotRegles(String, List)}.
+	 */
+	public Optional<EvaluerLotReglesResponse> evaluerLotReglesTempsTravail(List<ContexteRegleTempsTravail> contextes) {
+		return evaluerLotRegles("TEMPS_TRAVAIL", contextes);
 	}
 
 	private static String societeCouranteOuJwt() {

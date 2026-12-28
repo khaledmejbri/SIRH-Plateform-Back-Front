@@ -23,6 +23,8 @@ import java.util.regex.Pattern;
 public class EvaluateurCondition {
 
 	private static final Pattern DIACRITIQUES = Pattern.compile("\\p{M}+");
+	private static final Pattern UUID_PATTERN = Pattern.compile(
+			"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
 	public boolean evaluer(Condition condition, Map<String, Object> variables, Map<String, TypeVariable> types) {
 		if (condition == null) {
@@ -134,14 +136,25 @@ public class EvaluateurCondition {
 	private static boolean comparerListe(Object actuel, Object attendu, String op) {
 		String a = String.valueOf(actuel).trim();
 		return switch (op) {
-			case "egal" -> attendu != null && a.equals(String.valueOf(attendu).trim());
-			case "different" -> attendu == null || !a.equals(String.valueOf(attendu).trim());
+			case "egal" -> attendu != null && egalListe(a, String.valueOf(attendu).trim());
+			case "different" -> attendu == null || !egalListe(a, String.valueOf(attendu).trim());
 			case "dans" -> attendu instanceof Collection<?> col
-					&& col.stream().anyMatch(item -> item != null && a.equals(String.valueOf(item).trim()));
+					&& col.stream().anyMatch(item -> item != null && egalListe(a, String.valueOf(item).trim()));
 			case "hors" -> attendu instanceof Collection<?> col
-					&& col.stream().noneMatch(item -> item != null && a.equals(String.valueOf(item).trim()));
+					&& col.stream().noneMatch(item -> item != null && egalListe(a, String.valueOf(item).trim()));
 			default -> false;
 		};
+	}
+
+	private static boolean egalListe(String a, String b) {
+		if (estUuid(a) && estUuid(b)) {
+			return a.equalsIgnoreCase(b);
+		}
+		return a.equals(b);
+	}
+
+	private static boolean estUuid(String s) {
+		return s != null && UUID_PATTERN.matcher(s).matches();
 	}
 
 	private static boolean comparerBooleen(Object actuel, Object attendu, String op) {

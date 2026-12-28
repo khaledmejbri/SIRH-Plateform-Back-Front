@@ -11,10 +11,17 @@ export const REFERENTIEL_PAR_VARIABLE: Readonly<Record<string, string>> = {
 };
 
 const MOTIF_CODE_LISTE = /^[A-Z0-9_-]{1,40}$/;
+const MOTIF_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Même règle que le serveur (D-W3-05 / régimes svc-presence) : majuscules, chiffres, underscore ou tiret, 1 à 40 caractères. */
+/** Vrai si la valeur correspond à un UUID standard (ex. identifiant de site de pointage). */
+export function estUuidListe(valeur: string): boolean {
+  return MOTIF_UUID.test(valeur.trim());
+}
+
+/** Même règle que le serveur (D-W3-05 / régimes svc-presence) : code technique (A-Z, 0-9, _, -, 1..40) ou UUID valide. */
 export function estCodeListeValide(code: string): boolean {
-  return MOTIF_CODE_LISTE.test(code.trim());
+  const propre = code.trim();
+  return MOTIF_CODE_LISTE.test(propre) || MOTIF_UUID.test(propre);
 }
 
 /** Retourne le code de référentiel associé à une variable de type LISTE, ou null si saisie libre. */

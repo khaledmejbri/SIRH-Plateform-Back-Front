@@ -1,30 +1,28 @@
 package com.hr.workflow.definition;
 
+import com.hr.workflow.catalogue.CatalogueReglesMetier;
+import com.hr.workflow.catalogue.CatalogueTypesObjet.ActionRegleMetierCatalogue;
+import com.hr.workflow.catalogue.CatalogueTypesObjet.TypeActionRegle;
 import com.hr.workflow.catalogue.CatalogueTypesObjet.TypeVariable;
 import com.hr.workflow.definition.ReglesMetierDefinition.RegleMetierItem;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Évaluateur pur (sans Spring) des règles métier dynamiques (décision D-P43).
+ * Évaluateur pur (sans Spring), 100 % data-driven, des règles métier dynamiques (décisions D-P43 / D-P44).
  */
 public class EvaluateurReglesMetier {
 
 	public static final String MODE_PREMIERE_CORRESPONDANCE = "PREMIERE_CORRESPONDANCE";
 	public static final String MODE_CUMULATIVE = "CUMULATIVE";
-
-	private static final Set<String> ACTIONS_BOOLEENNES = Set.of(
-			"comptabiliser_jour_ferie",
-			"exporter_jour_ferie_excel",
-			"generer_heures_sup",
-			"inclure_dans_export_excel"
-	);
-	private static final Set<String> ACTIONS_DECIMALES = Set.of("seuil_jour_travaille_heures");
 
 	private final EvaluateurCondition evaluateurCondition;
 
@@ -56,10 +54,20 @@ public class EvaluateurReglesMetier {
 	) {
 	}
 
+	/** Surcharge de rétro-compatibilité à 3 arguments (utilise le registre consolidé {@link CatalogueReglesMetier}). */
 	public ResultatEvaluationRegles evaluer(
 			ReglesMetierDefinition def,
 			Map<String, Object> variables,
 			Map<String, TypeVariable> typesVars) {
+		return evaluer(def, variables, typesVars, CatalogueReglesMetier.specsActionsCompat());
+	}
+
+	/** Évaluation data-driven à partir des spécifications d'actions du domaine. */
+	public ResultatEvaluationRegles evaluer(
+			ReglesMetierDefinition def,
+			Map<String, Object> variables,
+			Map<String, TypeVariable> typesVars,
+			Map<String, ActionRegleMetierCatalogue> specsActions) {
 		if (def == null) {
 			return new ResultatEvaluationRegles(
 					MODE_PREMIERE_CORRESPONDANCE,
@@ -75,8 +83,9 @@ public class EvaluateurReglesMetier {
 				? MODE_CUMULATIVE
 				: MODE_PREMIERE_CORRESPONDANCE;
 
+		Map<String, ActionRegleMetierCatalogue> specs = specsActions != null ? specsActions : Map.of();
 		Map<String, Object> actionsFinales = new LinkedHashMap<>();
-		appliquerActionsNonNulles(def.actionsParDefaut(), actionsFinales);
+		appliquerActionsNonNulles(def.actionsParDefaut(), actionsFinales, specs);
 
 		Map<String, Object> vars = variables != null ? variables : Map.of();
 		Map<String, TypeVariable> types = typesVars != null ? typesVars : Map.of();
@@ -108,7 +117,7 @@ public class EvaluateurReglesMetier {
 				}
 			}
 
-			Map<String, Object> actionsRegle = normaliserActions(regle.actions());
+			Map<String, Object> actionsRegle = normaliserActions(regle.actions(), specs);
 			if (appliquee) {
 				actionsFinales.putAll(actionsRegle);
 				codesAppliques.add(regle.code());
@@ -135,14 +144,19 @@ public class EvaluateurReglesMetier {
 		);
 	}
 
-	private static void appliquerActionsNonNulles(Map<String, Object> source, Map<String, Object> cible) {
+	private static void appliquerActionsNonNulles(
+			Map<String, Object> source,
+			Map<String, Object> cible,
+			Map<String, ActionRegleMetierCatalogue> specs) {
 		if (source == null || source.isEmpty()) {
 			return;
 		}
-		cible.putAll(normaliserActions(source));
+		cible.putAll(normaliserActions(source, specs));
 	}
 
-	private static Map<String, Object> normaliserActions(Map<String, Object> source) {
+	private static Map<String, Object> normaliserActions(
+			Map<String, Object> source,
+			Map<String, ActionRegleMetierCatalogue> specs) {
 		Map<String, Object> out = new LinkedHashMap<>();
 		if (source == null || source.isEmpty()) {
 			return out;
@@ -153,48 +167,128 @@ public class EvaluateurReglesMetier {
 			if (cle == null || val == null) {
 				continue;
 			}
-			out.put(cle, normaliserValeurAction(cle, val));
+			ActionRegleMetierCatalogue spec = specs.get(cle);
+			out.put(cle, spec != null ? normaliserSelonType(spec.type(), val) : val);
 		}
 		return out;
 	}
 
-	private static Object normaliserValeurAction(String cle, Object val) {
-		if (ACTIONS_BOOLEENNES.contains(cle)) {
-			if (val instanceof Boolean b) {
-				return b;
-			}
-			if (val instanceof String s) {
-				if ("true".equalsIgnoreCase(s.trim())) {
-					return Boolean.TRUE;
-				}
-				if ("false".equalsIgnoreCase(s.trim())) {
-					return Boolean.FALSE;
-				}
-			}
+	private static Object normaliserSelonType(TypeActionRegle type, Object val) {
+		if (type == null) {
 			return val;
 		}
-		if (ACTIONS_DECIMALES.contains(cle)) {
-			if (val instanceof BigDecimal bd) {
-				return bd;
-			}
-			if (val instanceof Number n) {
-				try {
-					return new BigDecimal(n.toString());
-				} catch (NumberFormatException ignored) {
-					return val;
-				}
-			}
-			if (val instanceof String s) {
-				try {
-					return new BigDecimal(s.trim().replace(',', '.'));
-				} catch (NumberFormatException ignored) {
-					return val;
-				}
-			}
-			return val;
+		return switch (type) {
+			case BOOLEEN -> normaliserBooleen(val);
+			case ENTIER -> normaliserEntier(val);
+			case DECIMAL -> normaliserDecimal(val);
+			case TEXTE -> val instanceof String s ? s : val.toString();
+			case LISTE -> val instanceof String s ? s.trim() : val;
+			case MULTI_LISTE -> normaliserMultiListe(val);
+		};
+	}
+
+	private static Object normaliserBooleen(Object val) {
+		if (val instanceof Boolean b) {
+			return b;
 		}
-		if ("valeur_cellule_jf_exclu".equals(cle) && val instanceof String s) {
-			return s.trim();
+		if (val instanceof String s) {
+			String t = s.trim();
+			if ("true".equalsIgnoreCase(t)) {
+				return Boolean.TRUE;
+			}
+			if ("false".equalsIgnoreCase(t)) {
+				return Boolean.FALSE;
+			}
+		}
+		return val;
+	}
+
+	private static Object normaliserEntier(Object val) {
+		if (val instanceof Integer i) {
+			return i;
+		}
+		if (val instanceof Long l && l >= Integer.MIN_VALUE && l <= Integer.MAX_VALUE) {
+			return l.intValue();
+		}
+		if (val instanceof BigInteger bi) {
+			try {
+				return bi.intValueExact();
+			} catch (ArithmeticException ignored) {
+				return val;
+			}
+		}
+		if (val instanceof BigDecimal bd) {
+			try {
+				return bd.intValueExact();
+			} catch (ArithmeticException ignored) {
+				return val;
+			}
+		}
+		if (val instanceof Number n) {
+			try {
+				return new BigDecimal(n.toString()).intValueExact();
+			} catch (NumberFormatException | ArithmeticException ignored) {
+				return val;
+			}
+		}
+		if (val instanceof String s) {
+			String t = s.trim();
+			if (t.isEmpty()) {
+				return val;
+			}
+			try {
+				return new BigDecimal(t.replace(',', '.')).intValueExact();
+			} catch (NumberFormatException | ArithmeticException ignored) {
+				return val;
+			}
+		}
+		return val;
+	}
+
+	private static Object normaliserDecimal(Object val) {
+		if (val instanceof BigDecimal bd) {
+			return bd;
+		}
+		if (val instanceof Double d) {
+			return Double.isFinite(d) ? BigDecimal.valueOf(d) : val;
+		}
+		if (val instanceof Float f) {
+			return Float.isFinite(f) ? new BigDecimal(Float.toString(f)) : val;
+		}
+		if (val instanceof Number n) {
+			try {
+				return new BigDecimal(n.toString());
+			} catch (NumberFormatException ignored) {
+				return val;
+			}
+		}
+		if (val instanceof String s) {
+			try {
+				return new BigDecimal(s.trim().replace(',', '.'));
+			} catch (NumberFormatException ignored) {
+				return val;
+			}
+		}
+		return val;
+	}
+
+	private static Object normaliserMultiListe(Object val) {
+		if (val instanceof Collection<?> col) {
+			Set<String> uniques = new LinkedHashSet<>();
+			for (Object item : col) {
+				if (item == null) {
+					continue;
+				}
+				String s = String.valueOf(item).trim();
+				if (!s.isEmpty()) {
+					uniques.add(s);
+				}
+			}
+			return List.copyOf(uniques);
+		}
+		if (val instanceof String s) {
+			String t = s.trim();
+			return t.isEmpty() ? List.of() : List.of(t);
 		}
 		return val;
 	}

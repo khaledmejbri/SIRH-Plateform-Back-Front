@@ -1,8 +1,13 @@
 package com.hr.workflow.service;
 
+import com.hr.workflow.catalogue.CatalogueReglesMetier;
+import com.hr.workflow.definition.Condition.ConditionEt;
+import com.hr.workflow.definition.Condition.ConditionFeuille;
 import com.hr.workflow.definition.DefinitionWorkflow;
 import com.hr.workflow.definition.DefinitionWorkflow.OptionsWorkflow;
 import com.hr.workflow.definition.NotificationsDynamiquesDefinition;
+import com.hr.workflow.definition.ReglesMetierDefinition;
+import com.hr.workflow.definition.ReglesMetierDefinition.RegleMetierItem;
 import com.hr.workflow.domain.ModeActivation;
 import com.hr.workflow.domain.StatutVersion;
 import com.hr.workflow.dto.WorkflowMoteurDtos.RegleActivePointageResponse;
@@ -19,6 +24,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -114,6 +120,57 @@ class PointageRegleInterneServiceTest {
 		assertThat(res.porteeSites()).isEqualTo("SITES_SELECTIONNES");
 		assertThat(res.siteIds()).containsExactly(site1, site2);
 		assertThat(res.typesPointage()).containsExactly("ENTREE", "SORTIE");
+		assertThat(res.canal()).isEqualTo("BOTH");
+	}
+
+	@Test
+	void modeMoteur_avecReglesMetierDP44_projetteRegleActiveCoherente() {
+		WfActivation act = new WfActivation();
+		act.setObjetType("POINTAGE");
+		act.setMode(ModeActivation.MOTEUR);
+		when(activationRepository.findByObjetType("POINTAGE")).thenReturn(Optional.of(act));
+
+		UUID modeleId = UUID.randomUUID();
+		WfModele modele = new WfModele();
+		modele.setId(modeleId);
+		modele.setCode("WF_POINTAGE_BRMS");
+		when(modeleRepository.findActifParObjetTypeEtSousType("POINTAGE", null)).thenReturn(Optional.of(modele));
+
+		UUID versionId = UUID.randomUUID();
+		WfModeleVersion version = new WfModeleVersion();
+		version.setId(versionId);
+		version.setNumero(5);
+		when(versionRepository.findByModeleIdAndStatut(modeleId, StatutVersion.PUBLIEE)).thenReturn(Optional.of(version));
+
+		UUID site1 = UUID.randomUUID();
+		ReglesMetierDefinition rm = new ReglesMetierDefinition(
+				"PREMIERE_CORRESPONDANCE",
+				List.of(new RegleMetierItem(
+						"NOTIF_SITE", "Notification site 1", null, true,
+						new ConditionEt(List.of(
+								new ConditionFeuille("site_id", "dans", List.of(site1.toString())),
+								new ConditionFeuille("type_pointage", "egal", "ENTREE")
+						)),
+						Map.of(
+								"notifier_ro", true,
+								"notifier_types_pointage", List.of("ENTREE"),
+								"canal_notification", "BOTH"
+						)
+				)),
+				CatalogueReglesMetier.actionsParDefautMap("POINTAGE")
+		);
+		DefinitionWorkflow def = new DefinitionWorkflow(1, "POINTAGE", new OptionsWorkflow(false), List.of(), null, rm);
+		when(modeleVersionService.chargerDefinition(versionId)).thenReturn(def);
+
+		RegleActivePointageResponse res = service.lireRegleActive();
+		assertThat(res.actifEffectif()).isTrue();
+		assertThat(res.mode()).isEqualTo(ModeActivation.MOTEUR);
+		assertThat(res.modeleCode()).isEqualTo("WF_POINTAGE_BRMS");
+		assertThat(res.versionNumero()).isEqualTo(5);
+		assertThat(res.notifierRo()).isTrue();
+		assertThat(res.porteeSites()).isEqualTo("SITES_SELECTIONNES");
+		assertThat(res.siteIds()).containsExactly(site1);
+		assertThat(res.typesPointage()).containsExactly("ENTREE");
 		assertThat(res.canal()).isEqualTo("BOTH");
 	}
 }

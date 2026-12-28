@@ -539,14 +539,36 @@ public class TempsTravailExcelService {
 						.distinct()
 						.count();
 
-				// 1. JOUR TRAVAILLE : =COUNTIF(G<r>:AK<r>, ">6") si seuil homogène, sinon valeur calculée
+				// 1. JOUR TRAVAILLE : =COUNTIF(G<r>:AK<r>, ">S")[+COUNTIF(...,"JF")][+COUNTIF(...,"C")]
 				Cell cJourTrav = row.createCell(colJourTrav);
-				if (nbSeuilsDistincts <= 1) {
+				boolean inclureJfHomogene = res.jours().stream()
+						.map(JourCalcule::inclureJfDansJoursTravaillesEffectif).distinct().count() <= 1;
+				boolean inclureCongeHomogene = res.jours().stream()
+						.map(JourCalcule::inclureCongeDansJoursTravaillesEffectif).distinct().count() <= 1;
+				boolean inclureJf = !res.jours().isEmpty()
+						&& res.jours().get(0).inclureJfDansJoursTravaillesEffectif();
+				boolean inclureConge = !res.jours().isEmpty()
+						&& res.jours().get(0).inclureCongeDansJoursTravaillesEffectif();
+				boolean congeNonOuvre = inclureConge && res.jours().stream().anyMatch(j ->
+						j.statut() == StatutJourPresence.CONGE
+								&& !j.regime().joursOuvresSet().contains(j.date().getDayOfWeek()));
+				if (nbSeuilsDistincts <= 1 && inclureJfHomogene && inclureCongeHomogene && !congeNonOuvre) {
 					BigDecimal seuilPrincipal = res.jours().isEmpty()
 							? new BigDecimal("6.00")
 							: seuilEffectif(res.jours().get(0));
 					String seuilStr = seuilPrincipal.stripTrailingZeros().toPlainString();
-					cJourTrav.setCellFormula("COUNTIF(" + plageJours + ", \">" + seuilStr + "\")");
+					StringBuilder formule = new StringBuilder();
+					formule.append("COUNTIF(").append(plageJours).append(", \">").append(seuilStr).append("\")");
+					if (inclureJf) {
+						formule.append("+COUNTIF(").append(plageJours).append(", \"JF\")");
+						if (res.jfOuvresCreditesNonAffiches() > 0) {
+							formule.append("+").append(res.jfOuvresCreditesNonAffiches());
+						}
+					}
+					if (inclureConge) {
+						formule.append("+COUNTIF(").append(plageJours).append(", \"C\")");
+					}
+					cJourTrav.setCellFormula(formule.toString());
 				} else {
 					cJourTrav.setCellValue(res.joursTravailles());
 				}
@@ -595,9 +617,9 @@ public class TempsTravailExcelService {
 				}
 				cHs.setCellStyle(styles.celluleNombre);
 
-				// 6. JF
+				// 6. JF : formule dynamique =COUNTIF(G<r>:AK<r>, "JF")
 				Cell cJf = row.createCell(colJf);
-				cJf.setCellValue(res.joursFeries());
+				cJf.setCellFormula("COUNTIF(" + plageJours + ", \"JF\")");
 				cJf.setCellStyle(styles.celluleNombre);
 
 				// 7. Observation

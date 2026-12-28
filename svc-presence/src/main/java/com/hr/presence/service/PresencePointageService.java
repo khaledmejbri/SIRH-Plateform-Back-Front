@@ -127,6 +127,20 @@ public class PresencePointageService {
 		this.applicationEventPublisher = applicationEventPublisher;
 	}
 
+	/**
+	 * Vérification lecture seule d'un rejeu d'idempotence (utilisée par la garde {@code PAUSE_DESACTIVEE}
+	 * hors transaction afin de préserver la réponse idempotente {@code 200}).
+	 */
+	@Transactional(readOnly = true)
+	public boolean existeRejeuIdempotent(String collaborateurId, String idempotencyKey) {
+		if (collaborateurId == null || idempotencyKey == null || idempotencyKey.isBlank()) {
+			return false;
+		}
+		return pointageRepository
+				.findByCollaborateurIdAndIdempotencyKey(collaborateurId, idempotencyKey.trim())
+				.isPresent();
+	}
+
 	@Transactional
 	public PointageResponse pointer(String collaborateurDemande, CreatePointageRequest request) {
 		Instant serverTs = clock.instant();
@@ -358,6 +372,10 @@ public class PresencePointageService {
 		}
 		PresencePointage saved = pointageRepository.save(pointage);
 		if (saved.getStatut() == PointageStatut.VALIDE && applicationEventPublisher != null) {
+			Integer retardMin = null;
+			if (saved.getType() == PointageType.ENTREE && saved.getHoraireDebutTs() != null) {
+				retardMin = RetardCalcul.calculer(List.of(saved), parametres.delaiGraceRetard());
+			}
 			applicationEventPublisher.publishEvent(new PointageValideCreeEvent(
 					saved.getId(),
 					saved.getCollaborateurId(),
@@ -365,7 +383,9 @@ public class PresencePointageService {
 					saved.getServerTs(),
 					site.getId(),
 					site.getLibelle(),
-					extraireSocieteCourante()
+					extraireSocieteCourante(),
+					saved.getHoraireDebutTs(),
+					retardMin
 			));
 		}
 		log.info("Pointage {} collab={} siteId={} distance={}", saved.getStatut(), collaborateurId, site.getId(), distance);

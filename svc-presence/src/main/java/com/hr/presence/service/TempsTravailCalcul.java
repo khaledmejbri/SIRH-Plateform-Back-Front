@@ -8,6 +8,8 @@ import com.hr.presence.entity.PresencePointage;
 import com.hr.presence.service.CalculHeuresSupService.Appariement;
 import com.hr.presence.service.CalculHeuresSupService.Paire;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -19,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /**
@@ -77,6 +80,21 @@ public final class TempsTravailCalcul {
 	public static List<JourTravail> regrouper(Collection<PresencePointage> pointages,
 											  Function<String, String> collaborateur, int dureeMaxHeures,
 											  Duration delaiGrace) {
+		return regrouper(pointages, collaborateur, dureeMaxHeures, delaiGrace,
+				(collab, siteId) -> PolitiquePointage.STANDARD, collab -> null);
+	}
+
+	/**
+	 * Regroupement enrichi avec politique dynamique {@code POINTAGE} (D-P44 : 3 modes de journée,
+	 * pauses/pause auto anti double-déduction, délai de grâce retard dynamique).
+	 */
+	public static List<JourTravail> regrouper(
+			Collection<PresencePointage> pointages,
+			Function<String, String> collaborateur,
+			int dureeMaxHeures,
+			Duration delaiGraceDefaut,
+			BiFunction<String, UUID, PolitiquePointage> politiqueResolver,
+			Function<String, BigDecimal> heuresRefParCollab) {
 		Map<Cle, List<PresencePointage>> parCollaborateurSite = new LinkedHashMap<>();
 		for (PresencePointage p : pointages) {
 			parCollaborateurSite.computeIfAbsent(new Cle(collaborateur.apply(p.getCollaborateurId()), p.getSiteId()),
@@ -92,7 +110,16 @@ public final class TempsTravailCalcul {
 			}
 		});
 		List<JourTravail> out = new ArrayList<>();
-		parJour.forEach((cle, liste) -> out.add(construire(cle, liste, delaiGrace)));
+		parJour.forEach((cle, liste) -> {
+			PolitiquePointage pol = politiqueResolver != null
+					? politiqueResolver.apply(cle.collaborateur(), cle.siteId())
+					: PolitiquePointage.STANDARD;
+			if (pol == null) {
+				pol = PolitiquePointage.STANDARD;
+			}
+			BigDecimal hRef = heuresRefParCollab != null ? heuresRefParCollab.apply(cle.collaborateur()) : null;
+			out.add(construire(cle, liste, delaiGraceDefaut, pol, hRef));
+		});
 		return out;
 	}
 
@@ -131,13 +158,21 @@ public final class TempsTravailCalcul {
 		return journees;
 	}
 
-	private static JourTravail construire(CleJour cle, List<PresencePointage> pointages, Duration delaiGrace) {
-		Appariement appariement = CalculHeuresSupService.apparier(pointages);
+	private static JourTravail construire(
+			CleJour cle,
+			List<PresencePointage> pointages,
+			Duration delaiGraceDefaut,
+			PolitiquePointage politique,
+			BigDecimal heuresRefCollab) {
 		Instant derniereSortie = null;
 		Instant premiereEntree = null;
+		Instant horaireDebut = null;
 		Instant horaireFin = null;
 		boolean manuel = false;
 		for (PresencePointage p : pointages) {
+			if (horaireDebut == null && p.getHoraireDebutTs() != null) {
+				horaireDebut = p.getHoraireDebutTs();
+			}
 			if (horaireFin == null && p.getHoraireFinTs() != null) {
 				horaireFin = p.getHoraireFinTs();
 			}
@@ -149,31 +184,156 @@ public final class TempsTravailCalcul {
 			}
 			manuel |= estManuel(p);
 		}
-		long secondesBrutes = 0;
-		for (Paire paire : appariement.paires()) {
-			secondesBrutes += Duration.between(paire.entree().getServerTs(), paire.sortie().getServerTs()).getSeconds();
+
+		List<Paire> paires;
+		List<Paire> pauses;
+		List<PresencePointage> orphelins;
+		long secondesBrutes;
+		long secondesPause;
+		long secondesPauseDeduites;
+
+		String mode = politique.modeCalculJournee();
+		if (PolitiquePointage.MODE_POINTAGE_UNIQUE.equals(mode)) {
+			// Q2 / D-P44 : COMPLET dès qu'au moins une ENTREE existe
+			if (premiereEntree != null) {
+				paires = List.of();
+				orphelins = List.of();
+				pauses = politique.pausesActivees() ? apparierPausesSeules(pointages) : List.of();
+				if (politique.dureeJourneeForfaitaireHeures() != null) {
+					secondesBrutes = politique.dureeJourneeForfaitaireHeures()
+							.multiply(BigDecimal.valueOf(3600))
+							.setScale(0, RoundingMode.HALF_UP)
+							.longValue();
+				} else if (horaireDebut != null && horaireFin != null && horaireFin.isAfter(horaireDebut)) {
+					secondesBrutes = Duration.between(horaireDebut, horaireFin).getSeconds();
+				} else {
+					BigDecimal hRef = (heuresRefCollab != null && heuresRefCollab.signum() > 0)
+							? heuresRefCollab
+							: BigDecimal.valueOf(8);
+					secondesBrutes = hRef.multiply(BigDecimal.valueOf(3600))
+							.setScale(0, RoundingMode.HALF_UP)
+							.longValue();
+				}
+				secondesPause = calculerDureePauses(pauses);
+				secondesPauseDeduites = Math.min(secondesPause, secondesBrutes);
+			} else {
+				paires = List.of();
+				pauses = List.of();
+				orphelins = new ArrayList<>(pointages);
+				orphelins.sort(Comparator.comparing(PresencePointage::getServerTs));
+				secondesBrutes = 0L;
+				secondesPause = 0L;
+				secondesPauseDeduites = 0L;
+			}
+		} else if (PolitiquePointage.MODE_PREMIERE_DERNIERE.equals(mode)) {
+			PresencePointage firstEntree = null;
+			PresencePointage lastSortieApres = null;
+			PresencePointage lastSortie = null;
+			for (PresencePointage p : pointages) {
+				if (p.getType() == PointageType.ENTREE && firstEntree == null) {
+					firstEntree = p;
+				} else if (p.getType() == PointageType.SORTIE) {
+					lastSortie = p;
+					if (firstEntree != null && !p.getServerTs().isBefore(firstEntree.getServerTs())) {
+						lastSortieApres = p;
+					}
+				}
+			}
+			if (firstEntree != null && lastSortieApres != null) {
+				paires = List.of(new Paire(firstEntree, lastSortieApres));
+				orphelins = List.of();
+			} else if (firstEntree != null) {
+				paires = List.of();
+				orphelins = List.of(firstEntree);
+			} else if (lastSortie != null) {
+				paires = List.of();
+				orphelins = List.of(lastSortie);
+			} else {
+				paires = List.of();
+				orphelins = List.of();
+			}
+			pauses = politique.pausesActivees() ? apparierPausesSeules(pointages) : List.of();
+			secondesBrutes = calculerDureePaires(paires);
+			secondesPause = calculerDureePauses(pauses);
+			secondesPauseDeduites = calculerOverlapPauses(paires, pauses);
+		} else {
+			// Mode par défaut : PAIRES_STRICTES
+			Appariement appariement = CalculHeuresSupService.apparier(pointages);
+			paires = appariement.paires();
+			pauses = appariement.pauses();
+			orphelins = new ArrayList<>(appariement.orphelins());
+			orphelins.sort(Comparator.comparing(PresencePointage::getServerTs));
+			secondesBrutes = calculerDureePaires(paires);
+			secondesPause = calculerDureePauses(pauses);
+			secondesPauseDeduites = calculerOverlapPauses(paires, pauses);
 		}
-		long secondesPause = 0;
-		long secondesPauseDeduites = 0;
-		for (Paire pause : appariement.pauses()) {
-			long dureePause = Duration.between(pause.entree().getServerTs(), pause.sortie().getServerTs()).getSeconds();
-			secondesPause += dureePause;
-			for (Paire travail : appariement.paires()) {
+
+		// D-P44 : pauses & pause auto sans double déduction
+		long secondesPausePointees = politique.pausesActivees() ? secondesPauseDeduites : 0L;
+		long seuilPauseAutoSec = politique.seuilPauseAutoHeures()
+				.multiply(BigDecimal.valueOf(3600))
+				.setScale(0, RoundingMode.HALF_UP)
+				.longValue();
+		long secondesPauseAuto = (politique.pauseAutoDeduiteMinutes() > 0 && secondesBrutes >= seuilPauseAutoSec)
+				? politique.pauseAutoDeduiteMinutes() * 60L
+				: 0L;
+		long pauseEffective = Math.max(secondesPausePointees, secondesPauseAuto);
+		long secondes = Math.max(0L, secondesBrutes - pauseEffective);
+
+		Duration delaiGrace = politique.delaiGraceRetardMinutes() != null
+				? Duration.ofMinutes(politique.delaiGraceRetardMinutes())
+				: (delaiGraceDefaut != null ? delaiGraceDefaut : Duration.ZERO);
+
+		return new JourTravail(cle.collaborateur(), cle.siteId(), cle.jour(), paires, orphelins,
+				secondes, premiereEntree, derniereSortie, horaireFin, manuel,
+				RetardCalcul.calculer(pointages, delaiGrace),
+				pauses, secondesPause);
+	}
+
+	private static long calculerDureePaires(List<Paire> paires) {
+		long total = 0L;
+		for (Paire paire : paires) {
+			total += Duration.between(paire.entree().getServerTs(), paire.sortie().getServerTs()).getSeconds();
+		}
+		return total;
+	}
+
+	private static long calculerDureePauses(List<Paire> pauses) {
+		long total = 0L;
+		for (Paire pause : pauses) {
+			total += Duration.between(pause.entree().getServerTs(), pause.sortie().getServerTs()).getSeconds();
+		}
+		return total;
+	}
+
+	private static long calculerOverlapPauses(List<Paire> paires, List<Paire> pauses) {
+		long deduites = 0L;
+		for (Paire pause : pauses) {
+			for (Paire travail : paires) {
 				Instant debut = pause.entree().getServerTs().isAfter(travail.entree().getServerTs())
 						? pause.entree().getServerTs() : travail.entree().getServerTs();
 				Instant fin = pause.sortie().getServerTs().isBefore(travail.sortie().getServerTs())
 						? pause.sortie().getServerTs() : travail.sortie().getServerTs();
 				if (fin.isAfter(debut)) {
-					secondesPauseDeduites += Duration.between(debut, fin).getSeconds();
+					deduites += Duration.between(debut, fin).getSeconds();
 				}
 			}
 		}
-		long secondes = Math.max(0L, secondesBrutes - secondesPauseDeduites);
-		List<PresencePointage> orphelins = new ArrayList<>(appariement.orphelins());
-		orphelins.sort(Comparator.comparing(PresencePointage::getServerTs));
-		return new JourTravail(cle.collaborateur(), cle.siteId(), cle.jour(), appariement.paires(), orphelins,
-				secondes, premiereEntree, derniereSortie, horaireFin, manuel, RetardCalcul.calculer(pointages, delaiGrace),
-				appariement.pauses(), secondesPause);
+		return deduites;
+	}
+
+	private static List<Paire> apparierPausesSeules(List<PresencePointage> pointagesTries) {
+		List<Paire> pauses = new ArrayList<>();
+		PresencePointage pauseEnCours = null;
+		for (PresencePointage p : pointagesTries) {
+			if (p.getType() == PointageType.DEBUT_PAUSE) {
+				pauseEnCours = p;
+			} else if (p.getType() == PointageType.FIN_PAUSE && pauseEnCours != null) {
+				pauses.add(new Paire(pauseEnCours, p));
+				pauseEnCours = null;
+			}
+		}
+		return pauses;
 	}
 
 	/**

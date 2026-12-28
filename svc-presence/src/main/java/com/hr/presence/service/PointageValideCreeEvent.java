@@ -16,6 +16,19 @@ public record PointageValideCreeEvent(
 		Instant serverTs,
 		UUID siteId,
 		String siteLibelle,
-		UUID societeId
+		UUID societeId,
+		Instant horaireDebutTs,
+		Integer retardMinutes
 ) {
+	/** Constructeur rétro-compatible à 7 arguments. */
+	public PointageValideCreeEvent(
+			UUID pointageId,
+			String collaborateurId,
+			PointageType type,
+			Instant serverTs,
+			UUID siteId,
+			String siteLibelle,
+			UUID societeId) {
+		this(pointageId, collaborateurId, type, serverTs, siteId, siteLibelle, societeId, null, null);
+	}
 }

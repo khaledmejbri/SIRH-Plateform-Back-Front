@@ -7,15 +7,20 @@ import com.hr.presence.client.ReferentielClient;
 import com.hr.presence.client.ReferentielClient.CollaborateurResolu;
 import com.hr.presence.config.ClockConfig;
 import com.hr.presence.domain.PointageType;
+import com.hr.presence.entity.PresenceSite;
 import com.hr.presence.kafka.ObjetNotification;
 import com.hr.presence.kafka.PresenceEventPublisher;
+import com.hr.presence.repository.PresenceSiteRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -26,7 +31,7 @@ import java.util.function.Supplier;
 
 /**
  * Évalue de façon asynchrone (post-commit sur Virtual Threads Java 21) la règle workflow {@code POINTAGE}
- * et envoie le cas échéant une notification temps réel + persistée au responsable D-H03 du collaborateur (R-07 à R-09).
+ * et envoie le cas échéant une notification temps réel + persistée au responsable D-H03 et/ou au rôle RH (R-07 à R-09 / D-P44).
  */
 @Service
 public class NotificationPointageRoService {
@@ -43,6 +48,8 @@ public class NotificationPointageRoService {
 	private final PresenceEventPublisher eventPublisher;
 	private final ExecutorService virtualExecutor;
 	private final Semaphore concurrence = new Semaphore(CONCURRENCE_MAX);
+	private ReglesPointageService reglesPointageService;
+	private PresenceSiteRepository siteRepository;
 
 	public NotificationPointageRoService(
 			PresenceWorkflowMoteurClient workflowClient,
@@ -53,6 +60,16 @@ public class NotificationPointageRoService {
 		this.referentielClient = referentielClient;
 		this.eventPublisher = eventPublisher;
 		this.virtualExecutor = virtualExecutor;
+	}
+
+	@Autowired(required = false)
+	public void setReglesPointageService(ReglesPointageService reglesPointageService) {
+		this.reglesPointageService = reglesPointageService;
+	}
+
+	@Autowired(required = false)
+	public void setSiteRepository(PresenceSiteRepository siteRepository) {
+		this.siteRepository = siteRepository;
 	}
 
 	public void traiterAvecSociete(PointageValideCreeEvent event) {
@@ -80,58 +97,11 @@ public class NotificationPointageRoService {
 			concurrence.acquire();
 			acquis = true;
 
-			CompletableFuture<Optional<RegleActivePointage>> regleFuture = CompletableFuture
-					.supplyAsync(avecSociete(event.societeId(), workflowClient::regleActivePointage), virtualExecutor)
-					.orTimeout(2500, TimeUnit.MILLISECONDS);
-
-			CompletableFuture<Optional<CollaborateurResolu>> collabFuture = CompletableFuture
-					.supplyAsync(avecSociete(event.societeId(), () -> referentielClient.resoudreCollaborateurCourt(ficheUuid)), virtualExecutor)
-					.orTimeout(2500, TimeUnit.MILLISECONDS);
-
-			Optional<RegleActivePointage> regleOpt = regleFuture.join();
-			if (regleOpt.isEmpty() || !regleApplicable(regleOpt.get(), event)) {
-				collabFuture.cancel(true);
-				return;
+			if (reglesPointageService != null) {
+				traiterViaMoteurUnifie(event, ficheUuid);
+			} else {
+				traiterViaRegleActiveLegacy(event, ficheUuid);
 			}
-			RegleActivePointage regle = regleOpt.get();
-
-			Optional<CollaborateurResolu> collabOpt = collabFuture.join();
-			if (collabOpt.isEmpty()) {
-				return;
-			}
-			CollaborateurResolu collab = collabOpt.get();
-
-			UUID destinataire = collab.valideurCompteId() != null ? collab.valideurCompteId() : collab.valideurId();
-			if (destinataire == null || estAutoNotification(destinataire, ficheUuid, collab)) {
-				return;
-			}
-
-			UUID notificationId = UUID.nameUUIDFromBytes(
-					(event.pointageId() + ":" + destinataire + ":" + EVENEMENT)
-							.getBytes(StandardCharsets.UTF_8));
-
-			String nomCollab = collab.nom() != null && !collab.nom().isBlank()
-					? collab.nom().trim()
-					: "Collaborateur";
-			String sujet = "Pointage — " + nomCollab;
-			String action = event.type() == PointageType.SORTIE ? "sa sortie" : "son entrée";
-			String heure = event.serverTs() != null
-					? HEURE_TUNIS.format(event.serverTs().atZone(ClockConfig.ZONE_TUNIS))
-					: "--:--";
-			String libelleSite = event.siteLibelle() != null && !event.siteLibelle().isBlank()
-					? event.siteLibelle()
-					: "Site";
-			String corps = nomCollab + " a pointé " + action + " à " + heure + " sur le site « " + libelleSite + " ».";
-
-			String canal = "BOTH".equalsIgnoreCase(regle.canal()) ? "BOTH" : "WEBSOCKET";
-			ObjetNotification objet = new ObjetNotification(
-					ObjetNotification.COLLABORATEUR,
-					EVENEMENT,
-					ficheUuid,
-					collab.matricule(),
-					notificationId);
-
-			eventPublisher.notifierAvecCanal(canal, destinataire.toString(), sujet, corps, objet);
 		} catch (InterruptedException ex) {
 			Thread.currentThread().interrupt();
 			log.warn("Notification pointage RO interrompue pointageId={} collab={}",
@@ -144,6 +114,142 @@ public class NotificationPointageRoService {
 				concurrence.release();
 			}
 		}
+	}
+
+	private void traiterViaMoteurUnifie(PointageValideCreeEvent event, UUID ficheUuid) {
+		PresenceSite site = null;
+		if (event.siteId() != null && siteRepository != null) {
+			site = siteRepository.findById(event.siteId()).orElse(null);
+		}
+		final PresenceSite siteResolu = site;
+
+		CompletableFuture<PolitiquePointage> polFuture = CompletableFuture
+				.supplyAsync(avecSociete(event.societeId(), () ->
+						reglesPointageService.resoudrePourPointage(
+								ficheUuid, siteResolu, event.type(), event.retardMinutes())), virtualExecutor)
+				.orTimeout(2500, TimeUnit.MILLISECONDS);
+
+		CompletableFuture<Optional<CollaborateurResolu>> collabFuture = CompletableFuture
+				.supplyAsync(avecSociete(event.societeId(),
+						() -> referentielClient.resoudreCollaborateurCourt(ficheUuid)), virtualExecutor)
+				.orTimeout(2500, TimeUnit.MILLISECONDS);
+
+		PolitiquePointage pol = polFuture.join();
+		if (pol == null || (!pol.notifierRo() && !pol.notifierRh())) {
+			collabFuture.cancel(true);
+			return;
+		}
+		if (event.type() == null || pol.notifierTypesPointage() == null
+				|| !pol.notifierTypesPointage().contains(event.type().name())) {
+			collabFuture.cancel(true);
+			return;
+		}
+		if (pol.notifierUniquementSiRetard()) {
+			Integer retardEffectif = calculerRetardEffectif(event, pol);
+			if (event.type() != PointageType.ENTREE || retardEffectif == null || retardEffectif <= 0) {
+				collabFuture.cancel(true);
+				return;
+			}
+		}
+
+		Optional<CollaborateurResolu> collabOpt = collabFuture.join();
+		if (collabOpt.isEmpty()) {
+			return;
+		}
+		CollaborateurResolu collab = collabOpt.get();
+		String canal = "BOTH".equalsIgnoreCase(pol.canalNotification()) ? "BOTH" : "WEBSOCKET";
+
+		if (pol.notifierRo()) {
+			UUID destinataire = collab.valideurCompteId() != null ? collab.valideurCompteId() : collab.valideurId();
+			if (destinataire != null && !estAutoNotification(destinataire, ficheUuid, collab)) {
+				emettreNotification(canal, destinataire.toString(), event, ficheUuid, collab);
+			}
+		}
+		if (pol.notifierRh()) {
+			emettreNotification(canal, PresenceEventPublisher.DESTINATAIRE_RH, event, ficheUuid, collab);
+		}
+	}
+
+	private void traiterViaRegleActiveLegacy(PointageValideCreeEvent event, UUID ficheUuid) {
+		CompletableFuture<Optional<RegleActivePointage>> regleFuture = CompletableFuture
+				.supplyAsync(avecSociete(event.societeId(), workflowClient::regleActivePointage), virtualExecutor)
+				.orTimeout(2500, TimeUnit.MILLISECONDS);
+
+		CompletableFuture<Optional<CollaborateurResolu>> collabFuture = CompletableFuture
+				.supplyAsync(avecSociete(event.societeId(), () -> referentielClient.resoudreCollaborateurCourt(ficheUuid)), virtualExecutor)
+				.orTimeout(2500, TimeUnit.MILLISECONDS);
+
+		Optional<RegleActivePointage> regleOpt = regleFuture.join();
+		if (regleOpt.isEmpty() || !regleApplicable(regleOpt.get(), event)) {
+			collabFuture.cancel(true);
+			return;
+		}
+		RegleActivePointage regle = regleOpt.get();
+
+		Optional<CollaborateurResolu> collabOpt = collabFuture.join();
+		if (collabOpt.isEmpty()) {
+			return;
+		}
+		CollaborateurResolu collab = collabOpt.get();
+
+		UUID destinataire = collab.valideurCompteId() != null ? collab.valideurCompteId() : collab.valideurId();
+		if (destinataire == null || estAutoNotification(destinataire, ficheUuid, collab)) {
+			return;
+		}
+
+		String canal = "BOTH".equalsIgnoreCase(regle.canal()) ? "BOTH" : "WEBSOCKET";
+		emettreNotification(canal, destinataire.toString(), event, ficheUuid, collab);
+	}
+
+	private void emettreNotification(
+			String canal, String destinataire, PointageValideCreeEvent event, UUID ficheUuid, CollaborateurResolu collab) {
+		UUID notificationId = UUID.nameUUIDFromBytes(
+				(event.pointageId() + ":" + destinataire + ":" + EVENEMENT)
+						.getBytes(StandardCharsets.UTF_8));
+
+		String nomCollab = collab.nom() != null && !collab.nom().isBlank()
+				? collab.nom().trim()
+				: "Collaborateur";
+		String sujet = "Pointage — " + nomCollab;
+		String action = libelleAction(event.type());
+		String heure = event.serverTs() != null
+				? HEURE_TUNIS.format(event.serverTs().atZone(ClockConfig.ZONE_TUNIS))
+				: "--:--";
+		String libelleSite = event.siteLibelle() != null && !event.siteLibelle().isBlank()
+				? event.siteLibelle()
+				: "Site";
+		String corps = nomCollab + " a pointé " + action + " à " + heure + " sur le site « " + libelleSite + " ».";
+
+		ObjetNotification objet = new ObjetNotification(
+				ObjetNotification.COLLABORATEUR,
+				EVENEMENT,
+				ficheUuid,
+				collab.matricule(),
+				notificationId);
+
+		eventPublisher.notifierAvecCanal(canal, destinataire, sujet, corps, objet);
+	}
+
+	private static String libelleAction(PointageType type) {
+		if (type == null) {
+			return "son entrée";
+		}
+		return switch (type) {
+			case SORTIE -> "sa sortie";
+			case DEBUT_PAUSE -> "son début de pause";
+			case FIN_PAUSE -> "sa fin de pause";
+			case ENTREE -> "son entrée";
+		};
+	}
+
+	private static Integer calculerRetardEffectif(PointageValideCreeEvent event, PolitiquePointage pol) {
+		if (pol.delaiGraceRetardMinutes() != null && event.horaireDebutTs() != null && event.serverTs() != null) {
+			Duration ecart = Duration.between(
+					event.horaireDebutTs().plus(Duration.ofMinutes(pol.delaiGraceRetardMinutes())),
+					event.serverTs());
+			return ecart.isNegative() ? 0 : (int) (ecart.getSeconds() / 60);
+		}
+		return event.retardMinutes();
 	}
 
 	private static boolean regleApplicable(RegleActivePointage regle, PointageValideCreeEvent event) {

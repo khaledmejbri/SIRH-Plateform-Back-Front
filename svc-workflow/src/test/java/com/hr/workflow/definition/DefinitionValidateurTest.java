@@ -1,6 +1,9 @@
 package com.hr.workflow.definition;
 
+import com.hr.workflow.catalogue.CatalogueReglesMetier;
 import com.hr.workflow.catalogue.CatalogueTypesObjet;
+import com.hr.workflow.catalogue.CatalogueTypesObjet.NatureTypeObjet;
+import com.hr.workflow.catalogue.CatalogueTypesObjet.PresetRegleMetierCatalogue;
 import com.hr.workflow.definition.Condition.ConditionEt;
 import com.hr.workflow.definition.Condition.ConditionFeuille;
 import com.hr.workflow.definition.Condition.ConditionNon;
@@ -411,5 +414,134 @@ class DefinitionValidateurTest {
 				null, new ReglesMetierDefinition("PREMIERE_CORRESPONDANCE", trop, Map.of()));
 		assertThat(validateur.valider(defTrop, "TEMPS_TRAVAIL"))
 				.extracting(ErreurDefinition::code).contains("DEFINITION_TROP_GRANDE");
+	}
+
+	@Test
+	void catalogueBrms_exposeDeuxDomainesComplets_etTousPresetsValides() {
+		assertThat(catalogue.findByObjetType("TEMPS_TRAVAIL")).isPresent()
+				.get()
+				.satisfies(t -> {
+					assertThat(t.nature()).isEqualTo(NatureTypeObjet.REGLES_METIER);
+					assertThat(t.inclureVariablesCommunes()).isFalse();
+					assertThat(t.variables()).hasSize(11);
+				});
+		assertThat(catalogue.findByObjetType("POINTAGE")).isPresent()
+				.get()
+				.satisfies(t -> {
+					assertThat(t.nature()).isEqualTo(NatureTypeObjet.REGLES_METIER);
+					assertThat(t.inclureVariablesCommunes()).isFalse();
+					assertThat(t.variables()).hasSize(12);
+				});
+
+		assertThat(catalogue.variablesPour("TEMPS_TRAVAIL")).doesNotContainKey("demandeur_est_manager");
+		assertThat(catalogue.variablesPour("POINTAGE")).doesNotContainKey("demandeur_est_manager");
+
+		// Vérifier que demandeur_est_manager est rejeté comme VARIABLE_INCONNUE sur POINTAGE
+		DefinitionWorkflow pointageVarCommune = new DefinitionWorkflow(
+				1, "POINTAGE", new OptionsWorkflow(false), List.of(), null,
+				new ReglesMetierDefinition(
+						"PREMIERE_CORRESPONDANCE",
+						List.of(new ReglesMetierDefinition.RegleMetierItem(
+								"TEST_VAR_COMMUNE", "Variable commune interdite", null, true,
+								new ConditionFeuille("demandeur_est_manager", "egal", true),
+								Map.of("notifier_ro", true)
+						)),
+						Map.of()
+				));
+		assertThat(validateur.valider(pointageVarCommune, "POINTAGE"))
+				.anyMatch(e -> "VARIABLE_INCONNUE".equals(e.code())
+						&& e.chemin().endsWith("condition.champ"));
+
+		assertThat(catalogue.actionsReglesMetierPour("TEMPS_TRAVAIL")).hasSize(11);
+		assertThat(catalogue.actionsReglesMetierPour("POINTAGE")).hasSize(11);
+		assertThat(catalogue.presetsReglesMetierPour("TEMPS_TRAVAIL")).hasSize(4);
+		assertThat(catalogue.presetsReglesMetierPour("POINTAGE")).hasSize(4);
+
+		for (String domaine : List.of("TEMPS_TRAVAIL", "POINTAGE")) {
+			DefinitionWorkflow defParDefaut = new DefinitionWorkflow(
+					1, domaine, new OptionsWorkflow(false), List.of(),
+					null, CatalogueReglesMetier.definitionParDefaut(domaine));
+			List<ErreurDefinition> errDef = validateur.valider(defParDefaut, domaine);
+			assertThat(validateur.estValide(errDef)).as("défaut %s : %s", domaine, errDef).isTrue();
+
+			for (PresetRegleMetierCatalogue preset : catalogue.presetsReglesMetierPour(domaine)) {
+				DefinitionWorkflow defPreset = new DefinitionWorkflow(
+						1, domaine, new OptionsWorkflow(false), List.of(),
+						null, preset.definition());
+				List<ErreurDefinition> errs = validateur.valider(defPreset, domaine);
+				assertThat(validateur.estValide(errs))
+						.as("preset %s.%s : %s", domaine, preset.code(), errs)
+						.isTrue();
+			}
+		}
+
+		Map<String, Object> payload = catalogue.construireReponseCatalogue();
+		assertThat(payload).containsKeys("actions_regles_metier", "presets_regles_metier");
+	}
+
+	@Test
+	void pointage_dualSchema_reglesMetierEtLegacy_exclusifsEtObligatoires() {
+		// Ni l'un ni l'autre -> REGLES_METIER_REQUISES
+		DefinitionWorkflow niUnNiAutre = new DefinitionWorkflow(
+				1, "POINTAGE", new OptionsWorkflow(false), List.of(), null, null);
+		assertThat(validateur.valider(niUnNiAutre, "POINTAGE"))
+				.anyMatch(e -> "REGLES_METIER_REQUISES".equals(e.code()));
+
+		// Les deux ensemble -> CHAMP_NON_APPLICABLE
+		DefinitionWorkflow lesDeux = new DefinitionWorkflow(
+				1, "POINTAGE", new OptionsWorkflow(false), List.of(),
+				NotificationsDynamiquesDefinition.parDefautPointage(),
+				CatalogueReglesMetier.definitionParDefaut("POINTAGE"));
+		assertThat(validateur.valider(lesDeux, "POINTAGE"))
+				.anyMatch(e -> "notifications_dynamiques".equals(e.chemin()) && "CHAMP_NON_APPLICABLE".equals(e.code()));
+
+		// Nouveau format regles_metier avec site_id UUID en minuscules, ENTIER, DECIMAL et MULTI_LISTE
+		String siteUuid = UUID.randomUUID().toString().toLowerCase();
+		DefinitionWorkflow nouveau = new DefinitionWorkflow(
+				1, "POINTAGE", new OptionsWorkflow(false), List.of(), null,
+				new ReglesMetierDefinition(
+						"PREMIERE_CORRESPONDANCE",
+						List.of(new ReglesMetierDefinition.RegleMetierItem(
+								"SITE_CHANTIER", "Chantier extérieur", null, true,
+								new ConditionFeuille("site_id", "egal", siteUuid),
+								Map.of(
+										"pauses_activees", false,
+										"pause_auto_deduite_minutes", 60,
+										"seuil_pause_auto_heures", "6.5",
+										"notifier_types_pointage", List.of("ENTREE", "DEBUT_PAUSE"),
+										"canal_notification", "BOTH"
+								)
+						)),
+						CatalogueReglesMetier.actionsParDefautMap("POINTAGE")
+				));
+		List<ErreurDefinition> errs = validateur.valider(nouveau, "POINTAGE");
+		assertThat(validateur.estValide(errs)).as("errs=%s", errs).isTrue();
+	}
+
+	@Test
+	void pointage_valideEntierMultiListeEtBornesGeneriques() {
+		DefinitionWorkflow invalide = new DefinitionWorkflow(
+				1, "POINTAGE", new OptionsWorkflow(false), List.of(), null,
+				new ReglesMetierDefinition(
+						"PREMIERE_CORRESPONDANCE",
+						List.of(new ReglesMetierDefinition.RegleMetierItem(
+								"BAD_ACTIONS", "Actions invalides", null, true,
+								new ConditionFeuille("site_id", "dans", List.of("pas-un-uuid!!")),
+								Map.of(
+										"pause_auto_deduite_minutes", 999,
+										"delai_grace_retard_minutes", 12.5,
+										"duree_journee_forfaitaire_heures", 0.1,
+										"notifier_types_pointage", List.of("ENTREE", "INVALIDE")
+								)
+						)),
+						Map.of("notifier_types_pointage", "ENTREE")
+				));
+		List<ErreurDefinition> errs = validateur.valider(invalide, "POINTAGE");
+		assertThat(errs).anyMatch(e -> e.chemin().endsWith("condition.valeur") && "VALEUR_INCOMPATIBLE".equals(e.code()));
+		assertThat(errs).anyMatch(e -> e.chemin().endsWith("pause_auto_deduite_minutes") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+		assertThat(errs).anyMatch(e -> e.chemin().endsWith("delai_grace_retard_minutes") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+		assertThat(errs).anyMatch(e -> e.chemin().endsWith("duree_journee_forfaitaire_heures") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+		assertThat(errs).anyMatch(e -> e.chemin().endsWith("regles[0].actions.notifier_types_pointage") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+		assertThat(errs).anyMatch(e -> e.chemin().endsWith("actions_par_defaut.notifier_types_pointage") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
 	}
 }

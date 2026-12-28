@@ -51,7 +51,6 @@ public class DefinitionValidateur {
 	private static final Set<String> TYPES_POINTAGE_AUTORISES = Set.of("ENTREE", "SORTIE");
 	private static final Set<String> CANAUX_POINTAGE = Set.of("WEBSOCKET", "BOTH");
 	private static final Set<String> MODES_EVALUATION_REGLES = Set.of("PREMIERE_CORRESPONDANCE", "CUMULATIVE");
-	private static final BigDecimal SEUIL_JOUR_MAX_HEURES = BigDecimal.valueOf(24);
 
 	private static final Map<TypeVariable, Set<String>> OPERATEURS_PAR_TYPE = Map.of(
 			TypeVariable.ENTIER, Set.of("egal", "different", "inf", "inf_egal", "sup", "sup_egal", "vide", "non_vide"),
@@ -106,17 +105,29 @@ public class DefinitionValidateur {
 				: Map.of();
 
 		if (estEvenementiel) {
-			validerNotificationsDynamiques(def.notificationsDynamiques(), erreurs);
-		} else if (def.notificationsDynamiques() != null) {
-			erreurs.add(ErreurDefinition.erreur("notifications_dynamiques", "CHAMP_NON_APPLICABLE",
-					"Les notifications dynamiques ne sont supportées que pour le type Pointage."));
-		}
-
-		if (estReglesMetier) {
-			validerReglesMetier(def.reglesMetier(), typeCatalogue, variables, erreurs);
-		} else if (def.reglesMetier() != null) {
-			erreurs.add(ErreurDefinition.erreur("regles_metier", "CHAMP_NON_APPLICABLE",
-					"Les règles métier ne sont supportées que pour le type Temps de travail & Export."));
+			// Dual-schema rétro-compatible POINTAGE (D-P27 / D-P44)
+			if (def.reglesMetier() != null && def.notificationsDynamiques() != null) {
+				erreurs.add(ErreurDefinition.erreur("notifications_dynamiques", "CHAMP_NON_APPLICABLE",
+						"Ne pas renseigner à la fois regles_metier et notifications_dynamiques pour le type Pointage."));
+			} else if (def.reglesMetier() != null) {
+				validerReglesMetier(def.reglesMetier(), typeCatalogue, variables, erreurs);
+			} else if (def.notificationsDynamiques() != null) {
+				validerNotificationsDynamiques(def.notificationsDynamiques(), erreurs);
+			} else {
+				erreurs.add(ErreurDefinition.erreur("regles_metier", "REGLES_METIER_REQUISES",
+						"La configuration des règles métier est obligatoire pour ce type d'objet."));
+			}
+		} else {
+			if (def.notificationsDynamiques() != null) {
+				erreurs.add(ErreurDefinition.erreur("notifications_dynamiques", "CHAMP_NON_APPLICABLE",
+						"Les notifications dynamiques ne sont supportées que pour le type Pointage."));
+			}
+			if (estReglesMetier) {
+				validerReglesMetier(def.reglesMetier(), typeCatalogue, variables, erreurs);
+			} else if (def.reglesMetier() != null) {
+				erreurs.add(ErreurDefinition.erreur("regles_metier", "CHAMP_NON_APPLICABLE",
+						"Les règles métier ne sont supportées que pour les types de règles métier."));
+			}
 		}
 
 		List<EtapeDefinition> etapes = def.etapes() != null ? def.etapes() : List.of();
@@ -393,6 +404,31 @@ public class DefinitionValidateur {
 								"La valeur de '" + cle + "' doit être un booléen."));
 					}
 				}
+				case ENTIER -> {
+					Integer entier = versEntierStrict(val);
+					if (entier == null) {
+						erreurs.add(ErreurDefinition.erreur(cheminAction, "ACTION_VALEUR_INVALIDE",
+								"La valeur de '" + cle + "' doit être un entier."));
+					} else {
+						BigDecimal bd = BigDecimal.valueOf(entier);
+						if ((spec.min() != null && bd.compareTo(spec.min()) < 0)
+								|| (spec.max() != null && bd.compareTo(spec.max()) > 0)) {
+							erreurs.add(ErreurDefinition.erreur(cheminAction, "ACTION_VALEUR_INVALIDE",
+									"La valeur de '" + cle + "' doit être un entier compris entre "
+											+ formaterBorne(spec.min()) + " et " + formaterBorne(spec.max()) + "."));
+						}
+					}
+				}
+				case DECIMAL -> {
+					BigDecimal bd = versBigDecimalStrict(val);
+					if (bd == null
+							|| (spec.min() != null && bd.compareTo(spec.min()) < 0)
+							|| (spec.max() != null && bd.compareTo(spec.max()) > 0)) {
+						erreurs.add(ErreurDefinition.erreur(cheminAction, "ACTION_VALEUR_INVALIDE",
+								"La valeur de '" + cle + "' doit être un nombre décimal entre "
+										+ formaterBorne(spec.min()) + " et " + formaterBorne(spec.max()) + "."));
+					}
+				}
 				case LISTE -> {
 					List<String> autorisees = spec.valeurs() != null ? spec.valeurs() : List.of();
 					if (!(val instanceof String s) || !autorisees.contains(s)) {
@@ -400,23 +436,68 @@ public class DefinitionValidateur {
 								"Valeur invalide pour '" + cle + "' (attendu : " + String.join(", ", autorisees) + ")."));
 					}
 				}
-				case DECIMAL -> {
-					BigDecimal bd = versBigDecimalStrict(val);
-					if (bd == null || bd.compareTo(BigDecimal.ZERO) < 0 || bd.compareTo(SEUIL_JOUR_MAX_HEURES) > 0) {
+				case MULTI_LISTE -> {
+					List<String> autorisees = spec.valeurs() != null ? spec.valeurs() : List.of();
+					if (!(val instanceof Collection<?> col)) {
 						erreurs.add(ErreurDefinition.erreur(cheminAction, "ACTION_VALEUR_INVALIDE",
-								"La valeur de '" + cle + "' doit être un nombre décimal entre 0 et 24."));
+								"La valeur de '" + cle + "' doit être une liste de valeurs."));
+					} else {
+						for (Object item : col) {
+							if (!(item instanceof String s) || !autorisees.contains(s)) {
+								erreurs.add(ErreurDefinition.erreur(cheminAction, "ACTION_VALEUR_INVALIDE",
+										"Valeur invalide dans '" + cle + "' (attendu : " + String.join(", ", autorisees) + ")."));
+								break;
+							}
+						}
 					}
 				}
 				case TEXTE -> {
-					if (!(val instanceof String s) || s.length() > 120) {
+					int maxLen = spec.maxLongueur() != null ? spec.maxLongueur() : 120;
+					if (!(val instanceof String s) || s.length() > maxLen) {
 						erreurs.add(ErreurDefinition.erreur(cheminAction, "ACTION_VALEUR_INVALIDE",
-								"La valeur de '" + cle + "' doit être un texte de 120 caractères maximum."));
+								"La valeur de '" + cle + "' doit être un texte de " + maxLen + " caractères maximum."));
 					}
 				}
-				default -> erreurs.add(ErreurDefinition.erreur(cheminAction, "ACTION_VALEUR_INVALIDE",
-						"Type d'action non supporté : " + spec.type()));
 			}
 		}
+	}
+
+	private static String formaterBorne(BigDecimal borne) {
+		return borne != null ? borne.stripTrailingZeros().toPlainString() : "∞";
+	}
+
+	private static Integer versEntierStrict(Object v) {
+		if (v instanceof Boolean) {
+			return null;
+		}
+		if (v instanceof Integer i) {
+			return i;
+		}
+		if (v instanceof Long l && l >= Integer.MIN_VALUE && l <= Integer.MAX_VALUE) {
+			return l.intValue();
+		}
+		if (v instanceof java.math.BigInteger bi) {
+			try {
+				return bi.intValueExact();
+			} catch (ArithmeticException e) {
+				return null;
+			}
+		}
+		if (v instanceof BigDecimal bd) {
+			try {
+				return bd.intValueExact();
+			} catch (ArithmeticException e) {
+				return null;
+			}
+		}
+		if (v instanceof String s && !s.isBlank()) {
+			try {
+				return new BigDecimal(s.trim().replace(',', '.')).intValueExact();
+			} catch (NumberFormatException | ArithmeticException e) {
+				return null;
+			}
+		}
+		return null;
 	}
 
 	private static BigDecimal versBigDecimalStrict(Object v) {
@@ -833,16 +914,16 @@ public class DefinitionValidateur {
 						return;
 					}
 					for (Object item : col) {
-						if (!(item instanceof String s) || !CODE_LISTE_PATTERN.matcher(s).matches()) {
+						if (!(item instanceof String s) || !estValeurListeValide(s)) {
 							erreurs.add(ErreurDefinition.erreur(chemin, "VALEUR_INCOMPATIBLE",
-									"Code de liste invalide (attendu ^[A-Z0-9_-]{1,40}$)."));
+									"Code de liste invalide (attendu ^[A-Z0-9_-]{1,40}$ ou UUID)."));
 							return;
 						}
 					}
 				} else {
-					if (!(valeur instanceof String s) || !CODE_LISTE_PATTERN.matcher(s).matches()) {
+					if (!(valeur instanceof String s) || !estValeurListeValide(s)) {
 						erreurs.add(ErreurDefinition.erreur(chemin, "VALEUR_INCOMPATIBLE",
-								"Code de liste invalide (attendu ^[A-Z0-9_-]{1,40}$)."));
+								"Code de liste invalide (attendu ^[A-Z0-9_-]{1,40}$ ou UUID)."));
 					}
 				}
 			}
@@ -952,6 +1033,10 @@ public class DefinitionValidateur {
 		} catch (Exception e) {
 			return false;
 		}
+	}
+
+	private static boolean estValeurListeValide(String s) {
+		return CODE_LISTE_PATTERN.matcher(s).matches() || estUuidValide(s);
 	}
 
 	private static boolean estUuidValide(String s) {

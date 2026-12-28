@@ -1,6 +1,8 @@
 package com.hr.workflow.service;
 
+import com.hr.workflow.catalogue.CatalogueReglesMetier;
 import com.hr.workflow.catalogue.CatalogueTypesObjet;
+import com.hr.workflow.catalogue.CatalogueTypesObjet.TypeObjetCatalogue;
 import com.hr.workflow.client.WorkflowReferentielClient;
 import com.hr.workflow.client.WorkflowReferentielClient.CalendrierSocieteResponse;
 import com.hr.workflow.config.CacheConfig;
@@ -73,6 +75,7 @@ public class ModeleVersionService {
 	private final DefinitionValidateur validateur;
 	private final WorkflowReferentielClient referentielClient;
 	private final CacheManager cacheManager;
+	private final RegleMetierPublicationNotifier publicationNotifier;
 	private final TransactionTemplate txTemplate;
 	private final Clock clock;
 
@@ -85,6 +88,7 @@ public class ModeleVersionService {
 			DefinitionValidateur validateur,
 			WorkflowReferentielClient referentielClient,
 			CacheManager cacheManager,
+			RegleMetierPublicationNotifier publicationNotifier,
 			PlatformTransactionManager transactionManager,
 			Clock clock) {
 		this.modeleRepository = modeleRepository;
@@ -95,6 +99,7 @@ public class ModeleVersionService {
 		this.validateur = validateur;
 		this.referentielClient = referentielClient;
 		this.cacheManager = cacheManager;
+		this.publicationNotifier = publicationNotifier;
 		this.txTemplate = new TransactionTemplate(transactionManager);
 		this.clock = clock;
 	}
@@ -215,6 +220,7 @@ public class ModeleVersionService {
 
 		enregistrerJournal(m.getId(), null, ActionJournalModele.ACTIVATION, Map.of("actif", false), Map.of("actif", true),
 				auteurCompteId, auteurNom, maintenant);
+		notifierReglesApresCommit(m.getObjetType(), m.getId());
 		return detailModele(m.getId());
 	}
 
@@ -233,6 +239,7 @@ public class ModeleVersionService {
 
 		enregistrerJournal(m.getId(), null, ActionJournalModele.DESACTIVATION, Map.of("actif", true), Map.of("actif", false),
 				auteurCompteId, auteurNom, maintenant);
+		notifierReglesApresCommit(m.getObjetType(), m.getId());
 		return detailModele(m.getId());
 	}
 
@@ -450,7 +457,28 @@ public class ModeleVersionService {
 			return versDetailVersion(v, prep.def(), List.of());
 		});
 
+		// 5. Strictement hors transaction : invalidation cache PDP + notification Kafka (D-P44)
+		if (estTypeReglesMetier(prep.objetType())) {
+			publicationNotifier.notifierModification(prep.objetType(), null, resultat.numero());
+		}
+
 		return resultat;
+	}
+
+	private boolean estTypeReglesMetier(String objetType) {
+		return catalogue.findByObjetType(objetType)
+				.map(TypeObjetCatalogue::estReglesMetier)
+				.orElse(false);
+	}
+
+	private void notifierReglesApresCommit(String objetType, UUID modeleId) {
+		if (!estTypeReglesMetier(objetType)) {
+			return;
+		}
+		Integer pubNum = versionRepository.findByModeleIdAndStatut(modeleId, StatutVersion.PUBLIEE)
+				.map(WfModeleVersion::getNumero)
+				.orElse(null);
+		publicationNotifier.notifierApresCommit(objetType, null, pubNum);
 	}
 
 	@Transactional
@@ -647,23 +675,15 @@ public class ModeleVersionService {
 	}
 
 	private DefinitionWorkflow definitionParDefaut(String objetType) {
-		if ("POINTAGE".equals(objetType)) {
-			return new DefinitionWorkflow(
-					1,
-					objetType,
-					new DefinitionWorkflow.OptionsWorkflow(false),
-					List.of(),
-					NotificationsDynamiquesDefinition.parDefautPointage()
-			);
-		}
-		if (CatalogueTypesObjet.OBJET_TYPE_TEMPS_TRAVAIL.equals(objetType)) {
+		if (CatalogueTypesObjet.OBJET_TYPE_POINTAGE.equals(objetType)
+				|| CatalogueTypesObjet.OBJET_TYPE_TEMPS_TRAVAIL.equals(objetType)) {
 			return new DefinitionWorkflow(
 					1,
 					objetType,
 					new DefinitionWorkflow.OptionsWorkflow(false),
 					List.of(),
 					null,
-					ReglesMetierDefinition.parDefautTempsTravail()
+					CatalogueReglesMetier.definitionParDefaut(objetType)
 			);
 		}
 		EtapeDefinition etapeDefaut = new EtapeDefinition(

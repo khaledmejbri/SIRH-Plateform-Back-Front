@@ -1,5 +1,6 @@
 package com.hr.workflow.service;
 
+import com.hr.workflow.catalogue.CatalogueReglesMetier;
 import com.hr.workflow.catalogue.CatalogueTypesObjet;
 import com.hr.workflow.client.WorkflowReferentielClient;
 import com.hr.workflow.client.WorkflowReferentielClient.CalendrierSocieteResponse;
@@ -60,6 +61,7 @@ class ModeleVersionServiceTest {
 	@Mock private WfJournalModeleRepository journalRepository;
 	@Mock private WorkflowReferentielClient referentielClient;
 	@Mock private CacheManager cacheManager;
+	@Mock private RegleMetierPublicationNotifier publicationNotifier;
 	@Mock private PlatformTransactionManager txManager;
 
 	private final CatalogueTypesObjet catalogue = new CatalogueTypesObjet();
@@ -73,7 +75,7 @@ class ModeleVersionServiceTest {
 		lenient().when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
 		service = new ModeleVersionService(
 				modeleRepository, versionRepository, journalRepository, catalogue, codec,
-				validateur, referentielClient, cacheManager, txManager,
+				validateur, referentielClient, cacheManager, publicationNotifier, txManager,
 				Clock.fixed(Instant.parse("2026-11-20T11:00:00Z"), ZoneOffset.UTC));
 	}
 
@@ -239,9 +241,16 @@ class ModeleVersionServiceTest {
 		assertThat(cree.brouillonId()).isEqualTo(v1Id);
 		DefinitionWorkflow defV1Init = codec.deserialiser(stock[0].getDefinition());
 		assertThat(defV1Init.etapes()).isEmpty();
-		assertThat(defV1Init.notificationsDynamiques()).isEqualTo(NotificationsDynamiquesDefinition.parDefautPointage());
+		assertThat(defV1Init.notificationsDynamiques()).isNull();
+		assertThat(defV1Init.reglesMetier()).isNotNull();
+		assertThat(defV1Init.reglesMetier().actionsParDefaut())
+				.containsEntry("pauses_activees", true)
+				.containsEntry("mode_calcul_journee", "PAIRES_STRICTES")
+				.containsEntry("notifier_ro", false)
+				.containsEntry("canal_notification", "WEBSOCKET");
+		assertThat(validateur.estValide(validateur.valider(defV1Init, "POINTAGE"))).isTrue();
 
-		// Publication v1 avec notifier_ro = true
+		// Publication v1 avec notifications_dynamiques legacy (notifier_ro = true) — rétro-compat D-P27
 		DefinitionWorkflow defV1Cochee = new DefinitionWorkflow(1, "POINTAGE",
 				new DefinitionWorkflow.OptionsWorkflow(false), List.of(),
 				new NotificationsDynamiquesDefinition(true, "TOUTE_LA_SOCIETE", List.of(), List.of("ENTREE", "SORTIE"), "WEBSOCKET"));
@@ -252,6 +261,7 @@ class ModeleVersionServiceTest {
 
 		VersionDetailResponse pubV1 = service.publier(v1Id, new ActionVersionRequest(0L), auteur, "DRH01");
 		assertThat(pubV1.statut()).isEqualTo(StatutVersion.PUBLIEE);
+		verify(publicationNotifier).notifierModification("POINTAGE", null, 1);
 
 		// Création brouillon v2, décochage notifier_ro = false, publication v2
 		when(modeleRepository.findById(modeleId)).thenReturn(Optional.of(stock[0].getModele()));
@@ -269,6 +279,7 @@ class ModeleVersionServiceTest {
 		VersionDetailResponse pubV2 = service.publier(v2Id, new ActionVersionRequest(0L), auteur, "DRH01");
 		assertThat(pubV2.statut()).isEqualTo(StatutVersion.PUBLIEE);
 		assertThat(stock[0].getStatut()).isEqualTo(StatutVersion.RETIREE);
+		verify(publicationNotifier).notifierModification("POINTAGE", null, 2);
 
 		when(versionRepository.findById(v1Id)).thenReturn(Optional.of(stock[0]));
 		when(versionRepository.findById(v2Id)).thenReturn(Optional.of(stock[1]));

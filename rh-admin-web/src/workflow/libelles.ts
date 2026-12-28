@@ -149,15 +149,79 @@ const CHAMP_MODIFIE: Readonly<Record<string, string>> = {
   actions_par_defaut: 'Règle par défaut (SINON)',
   description: 'Description',
   active: 'Activation',
+  // TEMPS_TRAVAIL (11 actions — CatalogueReglesMetier.java)
   comptabiliser_jour_ferie: 'Comptabiliser les jours fériés (calcul)',
   exporter_jour_ferie_excel: 'Exporter les jours fériés dans Excel (« JF »)',
+  inclure_jf_dans_jours_travailles: 'Compter les jours fériés dans « Jours travaillés »',
   valeur_cellule_jf_exclu: 'Cellule Excel si jour férié exclu',
-  generer_heures_sup: 'Générer les heures supplémentaires',
+  inclure_conge_dans_jours_travailles: 'Compter les congés dans « Jours travaillés »',
   seuil_jour_travaille_heures: 'Seuil d’un jour travaillé (heures)',
+  generer_heures_sup: 'Générer les heures supplémentaires',
+  plafond_mensuel_heures: 'Plafond mensuel (heures)',
+  mode_arrondi_heures_jour: 'Mode d’arrondi des heures par jour',
   inclure_dans_export_excel: 'Inclure dans l’export Excel',
   observation_excel: 'Observation ajoutée dans Excel',
+  // POINTAGE (11 actions — CatalogueReglesMetier.java)
+  pauses_activees: 'Pauses activées',
+  pause_auto_deduite_minutes: 'Pause déduite automatiquement (minutes)',
+  seuil_pause_auto_heures: 'Seuil déclenchant la pause automatique (heures)',
+  mode_calcul_journee: 'Mode de calcul de la journée',
+  duree_journee_forfaitaire_heures: 'Durée forfaitaire d’une journée (heures)',
+  delai_grace_retard_minutes: 'Délai de grâce retard (minutes)',
+  notifier_rh: 'Notifier les ressources humaines',
+  notifier_types_pointage: 'Types de pointage notifiés',
+  notifier_uniquement_si_retard: 'Notifier uniquement en cas de retard',
+  canal_notification: 'Canal de notification',
 };
 export const libelleChampModifie = (c: string | null | undefined) => lire(CHAMP_MODIFIE, c);
+
+/** Résumé lisible en français d’une règle d’intervenant d’étape. */
+export function libelleRegleIntervenant(
+  intervenants: { regle?: string; params?: Record<string, unknown>; mode?: string } | null | undefined,
+): string {
+  if (!intervenants?.regle) return 'Non défini';
+  const p = intervenants.params ?? {};
+  let base: string;
+  switch (intervenants.regle) {
+    case 'MANAGER_NOEUD':
+      base = 'Responsable direct';
+      break;
+    case 'MANAGER_NIVEAU':
+      base = `Responsable N+${String(p.niveau ?? 1)}`;
+      break;
+    case 'RESPONSABLE_TYPE': {
+      const t = String(p.type_noeud ?? '');
+      base =
+        t === 'DEPARTEMENT'
+          ? 'Chef de département'
+          : t === 'DIRECTION'
+            ? 'Directeur'
+            : t === 'DIRECTION_GENERALE'
+              ? 'Directeur général'
+              : 'Responsable hiérarchique';
+      break;
+    }
+    case 'ROLE': {
+      const roles = Array.isArray(p.roles) ? p.roles.map(String) : [];
+      if (roles.includes('ADMIN') && !roles.includes('RH')) base = 'Administrateur';
+      else if (roles.includes('RH') && roles.includes('ADMIN')) base = 'RH & Administrateur';
+      else base = 'Ressources humaines';
+      break;
+    }
+    case 'FONCTION':
+      base = p.fonction_code ? `Fonction ${String(p.fonction_code)}` : 'Fonction métier';
+      break;
+    case 'COLLABORATEUR':
+      base = 'Personne désignée';
+      break;
+    case 'DEMANDEUR':
+      base = 'Demandeur';
+      break;
+    default:
+      base = INCONNU;
+  }
+  return intervenants.mode === 'TOUS' ? `${base} (tous)` : base;
+}
 
 const ACTION_JOURNAL: Readonly<Record<string, string>> = {
   CREATION: 'Création du modèle',

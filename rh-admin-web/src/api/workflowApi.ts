@@ -112,7 +112,13 @@ export type NotificationsDynamiquesDefinition = {
 
 export type ModeEvaluationRegles = 'PREMIERE_CORRESPONDANCE' | 'CUMULATIVE';
 
+export type NatureObjetWorkflow = 'CIRCUIT_VALIDATION' | 'REGLES_METIER';
+
+export type TypeActionRegle = 'BOOLEEN' | 'ENTIER' | 'DECIMAL' | 'TEXTE' | 'LISTE' | 'MULTI_LISTE';
+
 export type ValeurCelluleJfExclu = 'VIDE' | 'ZERO' | 'RH' | 'A';
+
+export type ActionsRegleMetier = Record<string, unknown>;
 
 export type ActionsTempsTravail = {
   comptabiliser_jour_ferie?: boolean | null;
@@ -142,10 +148,25 @@ export type ReglesMetierDefinition = {
 
 export type ActionRegleCatalogue = {
   code: string;
+  type: TypeActionRegle | string;
   libelle: string;
-  type: string;
-  valeurs: string[] | null;
-  description: string | null;
+  description?: string | null;
+  groupe?: string | null;
+  valeurs?: string[] | null;
+  libelles_valeurs?: Record<string, string> | null;
+  source_valeurs?: string | null;
+  min?: number | null;
+  max?: number | null;
+  pas?: number | null;
+  max_longueur?: number | null;
+  defaut?: unknown;
+};
+
+export type PresetRegleCatalogue = {
+  code: string;
+  libelle: string;
+  description?: string | null;
+  definition: ReglesMetierDefinition;
 };
 
 export type RegleEvalueeSimulation = {
@@ -205,6 +226,8 @@ export type TypeObjetCatalogue = {
   effets: string[];
   validation_humaine_obligatoire: boolean;
   supporte_complement: boolean;
+  nature?: NatureObjetWorkflow;
+  inclure_variables_communes?: boolean;
 };
 
 export type RegleCatalogue = { code: string; libelle: string };
@@ -219,7 +242,28 @@ export type CatalogueWorkflow = {
   fonctions: Array<{ code: string; libelle: string }>;
   fonctions_disponibles: boolean;
   actions_regles_metier?: Record<string, ActionRegleCatalogue[]>;
+  presets_regles_metier?: Record<string, PresetRegleCatalogue[]>;
 };
+
+/**
+ * Détermine si un type d'objet relève du moteur de règles métier (`REGLES_METIER`)
+ * ou d'un circuit d'approbation (`CIRCUIT_VALIDATION`).
+ * Repli rétro-compatible : `TEMPS_TRAVAIL` et `POINTAGE` sont traités comme `REGLES_METIER`.
+ */
+export function estTypeReglesMetier(
+  type: TypeObjetCatalogue | string | null | undefined,
+  catalogue?: CatalogueWorkflow | null,
+): boolean {
+  if (!type) return false;
+  const objetType = typeof type === 'string' ? type : type.objet_type;
+  const entry =
+    typeof type === 'string'
+      ? catalogue?.types.find((t) => t.objet_type === objetType)
+      : type;
+  if (entry?.nature === 'REGLES_METIER') return true;
+  if (entry?.nature === 'CIRCUIT_VALIDATION') return false;
+  return objetType === 'TEMPS_TRAVAIL' || objetType === 'POINTAGE';
+}
 
 export type ModeActivation = 'HERITE' | 'MOTEUR';
 

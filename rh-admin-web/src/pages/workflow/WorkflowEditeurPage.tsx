@@ -6,6 +6,7 @@ import { getFonctions, type FonctionRh } from '../../api/societeApi';
 import {
   creerBrouillonModele,
   estConflitWorkflow,
+  estTypeReglesMetier,
   executerPourConfirmation,
   getActivationsWorkflow,
   getCatalogueWorkflow,
@@ -35,9 +36,13 @@ import { nouvelleEtapeParDefaut, NB_ETAPES_MAX } from '../../workflow/etapes';
 import { useActiverGarde } from '../../workflow/gardeNavigation';
 import { libelleNiveauErreur, libelleStatutVersion, libelleTypeEtape } from '../../workflow/libelles';
 import { libelleSousTypeModele } from '../../workflow/valeursListes';
+import GrapheCircuitWorkflow from './GrapheCircuitWorkflow';
 import PanneauEtape from './PanneauEtape';
 import PanneauNotificationsPointage from './PanneauNotificationsPointage';
-import PanneauReglesMetier, { indexRegleDepuisChemin } from './PanneauReglesMetier';
+import PanneauReglesMetier, {
+  indexRegleDepuisChemin,
+  migrerNotificationsVersReglesPointage,
+} from './PanneauReglesMetier';
 import PanneauSimulation from './PanneauSimulation';
 import PanneauSimulationRegles from './PanneauSimulationRegles';
 import { PanneauJournalModele, PanneauVersions } from './PanneauVersionsJournal';
@@ -144,38 +149,34 @@ export default function WorkflowEditeurPage({
         setDefinition(null);
       }
 
-      if (mod.objet_type === 'POINTAGE') {
+      if (estTypeReglesMetier(mod.objet_type, cat)) {
         setSitesChargement(true);
         setSitesErreur(null);
-        setActivationTempsTravail(null);
-        setRegimes([]);
-        setRegimesChargement(false);
-        setOnglet((o) => (o === 'simulation' ? 'editeur' : o));
-        const [acts, pageSites] = await Promise.all([
+        setRegimesChargement(true);
+        const [acts, pageSites, listeRegimes] = await Promise.all([
           getActivationsWorkflow().catch(() => []),
-          getPresenceSites({ page: 0, size: 50 }).catch(() => {
-            if (n === sequence.current) {
+          getPresenceSites({ page: 0, size: 100 }).catch(() => {
+            if (n === sequence.current && mod.objet_type === 'POINTAGE') {
               setSitesErreur('Impossible de charger la liste des sites de pointage.');
             }
             return { contenu: [] as PresenceSite[] };
           }),
-        ]);
-        if (n !== sequence.current) return;
-        setActivationPointage(acts.find((a) => a.objet_type === 'POINTAGE') ?? null);
-        setSitesPointage(pageSites.contenu ?? []);
-        setSitesChargement(false);
-      } else if (mod.objet_type === 'TEMPS_TRAVAIL') {
-        setActivationPointage(null);
-        setSitesPointage([]);
-        setSitesErreur(null);
-        setSitesChargement(false);
-        setRegimesChargement(true);
-        const [acts, listeRegimes] = await Promise.all([
-          getActivationsWorkflow().catch(() => []),
           getRegimesActifs().catch(() => [] as RegimeTravailResponse[]),
         ]);
         if (n !== sequence.current) return;
-        setActivationTempsTravail(acts.find((a) => a.objet_type === 'TEMPS_TRAVAIL') ?? null);
+        const activationDomaine = acts.find((a) => a.objet_type === mod.objet_type) ?? null;
+        if (mod.objet_type === 'POINTAGE') {
+          setActivationPointage(activationDomaine);
+          setActivationTempsTravail(null);
+        } else if (mod.objet_type === 'TEMPS_TRAVAIL') {
+          setActivationTempsTravail(activationDomaine);
+          setActivationPointage(null);
+        } else {
+          setActivationPointage(null);
+          setActivationTempsTravail(activationDomaine);
+        }
+        setSitesPointage(pageSites.contenu ?? []);
+        setSitesChargement(false);
         setRegimes(listeRegimes);
         setRegimesChargement(false);
       } else {
@@ -324,7 +325,7 @@ export default function WorkflowEditeurPage({
       title: `Publier la version v${versionActive.numero} ?`,
       message:
         modele?.objet_type === 'POINTAGE'
-          ? 'Cette version deviendra la version active pour les règles de notification de pointage.'
+          ? 'Cette version deviendra la version active pour les règles de pointage et de notifications.'
           : modele?.objet_type === 'TEMPS_TRAVAIL'
             ? 'Cette version deviendra la version active pour les règles de temps de travail et d’export Excel.'
             : 'Cette version deviendra la version active pour les nouvelles demandes de ce modèle.',
@@ -350,7 +351,7 @@ export default function WorkflowEditeurPage({
     let conflit = false;
     const ok = await confirm({
       title: 'Basculer « Pointage » vers Circuit paramétré ?',
-      message: 'Les notifications dynamiques de pointage suivront la version publiée de ce modèle.',
+      message: 'Les règles de pointage et de notifications suivront la version publiée de ce modèle.',
       confirmLabel: 'Passer en Circuit paramétré',
       envoyer: () =>
         executerPourConfirmation(() =>
@@ -489,10 +490,14 @@ export default function WorkflowEditeurPage({
   }
 
   const estPointage = modele.objet_type === 'POINTAGE';
-  const estReglesMetier = modele.objet_type === 'TEMPS_TRAVAIL';
+  const estReglesMetier = estTypeReglesMetier(modele.objet_type, catalogue);
+  const estPointageLegacy =
+    estPointage && Boolean(definition?.notifications_dynamiques) && !definition?.regles_metier;
+  const estTempsTravail = modele.objet_type === 'TEMPS_TRAVAIL';
+  const estVueReglesAvancees = estReglesMetier && !estPointageLegacy;
   const etapes = definition?.etapes ?? [];
   const etapeCourante = etapes[etapeIndex] ?? null;
-  const ongletsDisponibles: Array<[OngletPrincipal, string]> = estPointage
+  const ongletsDisponibles: Array<[OngletPrincipal, string]> = estPointageLegacy
     ? [
         ['editeur', 'Éditeur'],
         ['versions', `Versions (${versions.length})`],
@@ -548,9 +553,9 @@ export default function WorkflowEditeurPage({
       {message ? <div className="alert alert--success" role="status" style={{ marginBottom: 12 }}>{message}</div> : null}
       {modifie && estEditable ? (
         <div className="alert alert--info" role="status" style={{ marginBottom: 12 }}>
-          {estPointage
+          {estPointageLegacy
             ? 'Modifications non enregistrées. Enregistrez d’abord vos modifications avant de valider ou publier.'
-            : estReglesMetier
+            : estVueReglesAvancees
               ? 'Modifications non enregistrées. La simulation teste déjà vos modifications en direct ; enregistrez d’abord avant de valider ou publier.'
               : 'Modifications non enregistrées. « Valider » et la simulation portent sur la dernière version enregistrée : enregistrez d’abord.'}
         </div>
@@ -601,7 +606,7 @@ export default function WorkflowEditeurPage({
             {erreursDef.map((e, i) => {
               const { indexEtape } = rattacherErreurs(e.chemin);
               const etape = indexEtape !== null ? etapes[indexEtape] : undefined;
-              const indexRegle = estReglesMetier ? indexRegleDepuisChemin(e.chemin) : null;
+              const indexRegle = estVueReglesAvancees ? indexRegleDepuisChemin(e.chemin) : null;
               return (
                 <li key={i} className="small">
                   <strong>{libelleNiveauErreur(e.niveau)}</strong>
@@ -669,9 +674,9 @@ export default function WorkflowEditeurPage({
             </div>
             <p className="small muted" style={{ margin: '4px 0 0 0' }}>
               {activationPointage.mode === 'MOTEUR'
-                ? 'Les notifications dynamiques suivent la version publiée active de ce modèle.'
+                ? 'Les règles de pointage et de notifications suivent la version publiée active de ce modèle.'
                 : modele.version_publiee_numero != null
-                  ? 'Le circuit Pointage est en mode standard : aucune notification dynamique n’est envoyée tant qu’il n’est pas activé.'
+                  ? 'Le circuit Pointage est en mode standard : les règles de pointage et de notifications ne sont pas appliquées tant qu’il n’est pas activé.'
                   : 'Le circuit Pointage est en mode standard. Publiez d’abord une version avant de pouvoir passer en Circuit paramétré.'}
             </p>
           </div>
@@ -688,7 +693,7 @@ export default function WorkflowEditeurPage({
         </div>
       ) : null}
 
-      {estReglesMetier && activationTempsTravail ? (
+      {estTempsTravail && activationTempsTravail ? (
         <div
           className="card"
           role="region"
@@ -751,29 +756,79 @@ export default function WorkflowEditeurPage({
       </div>
 
       {onglet === 'editeur' && definition ? (
-        estPointage ? (
-          <PanneauNotificationsPointage
-            valeur={definition.notifications_dynamiques}
-            sites={sitesPointage}
-            sitesChargement={sitesChargement}
-            sitesErreur={sitesErreur}
-            erreurs={erreursDef}
-            disabled={!estEditable}
-            onChange={(nd) => majDefinition({ ...definition, notifications_dynamiques: nd })}
-          />
-        ) : estReglesMetier ? (
+        estPointageLegacy ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {estEditable ? (
+              <div
+                className="card"
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 12,
+                  flexWrap: 'wrap',
+                  background: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                }}
+              >
+                <div>
+                  <strong style={{ color: '#1e3a8a' }}>Nouveau moteur de règles disponible</strong>
+                  <p className="small" style={{ margin: '2px 0 0 0', color: '#1e40af' }}>
+                    Convertissez cette configuration vers l’éditeur visuel multi-conditions (SI … ALORS … SINON …) avec simulation en direct.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm"
+                  onClick={() => {
+                    const nd = definition.notifications_dynamiques;
+                    if (!nd) return;
+                    const migree = migrerNotificationsVersReglesPointage(nd);
+                    const nouvelleDef: DefinitionWorkflow = { ...definition, regles_metier: migree };
+                    delete nouvelleDef.notifications_dynamiques;
+                    majDefinition(nouvelleDef);
+                    setErreursDef([]);
+                    setMessage('Configuration convertie vers le moteur de règles avancées. Enregistrez pour conserver la conversion.');
+                  }}
+                >
+                  Passer aux règles avancées
+                </button>
+              </div>
+            ) : null}
+            <PanneauNotificationsPointage
+              valeur={definition.notifications_dynamiques}
+              sites={sitesPointage}
+              sitesChargement={sitesChargement}
+              sitesErreur={sitesErreur}
+              erreurs={erreursDef}
+              disabled={!estEditable}
+              onChange={(nd) => majDefinition({ ...definition, notifications_dynamiques: nd })}
+            />
+          </div>
+        ) : estVueReglesAvancees ? (
           <PanneauReglesMetier
             valeur={definition.regles_metier}
             catalogue={catalogue}
             objetType={modele.objet_type}
             regimes={regimes}
             regimesChargement={regimesChargement}
+            sites={sitesPointage}
+            sitesChargement={sitesChargement}
             erreurs={erreursDef}
             disabled={!estEditable}
             onChange={(rm) => majDefinition({ ...definition, regles_metier: rm })}
           />
         ) : (
         <div>
+          <GrapheCircuitWorkflow
+            etapes={etapes}
+            etapeIndex={etapeIndex}
+            catalogue={catalogue}
+            objetType={modele.objet_type}
+            erreursParEtape={erreursParEtape}
+            onSelectEtape={setEtapeIndex}
+          />
+
           <div className="card" style={{ marginBottom: 14 }}>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <input
@@ -919,14 +974,18 @@ export default function WorkflowEditeurPage({
         )
       ) : null}
 
-      {!estPointage && onglet === 'simulation' && versionActive ? (
-        estReglesMetier ? (
+      {!estPointageLegacy && onglet === 'simulation' && versionActive ? (
+        estVueReglesAvancees ? (
           <PanneauSimulationRegles
             key={versionActive.id}
             versionId={versionActive.id}
             definition={definition}
+            objetType={modele.objet_type}
+            catalogue={catalogue}
             regimes={regimes}
             regimesChargement={regimesChargement}
+            sites={sitesPointage}
+            sitesChargement={sitesChargement}
             modifie={modifie}
           />
         ) : (

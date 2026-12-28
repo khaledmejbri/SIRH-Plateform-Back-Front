@@ -1,5 +1,6 @@
 package com.hr.workflow.definition;
 
+import com.hr.workflow.catalogue.CatalogueReglesMetier;
 import com.hr.workflow.catalogue.CatalogueTypesObjet;
 import com.hr.workflow.catalogue.CatalogueTypesObjet.TypeVariable;
 import com.hr.workflow.catalogue.CatalogueTypesObjet.VariableCatalogue;
@@ -142,5 +143,149 @@ class EvaluateurReglesMetierTest {
 		assertThat(evaluateur.evaluer(def,
 				Map.of("regime_code", "CADRE_26J", "departement", "Sécurité"), typesVars)
 				.actionsFinales()).containsEntry("inclure_dans_export_excel", true);
+	}
+
+	@Test
+	void tempsTravail_presetJf26JInclusDansJoursTravailles_21Plus1Egal22() {
+		var preset = CatalogueReglesMetier.PRESETS_TEMPS_TRAVAIL.get(0);
+		assertThat(preset.code()).isEqualTo("PRESET_JF_26J_INCLUS_JT");
+
+		ResultatEvaluationRegles res26j = evaluateur.evaluer(
+				preset.definition(),
+				Map.of("forfait_jours_mensuel", 26),
+				typesVars,
+				CatalogueReglesMetier.actionsParCodePour("TEMPS_TRAVAIL"));
+		assertThat(res26j.utiliseDefaut()).isFalse();
+		assertThat(res26j.actionsFinales())
+				.containsEntry("comptabiliser_jour_ferie", true)
+				.containsEntry("exporter_jour_ferie_excel", true)
+				.containsEntry("inclure_jf_dans_jours_travailles", true);
+
+		ResultatEvaluationRegles resAutre = evaluateur.evaluer(
+				preset.definition(),
+				Map.of("forfait_jours_mensuel", 22),
+				typesVars,
+				CatalogueReglesMetier.actionsParCodePour("TEMPS_TRAVAIL"));
+		assertThat(resAutre.utiliseDefaut()).isTrue();
+		assertThat(resAutre.actionsFinales())
+				.containsEntry("comptabiliser_jour_ferie", true)
+				.containsEntry("inclure_jf_dans_jours_travailles", false)
+				.containsEntry("valeur_cellule_jf_exclu", "VIDE");
+	}
+
+	@Test
+	void pointage_dataDriven_normaliseEntierDecimalEtMultiListe() {
+		CatalogueTypesObjet catalogue = new CatalogueTypesObjet();
+		Map<String, TypeVariable> varsPointage = new HashMap<>();
+		for (VariableCatalogue vc : catalogue.variablesPour("POINTAGE").values()) {
+			varsPointage.put(vc.nom(), vc.type());
+		}
+
+		ReglesMetierDefinition def = new ReglesMetierDefinition(
+				"PREMIERE_CORRESPONDANCE",
+				List.of(new RegleMetierItem(
+						"RETARD_CHANTIER", "Retard sur chantier", null, true,
+						new ConditionEt(List.of(
+								new ConditionFeuille("site_type_lieu", "egal", "EXTERIEUR"),
+								new ConditionFeuille("en_retard", "egal", true)
+						)),
+						Map.of(
+								"pauses_activees", "false",
+								"pause_auto_deduite_minutes", "60",
+								"seuil_pause_auto_heures", "6,5",
+								"mode_calcul_journee", " PREMIERE_ENTREE_DERNIERE_SORTIE ",
+								"delai_grace_retard_minutes", 15L,
+								"notifier_ro", true,
+								"notifier_rh", true,
+								"notifier_uniquement_si_retard", true,
+								"notifier_types_pointage", List.of("ENTREE", "ENTREE", "SORTIE"),
+								"canal_notification", "BOTH"
+						)
+				)),
+				CatalogueReglesMetier.actionsParDefautMap("POINTAGE")
+		);
+
+		ResultatEvaluationRegles res = evaluateur.evaluer(
+				def,
+				Map.of("site_type_lieu", "EXTERIEUR", "en_retard", true, "retard_minutes", 20),
+				varsPointage,
+				CatalogueReglesMetier.actionsParCodePour("POINTAGE"));
+
+		assertThat(res.utiliseDefaut()).isFalse();
+		assertThat(res.reglesAppliquees()).containsExactly("RETARD_CHANTIER");
+		assertThat(res.actionsFinales())
+				.containsEntry("pauses_activees", false)
+				.containsEntry("pause_auto_deduite_minutes", 60)
+				.containsEntry("seuil_pause_auto_heures", new BigDecimal("6.5"))
+				.containsEntry("mode_calcul_journee", "PREMIERE_ENTREE_DERNIERE_SORTIE")
+				.containsEntry("delai_grace_retard_minutes", 15)
+				.containsEntry("notifier_ro", true)
+				.containsEntry("notifier_rh", true)
+				.containsEntry("notifier_types_pointage", List.of("ENTREE", "SORTIE"))
+				.containsEntry("canal_notification", "BOTH");
+	}
+
+	@Test
+	void pointage_siteIdUuid_insensibleALaCasse() {
+		CatalogueTypesObjet catalogue = new CatalogueTypesObjet();
+		Map<String, TypeVariable> varsPointage = new HashMap<>();
+		for (VariableCatalogue vc : catalogue.variablesPour("POINTAGE").values()) {
+			varsPointage.put(vc.nom(), vc.type());
+		}
+
+		String uuidMin = "550e8400-e29b-41d4-a716-446655440000";
+		String uuidMaj = "550E8400-E29B-41D4-A716-446655440000";
+
+		ReglesMetierDefinition defEgal = new ReglesMetierDefinition(
+				"PREMIERE_CORRESPONDANCE",
+				List.of(new RegleMetierItem(
+						"SITE_EGAL", "Match UUID egal", null, true,
+						new ConditionFeuille("site_id", "egal", uuidMaj),
+						Map.of("notifier_ro", true)
+				)),
+				Map.of("notifier_ro", false)
+		);
+		assertThat(evaluateur.evaluer(defEgal, Map.of("site_id", uuidMin), varsPointage,
+				CatalogueReglesMetier.actionsParCodePour("POINTAGE")).actionsFinales())
+				.containsEntry("notifier_ro", true);
+
+		ReglesMetierDefinition defDans = new ReglesMetierDefinition(
+				"PREMIERE_CORRESPONDANCE",
+				List.of(new RegleMetierItem(
+						"SITE_DANS", "Match UUID dans", null, true,
+						new ConditionFeuille("site_id", "dans", List.of(uuidMaj)),
+						Map.of("notifier_ro", true)
+				)),
+				Map.of("notifier_ro", false)
+		);
+		assertThat(evaluateur.evaluer(defDans, Map.of("site_id", uuidMin), varsPointage,
+				CatalogueReglesMetier.actionsParCodePour("POINTAGE")).actionsFinales())
+				.containsEntry("notifier_ro", true);
+
+		ReglesMetierDefinition defDifferent = new ReglesMetierDefinition(
+				"PREMIERE_CORRESPONDANCE",
+				List.of(new RegleMetierItem(
+						"SITE_DIFF", "UUID different", null, true,
+						new ConditionFeuille("site_id", "different", uuidMaj),
+						Map.of("notifier_ro", true)
+				)),
+				Map.of("notifier_ro", false)
+		);
+		assertThat(evaluateur.evaluer(defDifferent, Map.of("site_id", uuidMin), varsPointage,
+				CatalogueReglesMetier.actionsParCodePour("POINTAGE")).actionsFinales())
+				.containsEntry("notifier_ro", false);
+
+		ReglesMetierDefinition defHors = new ReglesMetierDefinition(
+				"PREMIERE_CORRESPONDANCE",
+				List.of(new RegleMetierItem(
+						"SITE_HORS", "UUID hors", null, true,
+						new ConditionFeuille("site_id", "hors", List.of(uuidMaj)),
+						Map.of("notifier_ro", true)
+				)),
+				Map.of("notifier_ro", false)
+		);
+		assertThat(evaluateur.evaluer(defHors, Map.of("site_id", uuidMin), varsPointage,
+				CatalogueReglesMetier.actionsParCodePour("POINTAGE")).actionsFinales())
+				.containsEntry("notifier_ro", false);
 	}
 }

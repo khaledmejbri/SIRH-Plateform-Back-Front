@@ -2,8 +2,10 @@ package com.hr.workflow.catalogue;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.hr.workflow.definition.ReglesMetierDefinition;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -12,10 +14,24 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Catalogue fermé des types d'objet métier gérés par le moteur en W3 (§ 5.1, § 9.5.1, § 9.5.2, D-W3-05).
+ * Catalogue fermé des types d'objet métier gérés par le moteur en W3 (§ 5.1, § 9.5.1, § 9.5.2, D-W3-05, D-P44).
  */
 @Component
 public class CatalogueTypesObjet {
+
+	public enum NatureTypeObjet {
+		CIRCUIT_VALIDATION,
+		REGLES_METIER
+	}
+
+	public enum TypeActionRegle {
+		BOOLEEN,
+		ENTIER,
+		DECIMAL,
+		TEXTE,
+		LISTE,
+		MULTI_LISTE
+	}
 
 	public enum TypeVariable {
 		ENTIER,
@@ -51,74 +67,74 @@ public class CatalogueTypesObjet {
 			@JsonProperty("variables") List<VariableCatalogue> variables,
 			@JsonProperty("effets") Set<String> effets,
 			@JsonProperty("validation_humaine_obligatoire") boolean validationHumaineObligatoire,
-			@JsonProperty("supporte_complement") boolean supporteComplement
+			@JsonProperty("supporte_complement") boolean supporteComplement,
+			@JsonProperty("nature") NatureTypeObjet nature,
+			@JsonProperty("inclure_variables_communes") boolean inclureVariablesCommunes
 	) {
+		/** Constructeur de compatibilité pour les circuits de validation standards. */
+		public TypeObjetCatalogue(
+				String objetType,
+				String libelle,
+				String serviceProprietaire,
+				String cheminEffet,
+				List<VariableCatalogue> variables,
+				Set<String> effets,
+				boolean validationHumaineObligatoire,
+				boolean supporteComplement) {
+			this(objetType, libelle, serviceProprietaire, cheminEffet, variables, effets,
+					validationHumaineObligatoire, supporteComplement,
+					NatureTypeObjet.CIRCUIT_VALIDATION, true);
+		}
+
 		public boolean supporteEffet(String effet) {
 			return effets.contains(effet);
 		}
 
 		public boolean estEvenementiel() {
-			return "POINTAGE".equals(objetType);
+			return OBJET_TYPE_POINTAGE.equals(objetType);
 		}
 
 		public boolean estReglesMetier() {
-			return "TEMPS_TRAVAIL".equals(objetType);
+			return nature == NatureTypeObjet.REGLES_METIER;
 		}
 
 		public boolean estSansInstance() {
-			return estEvenementiel() || estReglesMetier();
+			return nature == NatureTypeObjet.REGLES_METIER;
 		}
 	}
 
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	public record ActionRegleMetierCatalogue(
 			@JsonProperty("code") String code,
-			@JsonProperty("type") TypeVariable type,
+			@JsonProperty("type") TypeActionRegle type,
 			@JsonProperty("libelle") String libelle,
 			@JsonProperty("description") String description,
-			@JsonProperty("valeurs") List<String> valeurs
+			@JsonProperty("groupe") String groupe,
+			@JsonProperty("valeurs") List<String> valeurs,
+			@JsonProperty("libelles_valeurs") Map<String, String> libellesValeurs,
+			@JsonProperty("source_valeurs") String sourceValeurs,
+			@JsonProperty("min") BigDecimal min,
+			@JsonProperty("max") BigDecimal max,
+			@JsonProperty("pas") BigDecimal pas,
+			@JsonProperty("max_longueur") Integer maxLongueur,
+			@JsonProperty("defaut") Object defaut
 	) {
 	}
 
-	public static final String OBJET_TYPE_TEMPS_TRAVAIL = "TEMPS_TRAVAIL";
-	public static final Set<String> VALEURS_CELLULE_JF_EXCLU = Set.of("VIDE", "ZERO", "RH", "A");
-	public static final List<ActionRegleMetierCatalogue> ACTIONS_REGLES_METIER_TEMPS_TRAVAIL = List.of(
-			new ActionRegleMetierCatalogue(
-					"comptabiliser_jour_ferie", TypeVariable.BOOLEEN,
-					"Comptabiliser les jours fériés",
-					"Crédite les heures de référence sur un jour férié ouvré.",
-					null),
-			new ActionRegleMetierCatalogue(
-					"exporter_jour_ferie_excel", TypeVariable.BOOLEEN,
-					"Exporter « JF » dans Excel",
-					"Affiche « JF » dans la grille et compte le jour dans la colonne JF.",
-					null),
-			new ActionRegleMetierCatalogue(
-					"valeur_cellule_jf_exclu", TypeVariable.LISTE,
-					"Affichage Excel si jour férié exclu",
-					"Code écrit dans la cellule du jour quand le jour férié est exclu.",
-					List.of("VIDE", "ZERO", "RH", "A")),
-			new ActionRegleMetierCatalogue(
-					"generer_heures_sup", TypeVariable.BOOLEEN,
-					"Générer des heures supplémentaires",
-					"Surcharge le calcul des heures supplémentaires du régime.",
-					null),
-			new ActionRegleMetierCatalogue(
-					"seuil_jour_travaille_heures", TypeVariable.DECIMAL,
-					"Seuil « Jour travaillé » (heures)",
-					"Nombre d'heures minimum pour compter un jour travaillé (défaut : selon régime).",
-					null),
-			new ActionRegleMetierCatalogue(
-					"inclure_dans_export_excel", TypeVariable.BOOLEEN,
-					"Inclure dans l'export Excel",
-					"Si Non, les collaborateurs correspondants sont omis de l'export Excel.",
-					null),
-			new ActionRegleMetierCatalogue(
-					"observation_excel", TypeVariable.TEXTE,
-					"Mention dans la colonne Observation",
-					"Texte ajouté automatiquement dans la colonne Observation de l'Excel.",
-					null)
-	);
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	public record PresetRegleMetierCatalogue(
+			@JsonProperty("code") String code,
+			@JsonProperty("libelle") String libelle,
+			@JsonProperty("description") String description,
+			@JsonProperty("definition") ReglesMetierDefinition definition
+	) {
+	}
+
+	public static final String OBJET_TYPE_TEMPS_TRAVAIL = CatalogueReglesMetier.OBJET_TYPE_TEMPS_TRAVAIL;
+	public static final String OBJET_TYPE_POINTAGE = CatalogueReglesMetier.OBJET_TYPE_POINTAGE;
+	public static final Set<String> VALEURS_CELLULE_JF_EXCLU = CatalogueReglesMetier.VALEURS_CELLULE_JF_EXCLU;
+	public static final List<ActionRegleMetierCatalogue> ACTIONS_REGLES_METIER_TEMPS_TRAVAIL =
+			CatalogueReglesMetier.ACTIONS_TEMPS_TRAVAIL;
 
 	private static final String EFFET_REFERENTIEL = "/internal/referentiel/v1/workflow/effets";
 	private static final String EFFET_PRESENCE = "/internal/presence/v1/workflow/effets";
@@ -223,31 +239,19 @@ public class CatalogueTypesObjet {
 		));
 
 		enregistrer(map, new TypeObjetCatalogue(
-				"POINTAGE", "Pointage", "svc-presence", "",
-				List.of(),
+				OBJET_TYPE_POINTAGE, "Pointage & Notifications", "svc-presence", "",
+				CatalogueReglesMetier.VARIABLES_POINTAGE,
 				Set.of(),
-				false, false
+				false, false,
+				NatureTypeObjet.REGLES_METIER, false
 		));
 
 		enregistrer(map, new TypeObjetCatalogue(
 				OBJET_TYPE_TEMPS_TRAVAIL, "Temps de travail & Export", "svc-presence", "",
-				List.of(
-						new VariableCatalogue("regime_code", TypeVariable.LISTE, "Code du régime de travail",
-								null, "/api/rh/v1/presence/regimes-travail"),
-						new VariableCatalogue("regime_mode", TypeVariable.LISTE, "Mode de calcul du régime",
-								List.of("HEBDOMADAIRE", "FORFAIT_JOURS"), null),
-						VariableCatalogue.simple("forfait_jours_mensuel", TypeVariable.ENTIER, "Forfait jours mensuel"),
-						VariableCatalogue.simple("heures_hebdomadaires", TypeVariable.DECIMAL, "Heures hebdomadaires du régime"),
-						VariableCatalogue.simple("est_forfait_jours", TypeVariable.BOOLEEN, "Régime au forfait jours"),
-						VariableCatalogue.simple("est_regime_defaut", TypeVariable.BOOLEEN, "Régime par défaut de la société"),
-						VariableCatalogue.simple("direction", TypeVariable.TEXTE, "Direction"),
-						VariableCatalogue.simple("departement", TypeVariable.TEXTE, "Département"),
-						VariableCatalogue.simple("service", TypeVariable.TEXTE, "Service"),
-						VariableCatalogue.simple("qualification", TypeVariable.TEXTE, "Qualification / Poste"),
-						VariableCatalogue.simple("affectation", TypeVariable.TEXTE, "Affectation")
-				),
+				CatalogueReglesMetier.VARIABLES_TEMPS_TRAVAIL,
 				Set.of(),
-				false, false
+				false, false,
+				NatureTypeObjet.REGLES_METIER, false
 		));
 
 		this.types = Collections.unmodifiableMap(map);
@@ -272,7 +276,7 @@ public class CatalogueTypesObjet {
 		return List.copyOf(types.values());
 	}
 
-	/** Toutes les variables disponibles pour un type (variables propres + variables communes, sauf types de règles métier). */
+	/** Toutes les variables disponibles pour un type (variables propres + communes selon {@code inclureVariablesCommunes}). */
 	public Map<String, VariableCatalogue> variablesPour(String objetType) {
 		Map<String, VariableCatalogue> map = new LinkedHashMap<>();
 		Optional<TypeObjetCatalogue> typeOpt = findByObjetType(objetType);
@@ -281,7 +285,7 @@ public class CatalogueTypesObjet {
 				map.put(v.nom(), v);
 			}
 		});
-		if (typeOpt.isPresent() && typeOpt.get().estReglesMetier()) {
+		if (typeOpt.isPresent() && !typeOpt.get().inclureVariablesCommunes()) {
 			return map;
 		}
 		for (VariableCatalogue v : VARIABLES_COMMUNES) {
@@ -292,10 +296,12 @@ public class CatalogueTypesObjet {
 
 	/** Actions typées disponibles pour un type de règles métier. */
 	public List<ActionRegleMetierCatalogue> actionsReglesMetierPour(String objetType) {
-		if (OBJET_TYPE_TEMPS_TRAVAIL.equals(objetType)) {
-			return ACTIONS_REGLES_METIER_TEMPS_TRAVAIL;
-		}
-		return List.of();
+		return CatalogueReglesMetier.actionsPour(objetType);
+	}
+
+	/** Presets disponibles pour un type de règles métier. */
+	public List<PresetRegleMetierCatalogue> presetsReglesMetierPour(String objetType) {
+		return CatalogueReglesMetier.presetsPour(objetType);
 	}
 
 	/** Libellé d'affichage d'une règle d'intervenant (§ 9.5.2). */
@@ -340,7 +346,7 @@ public class CatalogueTypesObjet {
 		};
 	}
 
-	/** Payload complet de {@code GET /api/rh/v1/admin/workflow/catalogue} (§ 9.7.2, D-W3-05). */
+	/** Payload complet de {@code GET /api/rh/v1/admin/workflow/catalogue} (§ 9.7.2, D-W3-05, D-P44). */
 	public Map<String, Object> construireReponseCatalogue() {
 		Map<String, Object> res = new LinkedHashMap<>();
 		res.put("types", listerTypes());
@@ -365,7 +371,8 @@ public class CatalogueTypesObjet {
 				"BOOLEEN", List.of("egal")
 		));
 		res.put("publics", List.of("DEMANDEUR", "CANDIDATS", "ROLE:RH", "ROLE:ADMIN", "FONCTION:<code>", "MANAGER_NOEUD"));
-		res.put("actions_regles_metier", Map.of(OBJET_TYPE_TEMPS_TRAVAIL, ACTIONS_REGLES_METIER_TEMPS_TRAVAIL));
+		res.put("actions_regles_metier", CatalogueReglesMetier.toutesActionsParObjet());
+		res.put("presets_regles_metier", CatalogueReglesMetier.tousPresetsParObjet());
 		// D-W3-05 : pas de liste interne des fonctions en W3
 		res.put("fonctions", List.of());
 		res.put("fonctions_disponibles", false);
