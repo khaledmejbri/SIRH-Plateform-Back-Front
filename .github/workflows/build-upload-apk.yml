@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - UAT
+      - UAT2
       - delivery
     paths:
       - "rh_mobile_app/**"
