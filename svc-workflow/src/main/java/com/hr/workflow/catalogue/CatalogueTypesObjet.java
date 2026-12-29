@@ -134,6 +134,8 @@ public class CatalogueTypesObjet {
 	public static final String OBJET_TYPE_POINTAGE = CatalogueReglesMetier.OBJET_TYPE_POINTAGE;
 	public static final String OBJET_TYPE_REGLES_DOCUMENTS = CatalogueReglesMetier.OBJET_TYPE_REGLES_DOCUMENTS;
 	public static final String OBJET_TYPE_REGLES_CONGES = CatalogueReglesMetier.OBJET_TYPE_REGLES_CONGES;
+	public static final String OBJET_TYPE_REGLES_FORMATIONS = CatalogueReglesMetier.OBJET_TYPE_REGLES_FORMATIONS;
+	public static final String OBJET_TYPE_REGLES_EVALUATIONS = CatalogueReglesMetier.OBJET_TYPE_REGLES_EVALUATIONS;
 	public static final Set<String> VALEURS_CELLULE_JF_EXCLU = CatalogueReglesMetier.VALEURS_CELLULE_JF_EXCLU;
 	public static final List<ActionRegleMetierCatalogue> ACTIONS_REGLES_METIER_TEMPS_TRAVAIL =
 			CatalogueReglesMetier.ACTIONS_TEMPS_TRAVAIL;
@@ -269,6 +271,22 @@ public class CatalogueTypesObjet {
 		enregistrer(map, new TypeObjetCatalogue(
 				OBJET_TYPE_REGLES_CONGES, "Congés & Absences", "svc-referentiel-rh", "",
 				CatalogueReglesMetier.VARIABLES_REGLES_CONGES,
+				Set.of(),
+				false, false,
+				NatureTypeObjet.REGLES_METIER, true
+		));
+
+		enregistrer(map, new TypeObjetCatalogue(
+				OBJET_TYPE_REGLES_FORMATIONS, "Formations", "svc-referentiel-rh", "",
+				CatalogueReglesMetier.VARIABLES_REGLES_FORMATIONS,
+				Set.of(),
+				false, false,
+				NatureTypeObjet.REGLES_METIER, true
+		));
+
+		enregistrer(map, new TypeObjetCatalogue(
+				OBJET_TYPE_REGLES_EVALUATIONS, "Évaluations", "svc-evaluation", "",
+				CatalogueReglesMetier.VARIABLES_REGLES_EVALUATIONS,
 				Set.of(),
 				false, false,
 				NatureTypeObjet.REGLES_METIER, true

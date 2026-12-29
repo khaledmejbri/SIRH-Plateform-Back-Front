@@ -3,10 +3,12 @@ package com.hr.referentiel.service;
 import com.hr.commun.societe.SocieteContexte;
 import com.hr.referentiel.domain.StatutDemandeAdministrativeRh;
 import com.hr.referentiel.domain.TypeDemandeAdministrativeRh;
+import com.hr.referentiel.domain.TypeNoeudOrganisation;
 import com.hr.referentiel.dto.SocieteParametresDtos.SocieteParametresResponse;
 import com.hr.referentiel.dto.WorkflowInterneDtos.AbsenceCollaborateurInterne;
 import com.hr.referentiel.dto.WorkflowInterneDtos.CalendrierSocieteInterneResponse;
 import com.hr.referentiel.dto.WorkflowInterneDtos.CollaborateurResumeInterne;
+import com.hr.referentiel.dto.WorkflowInterneDtos.CollaborateurSimulationDto;
 import com.hr.referentiel.dto.WorkflowInterneDtos.ContexteDemandeur;
 import com.hr.referentiel.dto.WorkflowInterneDtos.IntervenantResolu;
 import com.hr.referentiel.dto.WorkflowInterneDtos.ParamsRegleResolution;
@@ -33,6 +35,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.Period;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -218,6 +221,37 @@ public class WorkflowResolutionService {
 				.orElseThrow(() -> ReferentielMetierException.notFound("COLLABORATEUR_INTROUVABLE",
 						"Collaborateur introuvable pour le compte : " + compteId));
 		return versResume(c);
+	}
+
+	/**
+	 * Retourne la population {@code ACTIF} pour le simulateur Dry-Run BRMS (sans matricule — D-P45).
+	 * Précharge toutes les unités en une seule requête afin d'éviter tout N+1.
+	 */
+	@Transactional(readOnly = true)
+	public List<CollaborateurSimulationDto> populationSimulation(int limite) {
+		int limiteBornee = Math.clamp(limite, 1, 500);
+		List<UniteOrganisation> toutesUnites = uniteRepository.findAll();
+		Map<UUID, UniteOrganisation> unitesParId = new HashMap<>(toutesUnites.size() * 2);
+		Set<UUID> managersActifs = new HashSet<>();
+		for (UniteOrganisation u : toutesUnites) {
+			if (u.getId() != null) {
+				unitesParId.put(u.getId(), u);
+			}
+			if (u.isActif() && u.getManager() != null && u.getManager().getId() != null) {
+				managersActifs.add(u.getManager().getId());
+			}
+		}
+
+		LocalDate aujourdhui = LocalDate.now((clock != null ? clock : Clock.systemUTC()).withZone(FormatJours.TUNIS));
+		List<Collaborateur> actifs = collaborateurRepository.findAllActifsWithUnite();
+		return actifs.stream()
+				.filter(c -> "ACTIF".equalsIgnoreCase(c.getStatut()))
+				.sorted(Comparator
+						.comparing((Collaborateur c) -> c.getNom() == null ? "" : c.getNom(), String.CASE_INSENSITIVE_ORDER)
+						.thenComparing(c -> c.getPrenom() == null ? "" : c.getPrenom(), String.CASE_INSENSITIVE_ORDER))
+				.limit(limiteBornee)
+				.map(c -> versSimulationDto(c, unitesParId, managersActifs, aujourdhui))
+				.toList();
 	}
 
 	private ResultatResolution resoudreUneRegle(
@@ -502,5 +536,55 @@ public class WorkflowResolutionService {
 				u != null ? u.getTypeNoeud() : null,
 				c.getFamilleMetierCode(),
 				c.getNiveauSeniorite());
+	}
+
+	private static CollaborateurSimulationDto versSimulationDto(
+			Collaborateur c,
+			Map<UUID, UniteOrganisation> unitesParId,
+			Set<UUID> managersActifs,
+			LocalDate aujourdhui) {
+		UniteOrganisation uBrute = c.getUnite();
+		UniteOrganisation u = (uBrute != null && uBrute.getId() != null)
+				? unitesParId.getOrDefault(uBrute.getId(), uBrute)
+				: uBrute;
+		String direction = VariablesReglesCollaborateur.libelleDuType(u, TypeNoeudOrganisation.DIRECTION, unitesParId);
+		String departement = VariablesReglesCollaborateur.libelleDuType(u, TypeNoeudOrganisation.DEPARTEMENT, unitesParId);
+		if (departement == null && c.getDepartementLibelle() != null && !c.getDepartementLibelle().isBlank()) {
+			departement = c.getDepartementLibelle();
+		}
+		String service = VariablesReglesCollaborateur.libelleDuType(u, TypeNoeudOrganisation.SERVICE, unitesParId);
+		String prenom = c.getPrenom() != null ? c.getPrenom().trim() : "";
+		String nom = c.getNom() != null ? c.getNom().trim() : "";
+		String nomComplet = (prenom + " " + nom).trim();
+		String qualification = premierNonVide(
+				c.getQualite(),
+				c.getQualificationAffectation(),
+				c.getPosteLibelle(),
+				c.getFonction());
+		Long ancienneteMois = VariablesReglesCollaborateur.calculerAncienneteMois(c.getDateRecrutement(), aujourdhui);
+		boolean estManager = c.getId() != null && managersActifs.contains(c.getId());
+		return new CollaborateurSimulationDto(
+				c.getId(),
+				nomComplet,
+				direction,
+				departement,
+				service,
+				qualification,
+				c.getAffectation(),
+				c.getFamilleMetierCode(),
+				c.getNiveauSeniorite(),
+				c.getProfilAcces(),
+				VariablesReglesCollaborateur.canoniserTypeNoeud(u),
+				ancienneteMois,
+				estManager);
+	}
+
+	private static String premierNonVide(String... valeurs) {
+		for (String v : valeurs) {
+			if (v != null && !v.isBlank()) {
+				return v.trim();
+			}
+		}
+		return null;
 	}
 }

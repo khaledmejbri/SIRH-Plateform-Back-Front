@@ -27,4 +27,8 @@ public record ErrorResponse(
 	public static ErrorResponse definitionInvalide(String message, String path, List<ErreurDefinition> erreurs) {
 		return new ErrorResponse("DEFINITION_INVALIDE", message, message, Instant.now(), path, 400, erreurs);
 	}
+
+	public static ErrorResponse avecErreurs(String code, String message, String path, int httpStatus, List<ErreurDefinition> erreurs) {
+		return new ErrorResponse(code, message, message, Instant.now(), path, httpStatus, erreurs);
+	}
 }

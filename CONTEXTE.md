@@ -1,7 +1,7 @@
 # Contexte du projet SIRH RH-Évènement
 
 Mémo de reprise : à lire en début de session à la place de l'historique des conversations.
-À tenir à jour à chaque lot livré (section « Journal »). Dernière mise à jour : 29/12/2026 (branche finale active `UAT2` : **Lot R2 BRMS `D-P44` `b3108bf`** — `REGLES_DOCUMENTS`, `REGLES_CONGES` & Pointage mobile adaptatif ; **Lot R1 BRMS `42fc428`** ; moteur `TEMPS_TRAVAIL` `D-P43` `3255f9d` ; refonte UI/UX Pro web + CI/CD `UAT2` `32cb542`..`cffdb8f`).
+À tenir à jour à chaque lot livré (section « Journal »). Dernière mise à jour : 29/12/2026 (branche finale active `UAT2` : **Lot R3 BRMS `D-P45`** — Dry-Run société, `REGLES_FORMATIONS`, `REGLES_EVALUATIONS` & Packs JSON signés SHA-256 ; **Lot R2 BRMS `D-P44` `b3108bf`** ; **Lot R1 BRMS `42fc428`** ; moteur `TEMPS_TRAVAIL` `D-P43` `3255f9d` ; refonte UI/UX Pro web + CI/CD `UAT2` `32cb542`..`cffdb8f`).
 
 ## 1. Le produit
 

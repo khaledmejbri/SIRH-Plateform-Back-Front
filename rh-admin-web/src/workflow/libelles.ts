@@ -172,6 +172,30 @@ const CHAMP_MODIFIE: Readonly<Record<string, string>> = {
   notifier_types_pointage: 'Types de pointage notifiés',
   notifier_uniquement_si_retard: 'Notifier uniquement en cas de retard',
   canal_notification: 'Canal de notification',
+  // REGLES_DOCUMENTS & REGLES_CONGES (CatalogueReglesMetier.java)
+  mode_file_traitement: 'Mode de file de traitement',
+  portee_file_fifo: 'Portée de la file FIFO',
+  notifier_drh_si_derogation: 'Notifier la DRH en cas de dérogation',
+  bloquer_doublon_en_cours: 'Bloquer un doublon en cours',
+  sla_heures: 'Délai cible de traitement (heures)',
+  delai_prevenance_jours: 'Délai de prévenance (jours)',
+  autoriser_demande_retroactive: 'Autoriser les demandes rétroactives',
+  delai_max_retroactif_jours: 'Délai maximal rétroactif (jours)',
+  piece_jointe_obligatoire: 'Pièce jointe obligatoire',
+  duree_max_consecutifs_jours: 'Durée maximale consécutive (jours)',
+  autoriser_solde_negatif: 'Autoriser un solde négatif',
+  plafond_solde_negatif_jours: 'Plafond du solde négatif (jours)',
+  // REGLES_FORMATIONS (D-P45)
+  anciennete_min_mois: 'Ancienneté minimale (mois)',
+  plafond_cout_formation: 'Plafond de coût de formation',
+  max_formations_par_an: 'Nombre maximal de formations par an',
+  delai_carence_jours: 'Délai de carence (jours)',
+  justification_obligatoire: 'Justification obligatoire',
+  // REGLES_EVALUATIONS (D-P45)
+  eligible_campagne: 'Éligible à la campagne',
+  seuil_alerte_orange: 'Seuil d’alerte orange',
+  seuil_alerte_rouge: 'Seuil d’alerte rouge',
+  alerte_urgente_activee: 'Alerte urgente activée',
 };
 export const libelleChampModifie = (c: string | null | undefined) => lire(CHAMP_MODIFIE, c);
 

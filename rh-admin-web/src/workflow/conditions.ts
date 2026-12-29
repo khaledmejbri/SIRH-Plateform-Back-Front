@@ -192,6 +192,21 @@ const LIBELLES_VALEURS_LISTE_CONNUS: Readonly<Record<string, string>> = {
   SORTIE: 'Sortie',
   DEBUT_PAUSE: 'Début pause',
   FIN_PAUSE: 'Fin pause',
+  COLLABORATEUR: 'Collaborateur',
+  MANAGER: 'Manager',
+  RH: 'Ressources humaines',
+  RO: 'Responsable opérationnel',
+  RESPONSABLE_OPERATIONNEL: 'Responsable opérationnel',
+  CHEF_DEPARTEMENT: 'Chef de département',
+  RESPONSABLE: 'Responsable',
+  DIRECTION: 'Direction',
+  ADMIN: 'Administrateur',
+  DIRECTION_GENERALE: 'Direction générale',
+  DEPARTEMENT: 'Département',
+  SERVICE: 'Service',
+  SEMESTRIELLE: 'Semestrielle',
+  ANNUELLE: 'Annuelle',
+  TRIMESTRIELLE: 'Trimestrielle',
 };
 
 /** Libellé français lisible pour un code de valeur de variable LISTE du catalogue. */

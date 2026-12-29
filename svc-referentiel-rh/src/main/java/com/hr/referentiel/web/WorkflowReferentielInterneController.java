@@ -3,6 +3,7 @@ package com.hr.referentiel.web;
 import com.hr.referentiel.dto.WorkflowInterneDtos.AbsenceCollaborateurInterne;
 import com.hr.referentiel.dto.WorkflowInterneDtos.CalendrierSocieteInterneResponse;
 import com.hr.referentiel.dto.WorkflowInterneDtos.CollaborateurResumeInterne;
+import com.hr.referentiel.dto.WorkflowInterneDtos.CollaborateurSimulationDto;
 import com.hr.referentiel.dto.WorkflowInterneDtos.ResolutionLotRequest;
 import com.hr.referentiel.dto.WorkflowInterneDtos.ResolutionLotResponse;
 import com.hr.referentiel.service.FonctionService;
@@ -46,6 +47,12 @@ public class WorkflowReferentielInterneController {
 	@PostMapping("/workflow/resolutions")
 	public ResolutionLotResponse resoudreIntervenants(@Valid @RequestBody ResolutionLotRequest body) {
 		return resolutionService.resoudreLot(body);
+	}
+
+	@GetMapping("/workflow/population-simulation")
+	public List<CollaborateurSimulationDto> populationSimulation(
+			@RequestParam(name = "limite", defaultValue = "200") int limite) {
+		return resolutionService.populationSimulation(limite);
 	}
 
 	@GetMapping("/societe/calendrier")

@@ -20,7 +20,8 @@ import java.util.Set;
 /**
  * Registre data-driven des domaines de règles métier applicatives (BRMS unifié — D-P44).
  * Déclare pour chaque domaine ({@code TEMPS_TRAVAIL}, {@code POINTAGE}, {@code REGLES_DOCUMENTS},
- * {@code REGLES_CONGES}) ses variables, ses actions typées, ses presets et ses valeurs par défaut.
+ * {@code REGLES_CONGES}, {@code REGLES_FORMATIONS}, {@code REGLES_EVALUATIONS}) ses variables,
+ * ses actions typées, ses presets et ses valeurs par défaut.
  */
 public final class CatalogueReglesMetier {
 
@@ -28,6 +29,8 @@ public final class CatalogueReglesMetier {
 	public static final String OBJET_TYPE_POINTAGE = "POINTAGE";
 	public static final String OBJET_TYPE_REGLES_DOCUMENTS = "REGLES_DOCUMENTS";
 	public static final String OBJET_TYPE_REGLES_CONGES = "REGLES_CONGES";
+	public static final String OBJET_TYPE_REGLES_FORMATIONS = "REGLES_FORMATIONS";
+	public static final String OBJET_TYPE_REGLES_EVALUATIONS = "REGLES_EVALUATIONS";
 
 	public static final Set<String> VALEURS_CELLULE_JF_EXCLU = Set.of("VIDE", "ZERO", "RH", "A");
 
@@ -643,6 +646,194 @@ public final class CatalogueReglesMetier {
 			)
 	);
 
+	// ─── Domaine 5 : REGLES_FORMATIONS ───────────────────────────────────────
+
+	public static final List<VariableCatalogue> VARIABLES_REGLES_FORMATIONS = List.of(
+			new VariableCatalogue("origine", TypeVariable.LISTE, "Origine de la demande",
+					List.of("RESPONSABLE_OPERATIONNEL", "CHEF_DEPARTEMENT"), null),
+			VariableCatalogue.simple("cout_estime", TypeVariable.DECIMAL, "Coût estimé"),
+			VariableCatalogue.simple("duree_jours", TypeVariable.ENTIER, "Durée (jours)"),
+			VariableCatalogue.simple("nb_formations_annee", TypeVariable.ENTIER, "Nombre de formations sur l'année"),
+			VariableCatalogue.simple("budget_cumule_annee", TypeVariable.DECIMAL, "Budget cumulé sur l'année"),
+			VariableCatalogue.simple("direction", TypeVariable.TEXTE, "Direction"),
+			VariableCatalogue.simple("departement", TypeVariable.TEXTE, "Département"),
+			VariableCatalogue.simple("service", TypeVariable.TEXTE, "Service")
+	);
+
+	public static final List<ActionRegleMetierCatalogue> ACTIONS_REGLES_FORMATIONS = List.of(
+			actionEntier(
+					"anciennete_min_mois",
+					"Ancienneté minimale requise (mois)",
+					"Ancienneté minimale du demandeur pour demander une formation.",
+					"Éligibilité",
+					BigDecimal.ZERO,
+					BigDecimal.valueOf(120),
+					BigDecimal.ONE,
+					0),
+			actionDecimal(
+					"plafond_cout_formation",
+					"Plafond de coût par formation",
+					"Montant maximal autorisé par demande de formation (optionnel).",
+					"Budget & Quotas",
+					BigDecimal.ZERO,
+					BigDecimal.valueOf(1000000),
+					BigDecimal.valueOf(100),
+					null),
+			actionEntier(
+					"max_formations_par_an",
+					"Nombre max de formations par an",
+					"Quota annuel maximal de formations par demandeur (optionnel).",
+					"Budget & Quotas",
+					BigDecimal.ZERO,
+					BigDecimal.valueOf(50),
+					BigDecimal.ONE,
+					null),
+			actionEntier(
+					"delai_carence_jours",
+					"Délai de carence entre 2 formations (jours)",
+					"Intervalle minimal à respecter entre deux demandes de formation.",
+					"Budget & Quotas",
+					BigDecimal.ZERO,
+					BigDecimal.valueOf(365),
+					BigDecimal.ONE,
+					0),
+			actionBooleen(
+					"justification_obligatoire",
+					"Justification obligatoire (≥ 10 car.)",
+					"Exige un motif détaillé d'au moins 10 caractères à la soumission.",
+					"Contrôles",
+					Boolean.FALSE)
+	);
+
+	public static final List<PresetRegleMetierCatalogue> PRESETS_REGLES_FORMATIONS = List.of(
+			new PresetRegleMetierCatalogue(
+					"PRESET_FORM_ANCIENNETE_6M",
+					"Ancienneté minimale 6 mois",
+					"Exige au moins 6 mois d'ancienneté pour soumettre une demande de formation.",
+					new ReglesMetierDefinition(
+							"PREMIERE_CORRESPONDANCE",
+							List.of(),
+							actionsMap("anciennete_min_mois", 6)
+					)
+			),
+			new PresetRegleMetierCatalogue(
+					"PRESET_FORM_BUDGET_3000",
+					"Plafond de coût à 3 000",
+					"Plafonne le coût estimé d'une formation à 3 000.",
+					new ReglesMetierDefinition(
+							"PREMIERE_CORRESPONDANCE",
+							List.of(),
+							actionsMap("plafond_cout_formation", new BigDecimal("3000"))
+					)
+			),
+			new PresetRegleMetierCatalogue(
+					"PRESET_FORM_MAX_2_AN",
+					"Maximum 2 formations par an",
+					"Limite chaque demandeur à 2 formations par année civile.",
+					new ReglesMetierDefinition(
+							"PREMIERE_CORRESPONDANCE",
+							List.of(),
+							actionsMap("max_formations_par_an", 2)
+					)
+			)
+	);
+
+	// ─── Domaine 6 : REGLES_EVALUATIONS ──────────────────────────────────────
+
+	public static final List<VariableCatalogue> VARIABLES_REGLES_EVALUATIONS = List.of(
+			new VariableCatalogue("type_campagne", TypeVariable.LISTE, "Type de campagne",
+					List.of("SEMESTRIELLE", "ANNUELLE", "TRIMESTRIELLE"), null),
+			VariableCatalogue.simple("famille_metier", TypeVariable.TEXTE, "Famille métier"),
+			VariableCatalogue.simple("niveau_seniorite", TypeVariable.TEXTE, "Niveau de séniorité"),
+			VariableCatalogue.simple("direction", TypeVariable.TEXTE, "Direction"),
+			VariableCatalogue.simple("departement", TypeVariable.TEXTE, "Département"),
+			VariableCatalogue.simple("service", TypeVariable.TEXTE, "Service")
+	);
+
+	public static final List<ActionRegleMetierCatalogue> ACTIONS_REGLES_EVALUATIONS = List.of(
+			actionBooleen(
+					"eligible_campagne",
+					"Éligible à l'ouverture d'une évaluation",
+					"Détermine si le collaborateur est inclus dans la campagne d'évaluation.",
+					"Éligibilité campagne",
+					Boolean.TRUE),
+			actionEntier(
+					"anciennete_min_mois",
+					"Ancienneté minimale (mois)",
+					"Ancienneté minimale requise pour être évalué dans la campagne.",
+					"Éligibilité campagne",
+					BigDecimal.ZERO,
+					BigDecimal.valueOf(60),
+					BigDecimal.ONE,
+					0),
+			actionEntier(
+					"seuil_alerte_orange",
+					"Seuil d'alerte Orange (étoiles)",
+					"Écart minimal en étoiles déclenchant une alerte d'écart Orange.",
+					"Alertes d'écart",
+					BigDecimal.ONE,
+					BigDecimal.valueOf(4),
+					BigDecimal.ONE,
+					null),
+			actionEntier(
+					"seuil_alerte_rouge",
+					"Seuil d'alerte Rouge (étoiles)",
+					"Écart minimal en étoiles déclenchant une alerte d'écart Rouge.",
+					"Alertes d'écart",
+					BigDecimal.ONE,
+					BigDecimal.valueOf(4),
+					BigDecimal.ONE,
+					null),
+			actionBooleen(
+					"alerte_urgente_activee",
+					"Activer l'alerte Urgente (écart 5 vs 1)",
+					"Active le déclenchement d'une alerte Urgente en cas d'écart maximal (5 vs 1).",
+					"Alertes d'écart",
+					Boolean.TRUE)
+	);
+
+	public static final List<PresetRegleMetierCatalogue> PRESETS_REGLES_EVALUATIONS = List.of(
+			new PresetRegleMetierCatalogue(
+					"PRESET_EVAL_ANCIENNETE_3M",
+					"Ancienneté minimale 3 mois",
+					"Exige au moins 3 mois d'ancienneté pour être inclus dans une campagne.",
+					new ReglesMetierDefinition(
+							"PREMIERE_CORRESPONDANCE",
+							List.of(),
+							actionsMap("anciennete_min_mois", 3)
+					)
+			),
+			new PresetRegleMetierCatalogue(
+					"PRESET_EVAL_SEUILS_STRICTS",
+					"Seuils d'alerte stricts (Orange = 1, Rouge = 2)",
+					"Abaisse les seuils d'alerte d'écart à 1 étoile (Orange) et 2 étoiles (Rouge).",
+					new ReglesMetierDefinition(
+							"PREMIERE_CORRESPONDANCE",
+							List.of(),
+							actionsMap(
+									"seuil_alerte_orange", 1,
+									"seuil_alerte_rouge", 2)
+					)
+			),
+			new PresetRegleMetierCatalogue(
+					"PRESET_EVAL_SANS_URGENTE_TRIM",
+					"Désactiver l'alerte Urgente sur les campagnes trimestrielles",
+					"Désactive l'alerte Urgente uniquement lorsque le type de campagne est TRIMESTRIELLE.",
+					new ReglesMetierDefinition(
+							"PREMIERE_CORRESPONDANCE",
+							List.of(new RegleMetierItem(
+									"SANS_URGENTE_TRIM",
+									"Pas d'alerte Urgente en trimestriel",
+									"Désactive l'alerte Urgente pour les campagnes trimestrielles.",
+									true,
+									new ConditionFeuille("type_campagne", "egal", "TRIMESTRIELLE"),
+									actionsMap("alerte_urgente_activee", false)
+							)),
+							actionsMap("alerte_urgente_activee", true)
+					)
+			)
+	);
+
 	// ─── Index internes ──────────────────────────────────────────────────────
 
 	private static final Map<String, List<ActionRegleMetierCatalogue>> ACTIONS_PAR_OBJET;
@@ -656,6 +847,8 @@ public final class CatalogueReglesMetier {
 		actions.put(OBJET_TYPE_POINTAGE, ACTIONS_POINTAGE);
 		actions.put(OBJET_TYPE_REGLES_DOCUMENTS, ACTIONS_REGLES_DOCUMENTS);
 		actions.put(OBJET_TYPE_REGLES_CONGES, ACTIONS_REGLES_CONGES);
+		actions.put(OBJET_TYPE_REGLES_FORMATIONS, ACTIONS_REGLES_FORMATIONS);
+		actions.put(OBJET_TYPE_REGLES_EVALUATIONS, ACTIONS_REGLES_EVALUATIONS);
 		ACTIONS_PAR_OBJET = Collections.unmodifiableMap(actions);
 
 		Map<String, Map<String, ActionRegleMetierCatalogue>> specsParObjet = new LinkedHashMap<>();
@@ -676,6 +869,8 @@ public final class CatalogueReglesMetier {
 		presets.put(OBJET_TYPE_POINTAGE, PRESETS_POINTAGE);
 		presets.put(OBJET_TYPE_REGLES_DOCUMENTS, PRESETS_REGLES_DOCUMENTS);
 		presets.put(OBJET_TYPE_REGLES_CONGES, PRESETS_REGLES_CONGES);
+		presets.put(OBJET_TYPE_REGLES_FORMATIONS, PRESETS_REGLES_FORMATIONS);
+		presets.put(OBJET_TYPE_REGLES_EVALUATIONS, PRESETS_REGLES_EVALUATIONS);
 		PRESETS_PAR_OBJET = Collections.unmodifiableMap(presets);
 	}
 

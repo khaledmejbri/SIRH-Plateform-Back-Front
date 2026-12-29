@@ -17,6 +17,7 @@ import com.hr.evaluation.repository.AlerteEcartRepository;
 import com.hr.evaluation.repository.EvaluationAnswerRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -54,6 +55,7 @@ public class AlerteEcartService {
     private final ReferentielFicheClient ficheClient;
     private final ApplicationEventPublisher eventPublisher;
     private final ParametresEvaluation parametres;
+    private ReglesEvaluationsService reglesEvaluationsService;
 
     public AlerteEcartService(AlerteEcartRepository alerteRepository,
                               EvaluationAnswerRepository answerRepository,
@@ -69,8 +71,72 @@ public class AlerteEcartService {
         this.parametres = parametres;
     }
 
+    @Autowired(required = false)
+    public void setReglesEvaluationsService(ReglesEvaluationsService reglesEvaluationsService) {
+        this.reglesEvaluationsService = reglesEvaluationsService;
+    }
+
+    /**
+     * Calcule le niveau d'alerte d'un écart en appliquant les surcharges dynamiques {@code REGLES_EVALUATIONS}
+     * (D-P45) tout en conservant le repli vers {@link ParametresEvaluation#niveau(int)}.
+     */
+    public String niveauSelonPolitique(int ecart, int noteCollab, int noteRo, PolitiqueEvaluations pol) {
+        PolitiqueEvaluations effective = pol != null ? pol : PolitiqueEvaluations.STANDARD;
+        boolean urgenceDesactivee = !effective.alerteUrgenteActivee();
+        boolean estCasUrgence5vs1 = (noteCollab == 5 && noteRo == 1) || (noteCollab == 1 && noteRo == 5);
+
+        String niveau;
+        if (effective.seuilAlerteRouge() != null || effective.seuilAlerteOrange() != null) {
+            int seuilRouge = effective.seuilAlerteRouge() != null
+                    ? effective.seuilAlerteRouge()
+                    : seuilDefaut("ROUGE", 3);
+            int seuilOrange = effective.seuilAlerteOrange() != null
+                    ? effective.seuilAlerteOrange()
+                    : seuilDefaut("ORANGE", 2);
+            if (seuilOrange > seuilRouge) {
+                seuilOrange = seuilRouge;
+            }
+            int seuilUrgente = seuilDefaut("URGENTE", 4);
+            if (!urgenceDesactivee && urgenteActiveDansParametres() && ecart >= seuilUrgente) {
+                niveau = "URGENTE";
+            } else if (ecart >= seuilRouge) {
+                niveau = "ROUGE";
+            } else if (ecart >= seuilOrange) {
+                niveau = "ORANGE";
+            } else {
+                niveau = NiveauAlerte.ALIGNE;
+            }
+        } else {
+            niveau = parametres.niveau(ecart);
+        }
+        if (urgenceDesactivee && (estCasUrgence5vs1 || "URGENTE".equals(niveau)) && "URGENTE".equals(niveau)) {
+            niveau = "ROUGE";
+        }
+        return niveau;
+    }
+
     /** Notes valides d'une compétence : collaborateur et RO en étoiles 1 à 5. */
     private record Notes(int collaborateur, int ro) {
+    }
+
+    /**
+     * Données HTTP préchargées hors transaction ({@code FicheEvaluation} collaborateur/supérieur et
+     * {@link PolitiqueEvaluations}) afin d'éviter tout appel réseau sous verrou {@code FOR UPDATE} (B7, D-P45).
+     */
+    public record ContextePrecharge(
+            Optional<FicheEvaluation> ficheCollaborateur,
+            Optional<FicheEvaluation> ficheSuperieur,
+            PolitiqueEvaluations politique) {
+
+        public ContextePrecharge {
+            ficheCollaborateur = ficheCollaborateur != null ? ficheCollaborateur : Optional.empty();
+            ficheSuperieur = ficheSuperieur != null ? ficheSuperieur : Optional.empty();
+            politique = politique != null ? politique : PolitiqueEvaluations.STANDARD;
+        }
+
+        public static ContextePrecharge standard() {
+            return new ContextePrecharge(Optional.empty(), Optional.empty(), PolitiqueEvaluations.STANDARD);
+        }
     }
 
     // ----------------------------------------------------------------------------------------------------------
@@ -84,15 +150,46 @@ public class AlerteEcartService {
      */
     @Transactional
     public Optional<AlerteEcart> detecter(Evaluation evaluation) {
+        return detecterInterne(evaluation, null);
+    }
+
+    /**
+     * Variante sans appel HTTP interne : utilise le contexte préchargé hors transaction (B7, D-P45).
+     */
+    @Transactional
+    public Optional<AlerteEcart> detecter(Evaluation evaluation, ContextePrecharge contexte) {
+        return detecterInterne(evaluation, contexte != null ? contexte : ContextePrecharge.standard());
+    }
+
+    private Optional<AlerteEcart> detecterInterne(Evaluation evaluation, ContextePrecharge contexte) {
         if (alerteRepository.findByEvaluationId(evaluation.getId()).isPresent()) {
             return Optional.empty();
         }
         List<EvaluationQuestion> questions = templateTechnique.questions(evaluation);
         Map<EvaluationQuestion, Notes> notes = notesParQuestion(evaluation, questions);
+        if (notes.isEmpty()) {
+            return Optional.empty();
+        }
+
+        Optional<FicheEvaluation> ficheCollab;
+        PolitiqueEvaluations politique;
+        if (contexte != null) {
+            ficheCollab = contexte.ficheCollaborateur();
+            politique = contexte.politique();
+        } else {
+            ficheCollab = reglesEvaluationsService != null
+                    ? fiche(evaluation.getCollaborateurIdentifiant())
+                    : null;
+            politique = resoudrePolitique(evaluation,
+                    ficheCollab != null ? ficheCollab.orElse(null) : null);
+        }
 
         List<Map.Entry<EvaluationQuestion, Notes>> enEcart = notes.entrySet().stream()
-                .filter(e -> NiveauAlerte.estAlerte(
-                        parametres.niveau(EcartEtoiles.ecart(e.getValue().collaborateur(), e.getValue().ro()))))
+                .filter(e -> NiveauAlerte.estAlerte(niveauSelonPolitique(
+                        EcartEtoiles.ecart(e.getValue().collaborateur(), e.getValue().ro()),
+                        e.getValue().collaborateur(),
+                        e.getValue().ro(),
+                        politique)))
                 .toList();
         if (enEcart.isEmpty()) {
             return Optional.empty();
@@ -109,11 +206,11 @@ public class AlerteEcartService {
         alerte.setSuperieurFicheId(evaluation.getSuperieurIdentifiant());
         alerte.setSuperieurCompteId(evaluation.getSuperieurCompteId());
         alerte.setSuperieurNom(evaluation.getSuperieurNom());
-        completerSnapshot(alerte);
+        completerSnapshot(alerte, ficheCollab, contexte != null ? contexte.ficheSuperieur() : null, contexte == null);
 
         String niveauMax = NiveauAlerte.ALIGNE;
         for (Map.Entry<EvaluationQuestion, Notes> entree : enEcart) {
-            AlerteEcartLigne ligne = nouvelleLigne(entree.getKey(), entree.getValue(), maintenant);
+            AlerteEcartLigne ligne = nouvelleLigne(entree.getKey(), entree.getValue(), maintenant, politique);
             alerte.ajouterLigne(ligne);
             niveauMax = parametres.max(niveauMax, ligne.getNiveauActuel());
         }
@@ -142,6 +239,21 @@ public class AlerteEcartService {
      */
     @Transactional
     public void recalculerSiNecessaire(Evaluation evaluation, EvaluationQuestion question) {
+        recalculerSiNecessaireInterne(evaluation, question, null);
+    }
+
+    /**
+     * Variante sans appel HTTP interne : utilise le contexte préchargé hors transaction (B7, D-P45).
+     */
+    @Transactional
+    public void recalculerSiNecessaire(
+            Evaluation evaluation, EvaluationQuestion question, ContextePrecharge contexte) {
+        recalculerSiNecessaireInterne(evaluation, question,
+                contexte != null ? contexte : ContextePrecharge.standard());
+    }
+
+    private void recalculerSiNecessaireInterne(
+            Evaluation evaluation, EvaluationQuestion question, ContextePrecharge contexte) {
         if (evaluation.getValidationSuperieurPar() == null) {
             return;
         }
@@ -152,14 +264,31 @@ public class AlerteEcartService {
         }
         Optional<AlerteEcart> existante = alerteRepository.findByEvaluationIdForUpdate(evaluation.getId());
         if (existante.isEmpty()) {
-            detecter(evaluation); // Q-C : un écart apparu après la validation crée l'alerte
+            detecterInterne(evaluation, contexte); // Q-C : un écart apparu après la validation crée l'alerte
             return;
         }
-        recalculer(existante.get(), notesParQuestion(evaluation, questions));
+        recalculer(existante.get(), evaluation, notesParQuestion(evaluation, questions), contexte);
     }
 
-    private void recalculer(AlerteEcart alerte, Map<EvaluationQuestion, Notes> notes) {
+    private void recalculer(
+            AlerteEcart alerte,
+            Evaluation evaluation,
+            Map<EvaluationQuestion, Notes> notes,
+            ContextePrecharge contexte) {
         Instant maintenant = Instant.now();
+        Optional<FicheEvaluation> ficheCollab;
+        PolitiqueEvaluations politique;
+        if (contexte != null) {
+            ficheCollab = contexte.ficheCollaborateur();
+            politique = contexte.politique();
+        } else {
+            ficheCollab = (reglesEvaluationsService != null)
+                    ? fiche(alerte.getCollaborateurFicheId())
+                    : null;
+            politique = resoudrePolitique(evaluation,
+                    ficheCollab != null ? ficheCollab.orElse(null) : null);
+        }
+
         Map<UUID, AlerteEcartLigne> lignes = new HashMap<>();
         for (AlerteEcartLigne ligne : alerte.getLignes()) {
             lignes.put(ligne.getQuestionIdentifiant(), ligne);
@@ -170,6 +299,7 @@ public class AlerteEcartService {
             EvaluationQuestion question = entree.getKey();
             Notes n = entree.getValue();
             int ecart = EcartEtoiles.ecart(n.collaborateur(), n.ro());
+            String niveau = niveauSelonPolitique(ecart, n.collaborateur(), n.ro(), politique);
             AlerteEcartLigne ligne = lignes.get(question.getId());
             if (ligne != null) {
                 if (ligne.getEtoilesCollaborateurActuelles() != n.collaborateur()
@@ -177,7 +307,7 @@ public class AlerteEcartService {
                     ligne.setEtoilesCollaborateurActuelles(n.collaborateur());
                     ligne.setEtoilesRoActuelles(n.ro());
                     ligne.setEcartActuel(ecart);
-                    ligne.setNiveauActuel(parametres.niveau(ecart));
+                    ligne.setNiveauActuel(niveau);
                     ligne.setSensActuel(EcartEtoiles.sens(n.collaborateur(), n.ro()));
                     ligne.setModifieeLe(maintenant);
                     modifie = true;
@@ -186,8 +316,8 @@ public class AlerteEcartService {
                         || ligne.getEtoilesRoActuelles() != ligne.getEtoilesRoDetection()) {
                     alerte.setNotesModifieesApresDetection(true); // indicateur collant
                 }
-            } else if (NiveauAlerte.estAlerte(parametres.niveau(ecart))) {
-                alerte.ajouterLigne(nouvelleLigne(question, n, maintenant));
+            } else if (NiveauAlerte.estAlerte(niveau)) {
+                alerte.ajouterLigne(nouvelleLigne(question, n, maintenant, politique));
                 alerte.setNotesModifieesApresDetection(true);
                 modifie = true;
             }
@@ -218,7 +348,7 @@ public class AlerteEcartService {
         }
 
         if (alerte.getCollaborateurMatricule() == null) {
-            completerSnapshot(alerte); // nouvel essai tant que le référentiel n'a pas répondu
+            completerSnapshot(alerte, ficheCollab, contexte != null ? contexte.ficheSuperieur() : null, contexte == null);
         }
         if (modifie || !nouveau.equals(ancien) || reouverture) {
             alerte.setModifieeLe(maintenant);
@@ -264,9 +394,10 @@ public class AlerteEcartService {
         return resultat;
     }
 
-    private AlerteEcartLigne nouvelleLigne(EvaluationQuestion question, Notes n, Instant maintenant) {
+    private AlerteEcartLigne nouvelleLigne(
+            EvaluationQuestion question, Notes n, Instant maintenant, PolitiqueEvaluations politique) {
         int ecart = EcartEtoiles.ecart(n.collaborateur(), n.ro());
-        String niveau = parametres.niveau(ecart);
+        String niveau = niveauSelonPolitique(ecart, n.collaborateur(), n.ro(), politique);
         SensEcart sens = EcartEtoiles.sens(n.collaborateur(), n.ro());
         AlerteEcartLigne ligne = new AlerteEcartLigne();
         ligne.setQuestionIdentifiant(question.getId());
@@ -290,8 +421,15 @@ public class AlerteEcartService {
      * Matricule, unité et comptes manquants lus au référentiel. Référentiel indisponible : l'alerte est créée quand
      * même (champs nuls, avertissement).
      */
-    private void completerSnapshot(AlerteEcart alerte) {
-        fiche(alerte.getCollaborateurFicheId()).ifPresent(f -> {
+    private void completerSnapshot(
+            AlerteEcart alerte,
+            Optional<FicheEvaluation> fichePrechargee,
+            Optional<FicheEvaluation> ficheSuperieurPrechargee,
+            boolean autoriserHttp) {
+        Optional<FicheEvaluation> ficheCollab = fichePrechargee != null
+                ? fichePrechargee
+                : (autoriserHttp ? fiche(alerte.getCollaborateurFicheId()) : Optional.empty());
+        ficheCollab.ifPresent(f -> {
             alerte.setCollaborateurMatricule(f.matricule());
             alerte.setCollaborateurUniteId(f.uniteIdentifiant());
             alerte.setCollaborateurUniteLibelle(f.uniteLibelle());
@@ -303,7 +441,10 @@ public class AlerteEcartService {
             }
         });
         if (alerte.getSuperieurCompteId() == null || alerte.getSuperieurNom() == null) {
-            fiche(alerte.getSuperieurFicheId()).ifPresent(f -> {
+            Optional<FicheEvaluation> ficheSuperieur = ficheSuperieurPrechargee != null
+                    ? ficheSuperieurPrechargee
+                    : (autoriserHttp ? fiche(alerte.getSuperieurFicheId()) : Optional.empty());
+            ficheSuperieur.ifPresent(f -> {
                 if (alerte.getSuperieurCompteId() == null) {
                     alerte.setSuperieurCompteId(f.compteUtilisateurId());
                 }
@@ -312,6 +453,36 @@ public class AlerteEcartService {
                 }
             });
         }
+    }
+
+    private PolitiqueEvaluations resoudrePolitique(Evaluation evaluation, FicheEvaluation fiche) {
+        if (reglesEvaluationsService == null) {
+            return PolitiqueEvaluations.STANDARD;
+        }
+        String typeCampagne = (evaluation.getCampaign() != null && evaluation.getCampaign().getType() != null)
+                ? evaluation.getCampaign().getType().name()
+                : null;
+        try {
+            PolitiqueEvaluations pol = reglesEvaluationsService.resoudrePourEvaluation(typeCampagne, fiche);
+            return pol != null ? pol : PolitiqueEvaluations.STANDARD;
+        } catch (RuntimeException ex) {
+            log.warn("Résolution REGLES_EVALUATIONS impossible pour l'évaluation {} : {}",
+                    evaluation.getId(), ex.getClass().getSimpleName());
+            return PolitiqueEvaluations.STANDARD;
+        }
+    }
+
+    private int seuilDefaut(String code, int repli) {
+        int s = parametres.seuil(code);
+        return s > 0 ? s : repli;
+    }
+
+    private boolean urgenteActiveDansParametres() {
+        List<NiveauAlerte> actifs = parametres.niveauxActifs();
+        if (actifs.isEmpty()) {
+            return true;
+        }
+        return actifs.stream().anyMatch(n -> "URGENTE".equals(n.code()));
     }
 
     private Optional<FicheEvaluation> fiche(UUID ficheId) {

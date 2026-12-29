@@ -29,6 +29,8 @@ public interface WfModeleRepository extends JpaRepository<WfModele, UUID> {
 
 	List<WfModele> findByObjetTypeAndActifTrue(String objetType);
 
+	Optional<WfModele> findFirstByObjetTypeAndSousTypeIsNullOrderByActifDescModifieLeDesc(String objetType);
+
 	@Query("""
 			SELECT m FROM WfModele m
 			WHERE (:objetType IS NULL OR m.objetType = :objetType)

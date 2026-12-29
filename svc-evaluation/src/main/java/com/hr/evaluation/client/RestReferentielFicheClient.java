@@ -2,6 +2,7 @@ package com.hr.evaluation.client;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.hr.commun.societe.SocieteContexte;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -11,10 +12,12 @@ import java.util.UUID;
 
 /**
  * Appel {@code GET /internal/referentiel/collaborateurs/{id}/fiche-evaluation} (jeton interne, non routé par la
- * gateway). Délais d'attente configurables : l'appel est fait pendant la validation du RO.
+ * gateway). Délais d'attente configurables ; préchargé hors transaction avant les verrous d'évaluation (D-P45).
  */
 @Component
 public class RestReferentielFicheClient implements ReferentielFicheClient {
+
+	private static final String EN_TETE_SOCIETE = "X-Societe-Id";
 
 	private final RestClient restClient;
 	private final String jetonInterne;
@@ -28,26 +31,51 @@ public class RestReferentielFicheClient implements ReferentielFicheClient {
 		this.jetonInterne = jetonInterne;
 	}
 
+	/** Constructeur de test permettant d'injecter un {@link RestClient} personnalisé. */
+	public RestReferentielFicheClient(RestClient restClient, String jetonInterne) {
+		this.restClient = restClient;
+		this.jetonInterne = jetonInterne;
+	}
+
 	@Override
 	public Optional<FicheEvaluation> ficheEvaluation(UUID ficheId) {
-		Dto dto = restClient.get()
+		var req = restClient.get()
 				.uri("/internal/referentiel/collaborateurs/{id}/fiche-evaluation", ficheId)
-				.header("X-Internal-Token", jetonInterne)
-				.exchange((requete, reponse) -> {
-					int statut = reponse.getStatusCode().value();
-					if (statut == 404) {
-						return null;
-					}
-					if (reponse.getStatusCode().isError()) {
-						throw new IllegalStateException("Référentiel : statut " + statut);
-					}
-					return reponse.bodyTo(Dto.class);
-				});
+				.header("X-Internal-Token", jetonInterne);
+		Optional<UUID> societeId = SocieteContexte.couranteOuVide();
+		if (societeId.isPresent() && !SocieteContexte.AUCUNE.equals(societeId.get())) {
+			req = req.header(EN_TETE_SOCIETE, societeId.get().toString());
+		}
+		Dto dto = req.exchange((requete, reponse) -> {
+			int statut = reponse.getStatusCode().value();
+			if (statut == 404) {
+				return null;
+			}
+			if (reponse.getStatusCode().isError()) {
+				throw new IllegalStateException("Référentiel : statut " + statut);
+			}
+			return reponse.bodyTo(Dto.class);
+		});
 		if (dto == null) {
 			return Optional.empty();
 		}
-		return Optional.of(new FicheEvaluation(dto.identifiant, dto.compteUtilisateurId, dto.matricule,
-				dto.nomComplet, dto.uniteIdentifiant, dto.uniteLibelle, dto.statut));
+		return Optional.of(new FicheEvaluation(
+				dto.identifiant,
+				dto.compteUtilisateurId,
+				dto.matricule,
+				dto.nomComplet,
+				dto.uniteIdentifiant,
+				dto.uniteLibelle,
+				dto.statut,
+				dto.familleMetier,
+				dto.niveauSeniorite,
+				dto.direction,
+				dto.departement,
+				dto.service,
+				dto.profilAcces,
+				dto.typeNoeud,
+				dto.ancienneteMois,
+				dto.estManager));
 	}
 
 	@JsonIgnoreProperties(ignoreUnknown = true)
@@ -66,5 +94,23 @@ public class RestReferentielFicheClient implements ReferentielFicheClient {
 		String uniteLibelle;
 		@JsonProperty("statut")
 		String statut;
+		@JsonProperty("famille_metier")
+		String familleMetier;
+		@JsonProperty("niveau_seniorite")
+		String niveauSeniorite;
+		@JsonProperty("direction")
+		String direction;
+		@JsonProperty("departement")
+		String departement;
+		@JsonProperty("service")
+		String service;
+		@JsonProperty("profil_acces")
+		String profilAcces;
+		@JsonProperty("type_noeud")
+		String typeNoeud;
+		@JsonProperty("anciennete_mois")
+		Integer ancienneteMois;
+		@JsonProperty("est_manager")
+		Boolean estManager;
 	}
 }

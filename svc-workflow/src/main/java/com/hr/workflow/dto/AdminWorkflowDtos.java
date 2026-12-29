@@ -1,5 +1,6 @@
 package com.hr.workflow.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.hr.workflow.definition.DefinitionWorkflow;
@@ -12,6 +13,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import tools.jackson.databind.JsonNode;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -221,6 +223,85 @@ public final class AdminWorkflowDtos {
 			@JsonProperty("apres") Map<String, Object> apres,
 			@JsonProperty("auteur_nom") String auteurNom,
 			@JsonProperty("horodatage") Instant horodatage
+	) {
+	}
+
+	// ─── Dry-Run Effectif Réel (Lot R3) ──────────────────────────────────────
+
+	public record SimulerEffectifRequest(
+			@JsonProperty("definition") JsonNode definition,
+			@JsonProperty("variables_contexte") Map<String, Object> variablesContexte,
+			@JsonProperty("limite") Integer limite
+	) {
+	}
+
+	public record RepartitionRegleDto(
+			@JsonProperty("cle_regle") String cleRegle,
+			@JsonProperty("libelle_regle") String libelleRegle,
+			@JsonProperty("utilise_defaut") boolean utiliseDefaut,
+			@JsonProperty("nb_collaborateurs") int nbCollaborateurs,
+			@JsonProperty("pourcentage") BigDecimal pourcentage,
+			@JsonProperty("exemples_noms") List<String> exemplesNoms,
+			@JsonProperty("actions_finales") Map<String, Object> actionsFinales
+	) {
+	}
+
+	public record SimulationEffectifResponse(
+			@JsonProperty("objet_type") String objetType,
+			@JsonProperty("mode_evaluation") String modeEvaluation,
+			@JsonProperty("total_evalues") int totalEvalues,
+			@JsonProperty("limite_appliquee") int limiteAppliquee,
+			@JsonProperty("repartition") List<RepartitionRegleDto> repartition
+	) {
+	}
+
+	// ─── Import / Export Packs JSON signés SHA-256 (Lot R3) ──────────────────
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	public record ModelePackDto(
+			@JsonProperty("code") String code,
+			@JsonProperty("libelle") String libelle,
+			@JsonProperty("description") String description,
+			@JsonProperty("objet_type") String objetType,
+			@JsonProperty("numero_version_source") Integer numeroVersionSource,
+			@JsonProperty("statut_version_source") String statutVersionSource,
+			@JsonProperty("definition") DefinitionWorkflow definition
+	) {
+	}
+
+	public record PackReglesDto(
+			@JsonProperty("format_pack") int formatPack,
+			@JsonProperty("exporte_le") Instant exporteLe,
+			@JsonProperty("nb_modeles") int nbModeles,
+			@JsonProperty("sha256") String sha256,
+			@JsonProperty("modeles") List<ModelePackDto> modeles
+	) {
+	}
+
+	@JsonIgnoreProperties({"exporte_le", "nb_modeles"})
+	public record ImporterPackRequest(
+			@JsonProperty("format_pack") Integer formatPack,
+			@JsonProperty("sha256") String sha256,
+			@JsonProperty("modeles") List<ModelePackDto> modeles
+	) {
+	}
+
+	public record DetailImportPackDto(
+			@JsonProperty("code") String code,
+			@JsonProperty("libelle") String libelle,
+			@JsonProperty("objet_type") String objetType,
+			@JsonProperty("action") String action,
+			@JsonProperty("modele_id") UUID modeleId,
+			@JsonProperty("version_id") UUID versionId,
+			@JsonProperty("numero_version") int numeroVersion
+	) {
+	}
+
+	public record ImportPackResponse(
+			@JsonProperty("importes") int importes,
+			@JsonProperty("crees") int crees,
+			@JsonProperty("brouillons_mis_a_jour") int brouillonsMisAJour,
+			@JsonProperty("details") List<DetailImportPackDto> details
 	) {
 	}
 }

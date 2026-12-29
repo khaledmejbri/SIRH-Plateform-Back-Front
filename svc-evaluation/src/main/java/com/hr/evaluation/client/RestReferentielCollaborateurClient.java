@@ -2,6 +2,7 @@ package com.hr.evaluation.client;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.hr.commun.societe.SocieteContexte;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,12 +15,14 @@ import org.springframework.web.client.RestClient;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Component
 public class RestReferentielCollaborateurClient implements ReferentielCollaborateurClient {
 
 	private static final Logger log = LoggerFactory.getLogger(RestReferentielCollaborateurClient.class);
+	private static final String EN_TETE_SOCIETE = "X-Societe-Id";
 
 	private final RestClient restClient;
 	private final String jetonInterne;
@@ -39,17 +42,18 @@ public class RestReferentielCollaborateurClient implements ReferentielCollaborat
 			String bearer = bearerOrEmpty();
 			// Activation par la RH : jeton de l'utilisateur. Lancement automatique (SCRUM-42) : aucun utilisateur,
 			// endpoint interne du référentiel protégé par le jeton partagé.
-			Dto[] body = bearer.isEmpty()
+			var req = bearer.isEmpty()
 					? restClient.get()
 							.uri("/internal/referentiel/collaborateurs/actifs-evaluation")
 							.header("X-Internal-Token", jetonInterne)
-							.retrieve()
-							.body(Dto[].class)
 					: restClient.get()
 							.uri("/api/referentiel/v1/collaborateurs/actifs-evaluation")
-							.header(HttpHeaders.AUTHORIZATION, bearer)
-							.retrieve()
-							.body(Dto[].class);
+							.header(HttpHeaders.AUTHORIZATION, bearer);
+			Optional<UUID> societeId = SocieteContexte.couranteOuVide();
+			if (societeId.isPresent() && !SocieteContexte.AUCUNE.equals(societeId.get())) {
+				req = req.header(EN_TETE_SOCIETE, societeId.get().toString());
+			}
+			Dto[] body = req.retrieve().body(Dto[].class);
 			if (body == null || body.length == 0) {
 				return List.of();
 			}
@@ -67,7 +71,13 @@ public class RestReferentielCollaborateurClient implements ReferentielCollaborat
 							d.superieurCompteUtilisateurId,
 							d.superieurNomComplet,
 							d.familleMetierLibelle,
-							d.niveauSenioriteLibelle))
+							d.niveauSenioriteLibelle,
+							d.direction,
+							d.departement,
+							d.service,
+							d.typeNoeud,
+							d.ancienneteMois,
+							d.estManager))
 					.toList();
 		} catch (Exception ex) {
 			log.error("Échec lecture population ACTIF depuis référentiel: {}", ex.getMessage());
@@ -114,5 +124,20 @@ public class RestReferentielCollaborateurClient implements ReferentielCollaborat
 		@JsonProperty("niveau_seniorite_libelle")
 		@com.fasterxml.jackson.annotation.JsonAlias("niveauSenioriteLibelle")
 		String niveauSenioriteLibelle;
+		@JsonProperty("direction")
+		String direction;
+		@JsonProperty("departement")
+		String departement;
+		@JsonProperty("service")
+		String service;
+		@JsonProperty("type_noeud")
+		@com.fasterxml.jackson.annotation.JsonAlias({"demandeur_type_noeud", "typeNoeud"})
+		String typeNoeud;
+		@JsonProperty("anciennete_mois")
+		@com.fasterxml.jackson.annotation.JsonAlias({"demandeur_anciennete_mois", "ancienneteMois"})
+		Integer ancienneteMois;
+		@JsonProperty("est_manager")
+		@com.fasterxml.jackson.annotation.JsonAlias({"demandeur_est_manager", "estManager"})
+		Boolean estManager;
 	}
 }

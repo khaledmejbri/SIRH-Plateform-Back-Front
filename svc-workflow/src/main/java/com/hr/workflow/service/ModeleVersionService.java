@@ -675,8 +675,7 @@ public class ModeleVersionService {
 	}
 
 	private DefinitionWorkflow definitionParDefaut(String objetType) {
-		if (CatalogueTypesObjet.OBJET_TYPE_POINTAGE.equals(objetType)
-				|| CatalogueTypesObjet.OBJET_TYPE_TEMPS_TRAVAIL.equals(objetType)) {
+		if (estTypeReglesMetier(objetType)) {
 			return new DefinitionWorkflow(
 					1,
 					objetType,

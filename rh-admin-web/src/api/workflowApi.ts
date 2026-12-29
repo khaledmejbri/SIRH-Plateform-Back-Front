@@ -185,6 +185,59 @@ export type SimulationReglesResponse = {
   actions_finales: ActionsTempsTravail;
 };
 
+export type RepartitionRegleEffectif = {
+  cle_regle: string;
+  libelle_regle: string;
+  utilise_defaut: boolean;
+  nb_collaborateurs: number;
+  pourcentage: number;
+  exemples_noms: string[];
+  actions_finales: ActionsRegleMetier;
+};
+
+export type SimulationEffectifResponse = {
+  objet_type?: string;
+  mode_evaluation: ModeEvaluationRegles;
+  total_evalues: number;
+  limite_appliquee?: number;
+  repartition: RepartitionRegleEffectif[];
+};
+
+export type ModelePackRegles = {
+  code: string;
+  libelle: string;
+  description?: string | null;
+  objet_type: string;
+  numero_version_source?: number | null;
+  statut_version_source?: string | null;
+  definition: DefinitionWorkflow;
+};
+
+export type PackReglesDto = {
+  format_pack: number;
+  exporte_le: string;
+  nb_modeles: number;
+  sha256: string;
+  modeles: ModelePackRegles[];
+};
+
+export type DetailImportPack = {
+  code: string;
+  libelle?: string;
+  objet_type: string;
+  action: 'CREE' | 'BROUILLON_MIS_A_JOUR' | 'NOUVEAU_BROUILLON' | string;
+  modele_id?: string;
+  version_id?: string;
+  numero_version: number;
+};
+
+export type ImportPackResponse = {
+  importes: number;
+  crees: number;
+  brouillons_mis_a_jour: number;
+  details: DetailImportPack[];
+};
+
 export type DefinitionWorkflow = {
   format: number;
   objet_type: string;
@@ -245,10 +298,20 @@ export type CatalogueWorkflow = {
   presets_regles_metier?: Record<string, PresetRegleCatalogue[]>;
 };
 
+const DOMAINES_REGLES_METIER_FALLBACK: ReadonlySet<string> = new Set([
+  'TEMPS_TRAVAIL',
+  'POINTAGE',
+  'REGLES_DOCUMENTS',
+  'REGLES_CONGES',
+  'REGLES_FORMATIONS',
+  'REGLES_EVALUATIONS',
+]);
+
 /**
  * Détermine si un type d'objet relève du moteur de règles métier (`REGLES_METIER`)
  * ou d'un circuit d'approbation (`CIRCUIT_VALIDATION`).
- * Repli rétro-compatible : `TEMPS_TRAVAIL` et `POINTAGE` sont traités comme `REGLES_METIER`.
+ * Repli rétro-compatible : inclut `TEMPS_TRAVAIL`, `POINTAGE`, `REGLES_DOCUMENTS`,
+ * `REGLES_CONGES`, `REGLES_FORMATIONS` et `REGLES_EVALUATIONS`.
  */
 export function estTypeReglesMetier(
   type: TypeObjetCatalogue | string | null | undefined,
@@ -262,7 +325,7 @@ export function estTypeReglesMetier(
       : type;
   if (entry?.nature === 'REGLES_METIER') return true;
   if (entry?.nature === 'CIRCUIT_VALIDATION') return false;
-  return objetType === 'TEMPS_TRAVAIL' || objetType === 'POINTAGE';
+  return DOMAINES_REGLES_METIER_FALLBACK.has(objetType);
 }
 
 export type ModeActivation = 'HERITE' | 'MOTEUR';
@@ -637,7 +700,7 @@ type CorpsErreurWorkflow = {
   erreurs?: ErreurDefinition[];
 };
 
-async function lireReponse<T>(res: Response): Promise<T> {
+async function lireErreurSiKo(res: Response): Promise<void> {
   if (res.status === 401) {
     clearToken();
     window.location.href = '/login';
@@ -657,6 +720,10 @@ async function lireReponse<T>(res: Response): Promise<T> {
       erreurs,
     );
   }
+}
+
+async function lireReponse<T>(res: Response): Promise<T> {
+  await lireErreurSiKo(res);
   if (res.status === 204) return undefined as T;
   const texte = await res.text();
   return (texte ? JSON.parse(texte) : undefined) as T;
@@ -670,6 +737,17 @@ async function appeler<T>(url: string, init: RequestInit = {}): Promise<T> {
     throw new WorkflowApiError('Le serveur ne répond pas.', 0);
   }
   return lireReponse<T>(res);
+}
+
+async function appelerTexte(url: string, init: RequestInit = {}): Promise<string> {
+  let res: Response;
+  try {
+    res = await apiFetch(url, init);
+  } catch {
+    throw new WorkflowApiError('Le serveur ne répond pas.', 0);
+  }
+  await lireErreurSiKo(res);
+  return res.text();
 }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
@@ -715,6 +793,12 @@ export function messageErreurWorkflow(e: unknown): string {
   if (e.status === 0) return 'Le serveur ne répond pas. Réessayez dans quelques instants.';
   if (e.code === 'PUBLICATION_QUATRE_YEUX') {
     return 'La publication doit être faite par une autre personne que l’auteur du brouillon.';
+  }
+  if (e.code === 'PACK_CORROMPU') {
+    return e.message || 'Le pack de règles est corrompu (signature SHA-256 invalide).';
+  }
+  if (e.code === 'PACK_INVALIDE') {
+    return e.message || 'Le format du pack de règles est invalide.';
   }
   if (e.status === 403) return e.message || 'Action non autorisée pour votre profil.';
   if (e.status >= 500) return 'Le service de workflow a rencontré une erreur. Réessayez plus tard.';
@@ -849,6 +933,52 @@ export function simulerReglesWorkflow(
   return appeler<SimulationReglesResponse>(`${ADMIN}/versions/${encodeURIComponent(versionId)}/simuler-regles`, {
     method: 'POST',
     ...jsonBody(corps),
+  });
+}
+
+export function simulerEffectifReglesWorkflow(
+  versionId: string,
+  corps: {
+    definition?: DefinitionWorkflow | null;
+    variables_contexte?: Record<string, unknown>;
+    limite?: number;
+  } = {},
+): Promise<SimulationEffectifResponse> {
+  return appeler<SimulationEffectifResponse>(
+    `${ADMIN}/versions/${encodeURIComponent(versionId)}/simuler-effectif`,
+    {
+      method: 'POST',
+      ...jsonBody(corps),
+    },
+  );
+}
+
+export function exporterPackReglesWorkflow(objetTypes?: string[]): Promise<PackReglesDto> {
+  const q = new URLSearchParams();
+  if (objetTypes && objetTypes.length > 0) {
+    q.set('objet_types', objetTypes.join(','));
+  }
+  const qs = q.toString();
+  return appeler<PackReglesDto>(`${ADMIN}/packs/exporter${qs ? `?${qs}` : ''}`);
+}
+
+/**
+ * Récupère le JSON brut renvoyé par le serveur sans `JSON.parse` → `JSON.stringify`,
+ * afin de préserver exactement la représentation numérique et l'empreinte SHA-256 à l'export.
+ */
+export function exporterPackReglesWorkflowBrut(objetTypes?: string[]): Promise<string> {
+  const q = new URLSearchParams();
+  if (objetTypes && objetTypes.length > 0) {
+    q.set('objet_types', objetTypes.join(','));
+  }
+  const qs = q.toString();
+  return appelerTexte(`${ADMIN}/packs/exporter${qs ? `?${qs}` : ''}`);
+}
+
+export function importerPackReglesWorkflow(pack: PackReglesDto): Promise<ImportPackResponse> {
+  return appeler<ImportPackResponse>(`${ADMIN}/packs/importer`, {
+    method: 'POST',
+    ...jsonBody(pack),
   });
 }
 

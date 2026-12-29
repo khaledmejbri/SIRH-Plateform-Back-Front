@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.hr.workflow.config.CacheConfig;
 import com.hr.workflow.config.WorkflowProperties;
+import com.hr.workflow.service.RegleMetierPublicationNotifier;
 import com.hr.workflow.web.WorkflowMetierException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -173,6 +174,29 @@ public class WorkflowReferentielClient {
 		});
 	}
 
+	/** Liste des collaborateurs actifs pour la simulation à l'échelle société (Dry-Run). */
+	public List<CollaborateurSimulation> populationSimulation(int limite) {
+		String societeId = RegleMetierPublicationNotifier.resoudreSocieteId();
+		return executerAvecCloison(() -> {
+			try {
+				RestClient.RequestHeadersSpec<?> req = restClient.get()
+						.uri(uri -> uri.path("/internal/referentiel/v1/workflow/population-simulation")
+								.queryParam("limite", limite)
+								.build())
+						.header(ENTETE_JETON, jetonInterne);
+				if (societeId != null && !societeId.isBlank()) {
+					req = req.header("X-Societe-Id", societeId);
+				}
+				List<CollaborateurSimulation> rep = req.retrieve()
+						.body(new ParameterizedTypeReference<List<CollaborateurSimulation>>() {
+						});
+				return rep != null ? rep : List.of();
+			} catch (RestClientException ex) {
+				throw referentielIndisponible(ex.getMessage());
+			}
+		});
+	}
+
 	/** Marque une fonction comme utilisée lors de la publication d'une version (D-W3-05). */
 	public void marquerFonctionUtilisee(String codeFonction) {
 		executerAvecCloison(() -> {
@@ -305,6 +329,24 @@ public class WorkflowReferentielClient {
 			@JsonProperty("date_debut") LocalDate dateDebut,
 			@JsonProperty("date_fin") LocalDate dateFin,
 			@JsonProperty("type_conge") String typeConge
+	) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record CollaborateurSimulation(
+			@JsonProperty("collaborateur_id") UUID collaborateurId,
+			@JsonProperty("nom_complet") String nomComplet,
+			@JsonProperty("direction") String direction,
+			@JsonProperty("departement") String departement,
+			@JsonProperty("service") String service,
+			@JsonProperty("qualification") String qualification,
+			@JsonProperty("affectation") String affectation,
+			@JsonProperty("famille_metier") String familleMetier,
+			@JsonProperty("niveau_seniorite") String niveauSeniorite,
+			@JsonProperty("demandeur_profil_acces") String demandeurProfilAcces,
+			@JsonProperty("demandeur_type_noeud") String demandeurTypeNoeud,
+			@JsonProperty("demandeur_anciennete_mois") Integer demandeurAncienneteMois,
+			@JsonProperty("demandeur_est_manager") Boolean demandeurEstManager
 	) {
 	}
 }

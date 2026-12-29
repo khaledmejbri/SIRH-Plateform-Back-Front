@@ -18,15 +18,20 @@ import com.hr.evaluation.repository.TechnicalTemplateRepository;
 import com.hr.evaluation.web.EvaluationMetierException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Service
 public class EvaluationCampaignService {
@@ -42,6 +47,9 @@ public class EvaluationCampaignService {
     private final ReferentielCollaborateurClient referentielClient;
     private final EvaluationEventPublisher eventPublisher;
     private final EvaluationParametresService parametresService;
+    private ReglesEvaluationsService reglesEvaluationsService;
+    private TransactionTemplate txLecture;
+    private TransactionTemplate txEcriture;
 
     public EvaluationCampaignService(
             EvaluationCampaignRepository campaignRepository,
@@ -60,6 +68,24 @@ public class EvaluationCampaignService {
         this.referentielClient = referentielClient;
         this.eventPublisher = eventPublisher;
         this.parametresService = parametresService;
+    }
+
+    @Autowired(required = false)
+    public void setReglesEvaluationsService(ReglesEvaluationsService reglesEvaluationsService) {
+        this.reglesEvaluationsService = reglesEvaluationsService;
+    }
+
+    @Autowired(required = false)
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        if (transactionManager != null) {
+            TransactionTemplate lecture = new TransactionTemplate(transactionManager);
+            lecture.setReadOnly(true);
+            this.txLecture = lecture;
+            this.txEcriture = new TransactionTemplate(transactionManager);
+        } else {
+            this.txLecture = null;
+            this.txEcriture = null;
+        }
     }
 
     /**
@@ -131,9 +157,10 @@ public class EvaluationCampaignService {
     }
 
     /**
-     * Active la campagne et crée les évaluations pour tous les ACTIFS (E4) + notifs (E5).
+     * Active la campagne et crée les évaluations pour tous les ACTIFS éligibles (E4) + notifs (E5).
+     * Aucun appel HTTP n'est exécuté dans une transaction (B7) :
+     * (1) lecture + vérifications ; (2) appels référentiel + BRMS hors transaction ; (3) écriture atomique.
      */
-    @Transactional
     public CampaignActivationResult activerCampagne(UUID campaignId) {
         return activerCampagne(campaignId, Instant.now());
     }
@@ -142,10 +169,93 @@ public class EvaluationCampaignService {
      * Variante à instant explicite (tests, D-E11) : l'activation n'est possible qu'à partir du jour de commencement
      * (Africa/Tunis, jour compris) ; avant, 422 {@code CAMPAGNE_NON_COMMENCEE} et rien n'est créé.
      */
-    @Transactional
     public CampaignActivationResult activerCampagne(UUID campaignId, Instant maintenant) {
-        EvaluationCampaign campaign = chargerCampagne(campaignId);
+        EvaluationCampaignType typeCampagne = executerEnLecture(() -> {
+            EvaluationCampaign campaign = chargerCampagne(campaignId);
+            verifierActivabilite(campaign, maintenant);
+            return campaign.getType();
+        });
 
+        // Hors transaction : chargement population référentiel + évaluation BRMS en 1 seul appel batch.
+        List<CollaborateurEvaluationSnapshot> population = referentielClient.listerActifsPourEvaluation();
+        Map<UUID, PolitiqueEvaluations> politiques = resoudrePolitiquesLot(campaignId, typeCampagne, population);
+
+        return executerEnEcriture(() -> {
+            EvaluationCampaign campaign = chargerCampagne(campaignId);
+            verifierActivabilite(campaign, maintenant);
+
+            campaign.setStatut(EvaluationCampaignStatus.ACTIVE);
+            campaignRepository.save(campaign);
+
+            int creees = 0;
+            int ignoresExistantes = 0;
+            int ignoresManager = 0;
+            int ignoresNonEligibles = 0;
+            int profilsIncomplets = 0;
+            int sansTemplateTechnique = 0;
+
+            for (CollaborateurEvaluationSnapshot collab : population) {
+                if (evaluationRepository.findByCampaignIdAndCollaborateurIdentifiant(campaignId, collab.identifiant())
+                        .isPresent()) {
+                    ignoresExistantes++;
+                    continue;
+                }
+                PolitiqueEvaluations pol = politiques.getOrDefault(collab.identifiant(), PolitiqueEvaluations.STANDARD);
+                if (!pol.eligibleCampagne()) {
+                    ignoresNonEligibles++;
+                    log.info("Activation campagne {}: collab {} ignoré (eligible_campagne=false)",
+                            campaignId, collab.identifiant());
+                    continue;
+                }
+                if (pol.ancienneteMinMois() > 0
+                        && collab.ancienneteMois() != null
+                        && collab.ancienneteMois() < pol.ancienneteMinMois()) {
+                    ignoresNonEligibles++;
+                    log.info("Activation campagne {}: collab {} ignoré (ancienneté {} mois < minimum {} mois)",
+                            campaignId, collab.identifiant(), collab.ancienneteMois(), pol.ancienneteMinMois());
+                    continue;
+                }
+                if (collab.superieurIdentifiant() == null) {
+                    ignoresManager++;
+                    log.warn("Activation campagne {}: collab {} ignoré (manager_manquant)",
+                            campaignId, collab.identifiant());
+                    continue;
+                }
+                try {
+                    Evaluation evaluation = workflowService.creerEvaluationDepuisSnapshot(
+                            campaign, collab.identifiant(), collab.superieurIdentifiant(),
+                            collab.familleMetierCode(), collab.niveauSeniorite());
+                    appliquerSnapshotIdentite(evaluation, collab);
+                    if (evaluation.isProfilMetierIncomplet()) {
+                        profilsIncomplets++;
+                    }
+                    if (evaluation.getTemplateCompetenceAssigne() == null) {
+                        sansTemplateTechnique++; // D-E13.a : prévenu, jamais bloqué
+                    }
+                    creees++;
+                    eventPublisher.publierEvaluationCampagneOuverte(evaluation, campaign.getNom());
+                } catch (IllegalStateException dup) {
+                    ignoresExistantes++;
+                }
+            }
+
+            if (ignoresNonEligibles > 0) {
+                log.info("Activation campagne {}: {} collaborateur(s) exclu(s) par REGLES_EVALUATIONS",
+                        campaignId, ignoresNonEligibles);
+            }
+
+            return new CampaignActivationResult(
+                    campaign.getId(),
+                    campaign.getStatut().name(),
+                    creees,
+                    ignoresExistantes,
+                    ignoresManager,
+                    profilsIncomplets,
+                    sansTemplateTechnique);
+        });
+    }
+
+    private void verifierActivabilite(EvaluationCampaign campaign, Instant maintenant) {
         if (campaign.getStatut() != EvaluationCampaignStatus.PLANIFIEE) {
             throw EvaluationMetierException.unprocessable("CAMPAGNE_STATUT_INVALIDE",
                     "Seule une campagne planifiee peut etre activee. Statut actuel: " + campaign.getStatut());
@@ -163,55 +273,14 @@ public class EvaluationCampaignService {
             throw EvaluationMetierException.unprocessable("CAMPAGNE_GENERIC_MANQUANT",
                     "Un template GENERIC publié et actif doit être assigné avant activation");
         }
+    }
 
-        campaign.setStatut(EvaluationCampaignStatus.ACTIVE);
-        campaignRepository.save(campaign);
+    private <T> T executerEnLecture(Supplier<T> action) {
+        return txLecture != null ? txLecture.execute(s -> action.get()) : action.get();
+    }
 
-        List<CollaborateurEvaluationSnapshot> population = referentielClient.listerActifsPourEvaluation();
-        int creees = 0;
-        int ignoresExistantes = 0;
-        int ignoresManager = 0;
-        int profilsIncomplets = 0;
-        int sansTemplateTechnique = 0;
-
-        for (CollaborateurEvaluationSnapshot collab : population) {
-            if (evaluationRepository.findByCampaignIdAndCollaborateurIdentifiant(campaignId, collab.identifiant())
-                    .isPresent()) {
-                ignoresExistantes++;
-                continue;
-            }
-            if (collab.superieurIdentifiant() == null) {
-                ignoresManager++;
-                log.warn("Activation campagne {}: collab {} ignoré (manager_manquant)",
-                        campaignId, collab.identifiant());
-                continue;
-            }
-            try {
-                Evaluation evaluation = workflowService.creerEvaluationDepuisSnapshot(
-                        campaign, collab.identifiant(), collab.superieurIdentifiant(),
-                        collab.familleMetierCode(), collab.niveauSeniorite());
-                appliquerSnapshotIdentite(evaluation, collab);
-                if (evaluation.isProfilMetierIncomplet()) {
-                    profilsIncomplets++;
-                }
-                if (evaluation.getTemplateCompetenceAssigne() == null) {
-                    sansTemplateTechnique++; // D-E13.a : prévenu, jamais bloqué
-                }
-                creees++;
-                eventPublisher.publierEvaluationCampagneOuverte(evaluation, campaign.getNom());
-            } catch (IllegalStateException dup) {
-                ignoresExistantes++;
-            }
-        }
-
-        return new CampaignActivationResult(
-                campaign.getId(),
-                campaign.getStatut().name(),
-                creees,
-                ignoresExistantes,
-                ignoresManager,
-                profilsIncomplets,
-                sansTemplateTechnique);
+    private <T> T executerEnEcriture(Supplier<T> action) {
+        return txEcriture != null ? txEcriture.execute(s -> action.get()) : action.get();
     }
 
     /**
@@ -351,6 +420,24 @@ public class EvaluationCampaignService {
             case TERMINEE -> "terminée";
             case ANNULEE -> "annulée";
         };
+    }
+
+    private Map<UUID, PolitiqueEvaluations> resoudrePolitiquesLot(
+            UUID campaignId,
+            EvaluationCampaignType type,
+            List<CollaborateurEvaluationSnapshot> population) {
+        if (reglesEvaluationsService == null || population == null || population.isEmpty()) {
+            return Map.of();
+        }
+        String typeCampagne = type != null ? type.name() : null;
+        try {
+            Map<UUID, PolitiqueEvaluations> res = reglesEvaluationsService.resoudreLot(typeCampagne, population);
+            return res != null ? res : Map.of();
+        } catch (RuntimeException ex) {
+            log.warn("Résolution REGLES_EVALUATIONS impossible pour la campagne {} : {}",
+                    campaignId, ex.getClass().getSimpleName());
+            return Map.of();
+        }
     }
 
     private EvaluationCampaign chargerCampagne(UUID id) {

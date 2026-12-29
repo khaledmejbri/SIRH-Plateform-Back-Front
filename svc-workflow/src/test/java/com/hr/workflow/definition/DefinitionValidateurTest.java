@@ -644,4 +644,86 @@ class DefinitionValidateurTest {
 		assertThat(errsConge).anyMatch(e -> e.chemin().endsWith("duree_max_consecutifs_jours") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
 		assertThat(errsConge).anyMatch(e -> e.chemin().endsWith("plafond_solde_negatif_jours") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
 	}
+
+	@Test
+	void catalogueBrms_exposeReglesFormationsEtReglesEvaluations_avecVariablesCommunesEtPresetsValides() {
+		assertThat(catalogue.findByObjetType("REGLES_FORMATIONS")).isPresent()
+				.get()
+				.satisfies(t -> {
+					assertThat(t.libelle()).isEqualTo("Formations");
+					assertThat(t.serviceProprietaire()).isEqualTo("svc-referentiel-rh");
+					assertThat(t.nature()).isEqualTo(NatureTypeObjet.REGLES_METIER);
+					assertThat(t.inclureVariablesCommunes()).isTrue();
+					assertThat(t.effets()).isEmpty();
+					assertThat(t.variables()).hasSize(8);
+				});
+		assertThat(catalogue.findByObjetType("REGLES_EVALUATIONS")).isPresent()
+				.get()
+				.satisfies(t -> {
+					assertThat(t.libelle()).isEqualTo("Évaluations");
+					assertThat(t.serviceProprietaire()).isEqualTo("svc-evaluation");
+					assertThat(t.nature()).isEqualTo(NatureTypeObjet.REGLES_METIER);
+					assertThat(t.inclureVariablesCommunes()).isTrue();
+					assertThat(t.effets()).isEmpty();
+					assertThat(t.variables()).hasSize(6);
+				});
+
+		assertThat(catalogue.variablesPour("REGLES_FORMATIONS")).containsKey("demandeur_anciennete_mois");
+		assertThat(catalogue.variablesPour("REGLES_FORMATIONS").get("origine").valeurs())
+				.containsExactly("RESPONSABLE_OPERATIONNEL", "CHEF_DEPARTEMENT");
+		assertThat(catalogue.variablesPour("REGLES_EVALUATIONS")).containsKey("demandeur_est_manager");
+		assertThat(catalogue.actionsReglesMetierPour("REGLES_FORMATIONS")).hasSize(5);
+		assertThat(catalogue.actionsReglesMetierPour("REGLES_EVALUATIONS")).hasSize(5);
+		assertThat(catalogue.presetsReglesMetierPour("REGLES_FORMATIONS")).hasSize(3);
+		assertThat(catalogue.presetsReglesMetierPour("REGLES_EVALUATIONS")).hasSize(3);
+
+		for (String domaine : List.of("REGLES_FORMATIONS", "REGLES_EVALUATIONS")) {
+			DefinitionWorkflow defParDefaut = new DefinitionWorkflow(
+					1, domaine, new OptionsWorkflow(false), List.of(),
+					null, CatalogueReglesMetier.definitionParDefaut(domaine));
+			List<ErreurDefinition> errDef = validateur.valider(defParDefaut, domaine);
+			assertThat(validateur.estValide(errDef)).as("défaut %s : %s", domaine, errDef).isTrue();
+
+			for (PresetRegleMetierCatalogue preset : catalogue.presetsReglesMetierPour(domaine)) {
+				DefinitionWorkflow defPreset = new DefinitionWorkflow(
+						1, domaine, new OptionsWorkflow(false), List.of(),
+						null, preset.definition());
+				List<ErreurDefinition> errs = validateur.valider(defPreset, domaine);
+				assertThat(validateur.estValide(errs))
+						.as("preset %s.%s : %s", domaine, preset.code(), errs)
+						.isTrue();
+			}
+		}
+
+		// Bornes invalides sur REGLES_FORMATIONS et REGLES_EVALUATIONS
+		DefinitionWorkflow formInvalide = new DefinitionWorkflow(
+				1, "REGLES_FORMATIONS", new OptionsWorkflow(false), List.of(), null,
+				new ReglesMetierDefinition(
+						"PREMIERE_CORRESPONDANCE",
+						List.of(new ReglesMetierDefinition.RegleMetierItem(
+								"FORM_BAD", "Formation invalide", null, true, null,
+								Map.of("anciennete_min_mois", 121, "max_formations_par_an", 51, "delai_carence_jours", 366)
+						)),
+						Map.of()
+				));
+		List<ErreurDefinition> errsForm = validateur.valider(formInvalide, "REGLES_FORMATIONS");
+		assertThat(errsForm).anyMatch(e -> e.chemin().endsWith("anciennete_min_mois") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+		assertThat(errsForm).anyMatch(e -> e.chemin().endsWith("max_formations_par_an") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+		assertThat(errsForm).anyMatch(e -> e.chemin().endsWith("delai_carence_jours") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+
+		DefinitionWorkflow evalInvalide = new DefinitionWorkflow(
+				1, "REGLES_EVALUATIONS", new OptionsWorkflow(false), List.of(), null,
+				new ReglesMetierDefinition(
+						"PREMIERE_CORRESPONDANCE",
+						List.of(new ReglesMetierDefinition.RegleMetierItem(
+								"EVAL_BAD", "Éval invalide", null, true, null,
+								Map.of("anciennete_min_mois", 61, "seuil_alerte_orange", 5, "seuil_alerte_rouge", 0)
+						)),
+						Map.of()
+				));
+		List<ErreurDefinition> errsEval = validateur.valider(evalInvalide, "REGLES_EVALUATIONS");
+		assertThat(errsEval).anyMatch(e -> e.chemin().endsWith("anciennete_min_mois") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+		assertThat(errsEval).anyMatch(e -> e.chemin().endsWith("seuil_alerte_orange") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+		assertThat(errsEval).anyMatch(e -> e.chemin().endsWith("seuil_alerte_rouge") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+	}
 }

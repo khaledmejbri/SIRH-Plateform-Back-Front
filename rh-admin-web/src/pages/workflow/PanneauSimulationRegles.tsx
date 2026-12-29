@@ -3,15 +3,19 @@ import type { PresenceSite } from '../../api/presenceApi';
 import type { RegimeTravailResponse } from '../../api/regimesApi';
 import {
   messageErreurWorkflow,
+  simulerEffectifReglesWorkflow,
   simulerReglesWorkflow,
   type ActionRegleCatalogue,
   type ActionsRegleMetier,
   type ActionsTempsTravail,
   type CatalogueWorkflow,
   type DefinitionWorkflow,
+  type SimulationEffectifResponse,
   type SimulationReglesResponse,
 } from '../../api/workflowApi';
 import { ErrorAlert, LoadingState } from '../../components/ui';
+import { libelleValeurListeCatalogue } from '../../workflow/conditions';
+import { libelleChampModifie } from '../../workflow/libelles';
 import { formaterValeurAction, LIBELLES_CELLULE_JF_EXCLU } from './PanneauReglesMetier';
 
 export type PropsPanneauSimulationRegles = {
@@ -25,6 +29,7 @@ export type PropsPanneauSimulationRegles = {
   sitesChargement?: boolean;
   modifie?: boolean;
   initialResultat?: SimulationReglesResponse | null;
+  initialSimulationEffectif?: SimulationEffectifResponse | null;
 };
 
 type ChampsUnite = {
@@ -191,6 +196,93 @@ function tonActionGenerique(valeur: unknown): 'success' | 'warning' | 'neutral' 
   return 'neutral';
 }
 
+export type ContexteScenarioDryRun = {
+  type_conge: string;
+  type_document: string;
+  type_campagne: string;
+  cout_estime: string;
+  origine: string;
+  nb_formations_annee: string;
+  duree_jours: string;
+};
+
+/** Construit `variables_contexte` pour `POST .../simuler-effectif` à partir du formulaire et du scénario. */
+export function construireVariablesContexteDryRun(params: {
+  objetType: string;
+  regime: RegimeTravailResponse | null;
+  site: PresenceSite | null;
+  typePointage: string;
+  unite: ChampsUnite;
+  contexte: ContexteScenarioDryRun;
+}): Record<string, unknown> {
+  const vars: Record<string, unknown> = {};
+  if (params.objetType === 'TEMPS_TRAVAIL' && params.regime) {
+    vars.regime_code = params.regime.code;
+  }
+  if (params.objetType === 'POINTAGE') {
+    if (params.site) vars.site_id = params.site.id;
+    if (params.typePointage) vars.type_pointage = params.typePointage;
+  }
+  for (const k of ['direction', 'departement', 'service', 'qualification', 'affectation'] as const) {
+    const propre = params.unite[k].trim();
+    if (propre) vars[k] = propre;
+  }
+  const typeConge = params.contexte.type_conge.trim();
+  if (typeConge) vars.type_conge = typeConge;
+  const typeDocument = params.contexte.type_document.trim();
+  if (typeDocument) vars.type_document = typeDocument;
+  const typeCampagne = params.contexte.type_campagne.trim();
+  if (typeCampagne) vars.type_campagne = typeCampagne;
+  const coutBrut = params.contexte.cout_estime.trim().replace(',', '.');
+  if (coutBrut !== '') {
+    const n = Number(coutBrut);
+    if (Number.isFinite(n) && n >= 0) vars.cout_estime = n;
+  }
+  const origine = params.contexte.origine.trim();
+  if (origine) vars.origine = origine;
+  const nbFormBrut = params.contexte.nb_formations_annee.trim().replace(',', '.');
+  if (nbFormBrut !== '') {
+    const n = Number(nbFormBrut);
+    if (Number.isFinite(n) && n >= 0) vars.nb_formations_annee = Math.floor(n);
+  }
+  const dureeBrut = params.contexte.duree_jours.trim().replace(',', '.');
+  if (dureeBrut !== '') {
+    const n = Number(dureeBrut);
+    if (Number.isFinite(n) && n >= 0) vars.duree_jours = n;
+  }
+  return vars;
+}
+
+/** Synthétise en français les actions finales d'une règle retournée par la simulation sur effectif réel. */
+export function synthetiserActionsRegle(
+  actions: ActionsRegleMetier | null | undefined,
+  actionsCatalogue: ReadonlyArray<ActionRegleCatalogue> = [],
+): string[] {
+  if (!actions) return [];
+  const indexCatalogue = new Map<string, ActionRegleCatalogue>();
+  for (const act of actionsCatalogue) indexCatalogue.set(act.code, act);
+
+  const lignes: string[] = [];
+  for (const [code, valeur] of Object.entries(actions)) {
+    if (valeur === undefined || valeur === null || valeur === '') continue;
+    if (Array.isArray(valeur) && valeur.length === 0) continue;
+    const spec = indexCatalogue.get(code);
+    if (spec) {
+      lignes.push(`${spec.libelle} : ${formaterValeurAction(spec, valeur)}`);
+      continue;
+    }
+    const libelleConnu = libelleChampModifie(code);
+    const libelle = libelleConnu !== 'Valeur non reconnue' && libelleConnu !== '—' ? libelleConnu : code;
+    let valTexte: string;
+    if (typeof valeur === 'boolean') valTexte = valeur ? 'Oui' : 'Non';
+    else if (typeof valeur === 'number') valTexte = valeur.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+    else if (Array.isArray(valeur)) valTexte = valeur.map((v) => libelleValeurListeCatalogue(String(v))).join(', ');
+    else valTexte = libelleValeurListeCatalogue(String(valeur));
+    lignes.push(`${libelle} : ${valTexte}`);
+  }
+  return lignes;
+}
+
 /**
  * Simulateur en direct data-driven pour les règles métier (`TEMPS_TRAVAIL`, `POINTAGE`, futurs domaines).
  * Fonctionne avant enregistrement / publication sur la définition en cours.
@@ -206,8 +298,10 @@ export default function PanneauSimulationRegles({
   sitesChargement = false,
   modifie = false,
   initialResultat = null,
+  initialSimulationEffectif = null,
 }: PropsPanneauSimulationRegles) {
   const estPointage = objetType === 'POINTAGE';
+  const estTempsTravail = objetType === 'TEMPS_TRAVAIL';
   const sitesActifs = useMemo(() => sites.filter((s) => s.actif), [sites]);
   const actionsCatalogue: ReadonlyArray<ActionRegleCatalogue> = useMemo(
     () => catalogue?.actions_regles_metier?.[objetType] ?? [],
@@ -235,6 +329,22 @@ export default function PanneauSimulationRegles({
   const [comparaisonSites, setComparaisonSites] = useState<LigneComparaisonSite[] | null>(null);
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
+
+  // État Dry-Run sur l'effectif réel (Lot R3)
+  const [contexteScenario, setContexteScenario] = useState<ContexteScenarioDryRun>({
+    type_conge: '',
+    type_document: '',
+    type_campagne: '',
+    cout_estime: '',
+    origine: '',
+    nb_formations_annee: '',
+    duree_jours: '',
+  });
+  const [resultatEffectif, setResultatEffectif] = useState<SimulationEffectifResponse | null>(
+    initialSimulationEffectif,
+  );
+  const [enCoursEffectif, setEnCoursEffectif] = useState(false);
+  const [erreurEffectif, setErreurEffectif] = useState<string | null>(null);
 
   const regimeActif = useMemo(
     () => regimes.find((r) => r.code === regimeCodeSelectionne) ?? null,
@@ -341,6 +451,31 @@ export default function PanneauSimulationRegles({
       setComparaisonSites(null);
     } finally {
       setEnCours(false);
+    }
+  }
+
+  async function simulerSurEffectifReel() {
+    setEnCoursEffectif(true);
+    setErreurEffectif(null);
+    try {
+      const variablesContexte = construireVariablesContexteDryRun({
+        objetType,
+        regime: regimeActif,
+        site: siteActif,
+        typePointage,
+        unite,
+        contexte: contexteScenario,
+      });
+      const res = await simulerEffectifReglesWorkflow(versionId, {
+        definition: definition ?? null,
+        variables_contexte: variablesContexte,
+      });
+      setResultatEffectif(res);
+    } catch (e) {
+      setErreurEffectif(messageErreurWorkflow(e));
+      setResultatEffectif(null);
+    } finally {
+      setEnCoursEffectif(false);
     }
   }
 
@@ -662,11 +797,11 @@ export default function PanneauSimulationRegles({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void testerProfilTT(regimeActif);
+              void testerProfilTT(estTempsTravail ? regimeActif : null);
             }}
             style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
           >
-            {regimes.length > 0 ? (
+            {estTempsTravail && regimes.length > 0 ? (
               <div>
                 <div className="field-label" style={{ marginBottom: 6 }}>
                   Choix rapide d’un régime
@@ -691,29 +826,31 @@ export default function PanneauSimulationRegles({
                   })}
                 </div>
               </div>
-            ) : regimesChargement ? (
+            ) : estTempsTravail && regimesChargement ? (
               <p className="small muted" style={{ margin: 0 }}>Chargement des régimes de travail…</p>
             ) : null}
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
-              <div>
-                <label className="field-label" htmlFor="sim-regle-regime">
-                  Régime de travail
-                </label>
-                <select
-                  id="sim-regle-regime"
-                  className="field-input"
-                  value={regimeCodeSelectionne}
-                  onChange={(e) => setRegimeCodeSelectionne(e.target.value)}
-                >
-                  <option value="">Aucun régime sélectionné</option>
-                  {regimes.map((r) => (
-                    <option key={r.id || r.code} value={r.code}>
-                      {r.libelle}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {estTempsTravail ? (
+                <div>
+                  <label className="field-label" htmlFor="sim-regle-regime">
+                    Régime de travail
+                  </label>
+                  <select
+                    id="sim-regle-regime"
+                    className="field-input"
+                    value={regimeCodeSelectionne}
+                    onChange={(e) => setRegimeCodeSelectionne(e.target.value)}
+                  >
+                    <option value="">Aucun régime sélectionné</option>
+                    {regimes.map((r) => (
+                      <option key={r.id || r.code} value={r.code}>
+                        {r.libelle}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
               <div>
                 <label className="field-label" htmlFor="sim-regle-direction">
                   Direction (facultatif)
@@ -775,7 +912,7 @@ export default function PanneauSimulationRegles({
               <button type="submit" id="btn-tester-profil" className="btn btn--primary" disabled={enCours}>
                 {enCours ? 'Simulation…' : 'Tester ce profil'}
               </button>
-              {regimes.length > 1 ? (
+              {estTempsTravail && regimes.length > 1 ? (
                 <button
                   type="button"
                   id="btn-comparer-regimes"
@@ -812,9 +949,11 @@ export default function PanneauSimulationRegles({
                   ? siteActif
                     ? `Site testé : ${siteActif.libelle}`
                     : 'Pointage sans site spécifique'
-                  : regimeActif
-                    ? `Régime testé : ${regimeActif.libelle}`
-                    : 'Profil sans régime sélectionné'}
+                  : estTempsTravail
+                    ? regimeActif
+                      ? `Régime testé : ${regimeActif.libelle}`
+                      : 'Profil sans régime sélectionné'
+                    : 'Simulation de scénario'}
                 {' · '}
                 Mode : {resultat.mode_evaluation === 'CUMULATIVE' ? 'Cumulatif' : 'Première correspondance'}
               </div>
@@ -965,7 +1104,7 @@ export default function PanneauSimulationRegles({
         </section>
       ) : null}
 
-      {!estPointage && comparaisonRegimes && !enCours ? (
+      {estTempsTravail && comparaisonRegimes && !enCours ? (
         <section className="card" aria-label="Comparaison entre tous les régimes">
           <h4 style={{ margin: '0 0 10px 0' }}>Comparaison par régime</h4>
           <div className="table-wrap">
@@ -1040,6 +1179,276 @@ export default function PanneauSimulationRegles({
           </div>
         </section>
       ) : null}
+
+      {/* Dry-Run sur l'effectif réel (Lot R3, D-P45) */}
+      <section className="card" aria-label="Prévisualisation sur l’effectif réel">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            gap: 12,
+            flexWrap: 'wrap',
+            marginBottom: 12,
+          }}
+        >
+          <div>
+            <h3 style={{ margin: '0 0 4px 0' }}>Prévisualisation sur l’effectif réel (Dry-Run)</h3>
+            <p className="small muted" style={{ margin: 0 }}>
+              Mesurez l’impact de vos règles (même non enregistrées) sur l’ensemble des collaborateurs actifs avant publication.
+            </p>
+          </div>
+          <button
+            type="button"
+            id="btn-simuler-effectif"
+            className="btn btn--primary"
+            disabled={enCoursEffectif}
+            onClick={() => void simulerSurEffectifReel()}
+          >
+            {enCoursEffectif ? 'Analyse en cours…' : 'Simuler sur l’effectif réel'}
+          </button>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+            gap: 12,
+            marginBottom: 14,
+          }}
+        >
+          {objetType === 'REGLES_CONGES' ? (
+            <div>
+              <label className="field-label" htmlFor="dryrun-type-conge">
+                Type de congé (scénario)
+              </label>
+              <input
+                id="dryrun-type-conge"
+                className="field-input"
+                placeholder="ex. ANNUEL, MALADIE"
+                value={contexteScenario.type_conge}
+                onChange={(e) => setContexteScenario((c) => ({ ...c, type_conge: e.target.value.toUpperCase() }))}
+              />
+            </div>
+          ) : null}
+          {objetType === 'REGLES_DOCUMENTS' ? (
+            <div>
+              <label className="field-label" htmlFor="dryrun-type-document">
+                Type de document (scénario)
+              </label>
+              <input
+                id="dryrun-type-document"
+                className="field-input"
+                placeholder="ex. ATTESTATION_TRAVAIL"
+                value={contexteScenario.type_document}
+                onChange={(e) => setContexteScenario((c) => ({ ...c, type_document: e.target.value.toUpperCase() }))}
+              />
+            </div>
+          ) : null}
+          {objetType === 'REGLES_EVALUATIONS' ? (
+            <div>
+              <label className="field-label" htmlFor="dryrun-type-campagne">
+                Type de campagne (scénario)
+              </label>
+              <select
+                id="dryrun-type-campagne"
+                className="field-input"
+                value={contexteScenario.type_campagne}
+                onChange={(e) => setContexteScenario((c) => ({ ...c, type_campagne: e.target.value }))}
+              >
+                <option value="">Toutes les campagnes</option>
+                <option value="SEMESTRIELLE">{libelleValeurListeCatalogue('SEMESTRIELLE')}</option>
+                <option value="ANNUELLE">{libelleValeurListeCatalogue('ANNUELLE')}</option>
+                <option value="TRIMESTRIELLE">{libelleValeurListeCatalogue('TRIMESTRIELLE')}</option>
+              </select>
+            </div>
+          ) : null}
+          {objetType === 'REGLES_FORMATIONS' ? (
+            <>
+              <div>
+                <label className="field-label" htmlFor="dryrun-cout-estime">
+                  Coût estimé (scénario)
+                </label>
+                <input
+                  id="dryrun-cout-estime"
+                  type="number"
+                  min={0}
+                  step={10}
+                  className="field-input"
+                  placeholder="ex. 1200"
+                  value={contexteScenario.cout_estime}
+                  onChange={(e) => setContexteScenario((c) => ({ ...c, cout_estime: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="dryrun-origine">
+                  Origine de la demande
+                </label>
+                <select
+                  id="dryrun-origine"
+                  className="field-input"
+                  value={contexteScenario.origine}
+                  onChange={(e) => setContexteScenario((c) => ({ ...c, origine: e.target.value }))}
+                >
+                  <option value="">Non précisée</option>
+                  <option value="RESPONSABLE_OPERATIONNEL">
+                    {libelleValeurListeCatalogue('RESPONSABLE_OPERATIONNEL')}
+                  </option>
+                  <option value="CHEF_DEPARTEMENT">
+                    {libelleValeurListeCatalogue('CHEF_DEPARTEMENT')}
+                  </option>
+                </select>
+              </div>
+              <div>
+                <label className="field-label" htmlFor="dryrun-nb-formations-annee">
+                  Formations déjà suivies (année)
+                </label>
+                <input
+                  id="dryrun-nb-formations-annee"
+                  type="number"
+                  min={0}
+                  step={1}
+                  className="field-input"
+                  placeholder="ex. 1"
+                  value={contexteScenario.nb_formations_annee}
+                  onChange={(e) => setContexteScenario((c) => ({ ...c, nb_formations_annee: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="dryrun-duree-jours">
+                  Durée estimée (jours)
+                </label>
+                <input
+                  id="dryrun-duree-jours"
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  className="field-input"
+                  placeholder="ex. 3"
+                  value={contexteScenario.duree_jours}
+                  onChange={(e) => setContexteScenario((c) => ({ ...c, duree_jours: e.target.value }))}
+                />
+              </div>
+            </>
+          ) : null}
+        </div>
+
+        {erreurEffectif ? <ErrorAlert>{erreurEffectif}</ErrorAlert> : null}
+        {enCoursEffectif ? <LoadingState label="Analyse de l’effectif réel en cours…" /> : null}
+
+        {resultatEffectif && !enCoursEffectif ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 8,
+                padding: '10px 12px',
+                borderRadius: 8,
+                background: 'var(--bg-subtle, #f8fafc)',
+                border: '1px solid var(--border, #e2e8f0)',
+              }}
+            >
+              <div>
+                Analyse sur <strong>{resultatEffectif.total_evalues}</strong> collaborateur(s) actif(s)
+              </div>
+              <span className="status status--neutral">
+                Mode : {resultatEffectif.mode_evaluation === 'CUMULATIVE' ? 'Cumulatif' : 'Première correspondance'}
+              </span>
+            </div>
+
+            {resultatEffectif.repartition.length === 0 ? (
+              <p className="small muted" style={{ margin: 0 }}>
+                Aucun collaborateur actif trouvé pour cette prévisualisation.
+              </p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {resultatEffectif.repartition.map((ligne) => {
+                  const pct = Math.max(0, Math.min(100, Number(ligne.pourcentage) || 0));
+                  const pctTexte = pct.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+                  const synthese = synthetiserActionsRegle(ligne.actions_finales, actionsCatalogue);
+                  return (
+                    <div
+                      key={`${ligne.cle_regle}-${ligne.utilise_defaut ? 'def' : 'reg'}`}
+                      style={{
+                        border: '1px solid var(--border, #e2e8f0)',
+                        borderRadius: 8,
+                        padding: 12,
+                        background: '#ffffff',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <strong>{ligne.libelle_regle || ligne.cle_regle}</strong>
+                          {ligne.utilise_defaut ? (
+                            <span className="status status--neutral">SINON</span>
+                          ) : null}
+                        </div>
+                        <div className="small">
+                          <strong>{ligne.nb_collaborateurs}</strong> collaborateur(s) · <strong>{pctTexte} %</strong>
+                        </div>
+                      </div>
+
+                      <div
+                        role="progressbar"
+                        aria-label={`Répartition pour ${ligne.libelle_regle || ligne.cle_regle}`}
+                        aria-valuenow={pct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        style={{
+                          width: '100%',
+                          height: 10,
+                          borderRadius: 999,
+                          background: '#e2e8f0',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${pct}%`,
+                            height: '100%',
+                            borderRadius: 999,
+                            background: ligne.utilise_defaut ? '#64748b' : '#2563eb',
+                          }}
+                        />
+                      </div>
+
+                      {ligne.exemples_noms.length > 0 ? (
+                        <div className="small muted">
+                          Exemples : <span>{ligne.exemples_noms.join(', ')}</span>
+                        </div>
+                      ) : null}
+
+                      {synthese.length > 0 ? (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                          {synthese.map((item) => (
+                            <span key={item} className="status status--neutral" style={{ fontSize: '0.78rem' }}>
+                              {item}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </section>
     </div>
   );
 }

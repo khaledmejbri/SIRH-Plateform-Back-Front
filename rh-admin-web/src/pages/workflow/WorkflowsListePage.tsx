@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   activerModeleWorkflow,
@@ -7,16 +7,20 @@ import {
   estConflitWorkflow,
   estTypeReglesMetier,
   executerPourConfirmation,
+  exporterPackReglesWorkflowBrut,
   getActivationsWorkflow,
   getCatalogueWorkflow,
   getModelesWorkflow,
+  importerPackReglesWorkflow,
   messageErreurWorkflow,
   putActivationWorkflow,
   supprimerModeleWorkflow,
   type ActivationWorkflow,
   type CatalogueWorkflow,
+  type ImportPackResponse,
   type ModeActivation,
   type ModeleResume,
+  type PackReglesDto,
 } from '../../api/workflowApi';
 import { useLectureSeule } from '../../auth/useLectureSeule';
 import { useConfirm } from '../../components/ConfirmDialog';
@@ -33,7 +37,37 @@ type Props = {
   initialFormOuvert?: boolean;
   initialObjetType?: string;
   initialOnglet?: OngletStudio;
+  initialPackAImporter?: PackReglesDto | null;
+  initialRapportImport?: ImportPackResponse | null;
 };
+
+/** Nom de fichier normalisé pour l'export JSON d'un pack de règles. */
+export function nomFichierExportPack(date: Date = new Date()): string {
+  const annee = date.getFullYear();
+  const mois = String(date.getMonth() + 1).padStart(2, '0');
+  const jour = String(date.getDate()).padStart(2, '0');
+  return `pack-regles-sirh-${annee}-${mois}-${jour}.json`;
+}
+
+/** Vérifie la structure minimale d'un fichier JSON avant de proposer la confirmation d'import. */
+export function estPackReglesValide(raw: unknown): raw is PackReglesDto {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Record<string, unknown>;
+  return (
+    typeof obj.format_pack === 'number' &&
+    typeof obj.exporte_le === 'string' &&
+    typeof obj.nb_modeles === 'number' &&
+    typeof obj.sha256 === 'string' &&
+    Array.isArray(obj.modeles)
+  );
+}
+
+function libelleStatutImportPack(action: string): { texte: string; ton: 'success' | 'info' | 'neutral' } {
+  if (action === 'CREE') return { texte: 'Créé', ton: 'success' };
+  if (action === 'NOUVEAU_BROUILLON') return { texte: 'Nouveau brouillon', ton: 'info' };
+  if (action === 'BROUILLON_MIS_A_JOUR') return { texte: 'Brouillon mis à jour', ton: 'info' };
+  return { texte: action, ton: 'neutral' };
+}
 
 /** Message de confirmation adapté selon le type d'objet (POINTAGE, TEMPS_TRAVAIL ou circuit de demandes). */
 export function messageConfirmationBasculeMode(objetType: string, cible: ModeActivation): string {
@@ -85,6 +119,54 @@ function metaDomaineRegles(objetType: string): {
       icone: 'pointage',
     };
   }
+  if (objetType === 'REGLES_DOCUMENTS') {
+    return {
+      description:
+        'Définissez la file d’attente (FIFO / libre), la détection de doublons, le délai de carence et les délais cibles (SLA) pour les demandes de documents.',
+      codeDefaut: 'REGLES_DOCUMENTS',
+      libelleDefaut: 'Politique Documents RH',
+      accentBg: '#eef2ff',
+      accentFg: '#4338ca',
+      accentBorder: '#c7d2fe',
+      icone: 'generique',
+    };
+  }
+  if (objetType === 'REGLES_CONGES') {
+    return {
+      description:
+        'Pilotez le préavis minimum, les demandes rétroactives, les justificatifs obligatoires, la durée maximale et le découvert autorisé des congés.',
+      codeDefaut: 'REGLES_CONGES',
+      libelleDefaut: 'Politique Congés & Soldes',
+      accentBg: '#ecfdf5',
+      accentFg: '#047857',
+      accentBorder: '#a7f3d0',
+      icone: 'generique',
+    };
+  }
+  if (objetType === 'REGLES_FORMATIONS') {
+    return {
+      description:
+        'Encadrez l’ancienneté minimale, les plafonds de coût, le quota annuel, le délai de carence et la justification obligatoire des formations.',
+      codeDefaut: 'REGLES_FORMATIONS',
+      libelleDefaut: 'Politique Formations',
+      accentBg: '#fffbeb',
+      accentFg: '#b45309',
+      accentBorder: '#fde68a',
+      icone: 'generique',
+    };
+  }
+  if (objetType === 'REGLES_EVALUATIONS') {
+    return {
+      description:
+        'Configurez l’éligibilité aux campagnes d’évaluation, les seuils d’alerte d’écart orange / rouge et le déclenchement des alertes urgentes.',
+      codeDefaut: 'REGLES_EVALUATIONS',
+      libelleDefaut: 'Politique Évaluations',
+      accentBg: '#fdf2f8',
+      accentFg: '#be185d',
+      accentBorder: '#fbcfe8',
+      icone: 'generique',
+    };
+  }
   return {
     description:
       'Définissez des règles conditionnelles (SI … ALORS … SINON …) appliquées automatiquement par le moteur de règles métier.',
@@ -128,10 +210,13 @@ export default function WorkflowsListePage({
   initialFormOuvert = false,
   initialObjetType = 'CONGE',
   initialOnglet = 'tous',
+  initialPackAImporter = null,
+  initialRapportImport = null,
 }: Props = {}) {
   const lectureSeule = useLectureSeule();
   const confirm = useConfirm();
   const navigate = useNavigate();
+  const inputFichierPackRef = useRef<HTMLInputElement | null>(null);
 
   const [catalogue, setCatalogue] = useState<CatalogueWorkflow | null>(initialCatalogue);
   const [activations, setActivations] = useState<ActivationWorkflow[]>(initialActivations);
@@ -152,6 +237,13 @@ export default function WorkflowsListePage({
   const [sousType, setSousType] = useState('');
   const [envoiCreation, setEnvoiCreation] = useState(false);
   const [erreurCreation, setErreurCreation] = useState<string | null>(null);
+
+  // Import / Export de packs de règles JSON signés (Lot R3)
+  const [exportEnCours, setExportEnCours] = useState(false);
+  const [packAImporter, setPackAImporter] = useState<PackReglesDto | null>(initialPackAImporter);
+  const [importEnCours, setImportEnCours] = useState(false);
+  const [rapportImport, setRapportImport] = useState<ImportPackResponse | null>(initialRapportImport);
+  const [erreurPack, setErreurPack] = useState<string | null>(null);
 
   const charger = useCallback(async () => {
     setChargement(true);
@@ -202,6 +294,107 @@ export default function WorkflowsListePage({
   }, [circuitsValidation, filtreType]);
 
   const estTypeCreationRegles = estTypeReglesMetier(objetType, catalogue);
+
+  const libellesDomaines = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of catalogue?.types ?? []) map.set(t.objet_type, t.libelle);
+    for (const a of activations) {
+      if (!map.has(a.objet_type)) map.set(a.objet_type, a.libelle);
+    }
+    return map;
+  }, [catalogue, activations]);
+
+  const domainesPackAImporter = useMemo(() => {
+    if (!packAImporter) return [];
+    const vus = new Set<string>();
+    const resultat: string[] = [];
+    for (const m of packAImporter.modeles) {
+      if (!m?.objet_type || vus.has(m.objet_type)) continue;
+      vus.add(m.objet_type);
+      resultat.push(libellesDomaines.get(m.objet_type) ?? m.objet_type);
+    }
+    return resultat;
+  }, [packAImporter, libellesDomaines]);
+
+  async function exporterPack() {
+    setExportEnCours(true);
+    setErreurPack(null);
+    try {
+      const jsonBrut = await exporterPackReglesWorkflowBrut();
+      let nbModeles: number | null = null;
+      try {
+        const apercu = JSON.parse(jsonBrut) as Partial<PackReglesDto>;
+        if (typeof apercu?.nb_modeles === 'number') nbModeles = apercu.nb_modeles;
+      } catch {
+        // Téléchargement brut conservé tel quel même si le parse d'aperçu échoue.
+      }
+      const blob = new Blob([jsonBrut], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const lien = document.createElement('a');
+      lien.href = url;
+      lien.download = nomFichierExportPack();
+      document.body.appendChild(lien);
+      lien.click();
+      lien.remove();
+      URL.revokeObjectURL(url);
+      setMessage(
+        nbModeles !== null
+          ? `Pack de règles exporté (${nbModeles} modèle(s)).`
+          : 'Pack de règles exporté.',
+      );
+    } catch (e) {
+      setErreurPack(messageErreurWorkflow(e));
+    } finally {
+      setExportEnCours(false);
+    }
+  }
+
+  async function lireFichierPack(e: React.ChangeEvent<HTMLInputElement>) {
+    const fichier = e.target.files?.[0];
+    e.target.value = '';
+    if (!fichier || lectureSeule) return;
+    setErreurPack(null);
+    setRapportImport(null);
+    try {
+      const texte = await fichier.text();
+      let json: unknown;
+      try {
+        json = JSON.parse(texte);
+      } catch {
+        setPackAImporter(null);
+        setErreurPack('Le fichier sélectionné n’est pas un JSON valide.');
+        return;
+      }
+      if (!estPackReglesValide(json)) {
+        setPackAImporter(null);
+        setErreurPack('Le fichier JSON ne correspond pas à un pack de règles SIRH valide.');
+        return;
+      }
+      setPackAImporter(json);
+    } catch {
+      setPackAImporter(null);
+      setErreurPack('Impossible de lire le fichier sélectionné.');
+    }
+  }
+
+  async function confirmerImportPack() {
+    if (!packAImporter || lectureSeule) return;
+    setImportEnCours(true);
+    setErreurPack(null);
+    try {
+      const rapport = await importerPackReglesWorkflow(packAImporter);
+      setRapportImport(rapport);
+      setPackAImporter(null);
+      setMessage(
+        `Import terminé : ${rapport.importes} modèle(s) traité(s) (${rapport.crees} créé(s), ${rapport.brouillons_mis_a_jour} brouillon(s) mis à jour).`,
+      );
+      await charger();
+    } catch (e) {
+      setErreurPack(messageErreurWorkflow(e));
+    } finally {
+      setImportEnCours(false);
+    }
+  }
 
   async function basculerMode(a: ActivationWorkflow) {
     if (lectureSeule) return;
@@ -494,14 +687,196 @@ export default function WorkflowsListePage({
       ) : null}
 
       {/* Univers 1 : Moteur de règles métier */}
-      {!chargement && afficherRegles && domainesRegles.length > 0 ? (
+      {!chargement && afficherRegles && (domainesRegles.length > 0 || onglet === 'regles') ? (
         <section aria-label="Moteur de règles métier" style={{ marginBottom: 24 }}>
-          <div style={{ marginBottom: 12 }}>
-            <h2 style={{ margin: '0 0 2px 0', fontSize: '1.12rem' }}>Moteur de règles métier</h2>
-            <p className="small muted" style={{ margin: 0 }}>
-              Règles conditionnelles dynamiques appliquées au calcul du temps de travail, aux exports Excel et au pointage.
-            </p>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'flex-end',
+              flexWrap: 'wrap',
+              gap: 12,
+              marginBottom: 12,
+            }}
+          >
+            <div>
+              <h2 style={{ margin: '0 0 2px 0', fontSize: '1.12rem' }}>Moteur de règles métier</h2>
+              <p className="small muted" style={{ margin: 0 }}>
+                Règles conditionnelles dynamiques appliquées au calcul du temps de travail, aux exports Excel, au pointage, aux documents, congés, formations et évaluations.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                type="button"
+                id="btn-exporter-pack-regles"
+                className="btn btn--secondary btn--sm"
+                disabled={exportEnCours}
+                onClick={() => void exporterPack()}
+              >
+                {exportEnCours ? 'Export…' : 'Exporter le pack (.json)'}
+              </button>
+              {!lectureSeule ? (
+                <>
+                  <input
+                    ref={inputFichierPackRef}
+                    id="input-importer-pack-regles"
+                    type="file"
+                    accept=".json,application/json"
+                    style={{ display: 'none' }}
+                    onChange={(e) => void lireFichierPack(e)}
+                  />
+                  <button
+                    type="button"
+                    id="btn-importer-pack-regles"
+                    className="btn btn--secondary btn--sm"
+                    disabled={importEnCours}
+                    onClick={() => inputFichierPackRef.current?.click()}
+                  >
+                    Importer un pack (.json)
+                  </button>
+                </>
+              ) : null}
+            </div>
           </div>
+
+          {erreurPack ? (
+            <ErrorAlert>
+              {erreurPack}
+            </ErrorAlert>
+          ) : null}
+
+          {packAImporter && !lectureSeule ? (
+            <div
+              className="card"
+              role="region"
+              aria-label="Confirmation d’import du pack de règles"
+              style={{
+                marginBottom: 14,
+                borderLeft: '4px solid #2563eb',
+                background: '#f8fafc',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: '1rem' }}>Confirmer l’import du pack de règles</h3>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 8 }} className="small">
+                <div>
+                  <span className="muted">Modèles inclus : </span>
+                  <strong>{packAImporter.nb_modeles}</strong>
+                </div>
+                <div>
+                  <span className="muted">Date d’export : </span>
+                  <strong>{formatDateHeure(packAImporter.exporte_le)}</strong>
+                </div>
+                <div>
+                  <span className="muted">Empreinte SHA-256 : </span>
+                  <code>{packAImporter.sha256.slice(0, 12)}…</code>
+                </div>
+              </div>
+              {domainesPackAImporter.length > 0 ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                  <span className="small muted">Domaines inclus :</span>
+                  {domainesPackAImporter.map((dom) => (
+                    <span key={dom} className="status status--neutral">
+                      {dom}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              <div className="alert alert--info" role="note" style={{ margin: 0 }}>
+                Les règles seront importées en brouillon sans publication automatique.
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  id="btn-confirmer-import-pack"
+                  className="btn btn--primary btn--sm"
+                  disabled={importEnCours}
+                  onClick={() => void confirmerImportPack()}
+                >
+                  {importEnCours ? 'Import en cours…' : 'Confirmer l’import'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  disabled={importEnCours}
+                  onClick={() => setPackAImporter(null)}
+                >
+                  Annuler
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {rapportImport ? (
+            <div
+              className="card"
+              role="status"
+              aria-label="Rapport d’import du pack de règles"
+              style={{
+                marginBottom: 14,
+                borderLeft: '4px solid #16a34a',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <h3 style={{ margin: 0, fontSize: '0.98rem' }}>Rapport d’import du pack</h3>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => setRapportImport(null)}
+                >
+                  Fermer le rapport
+                </button>
+              </div>
+              <div className="small">
+                <strong>{rapportImport.importes}</strong> importé(s) ·{' '}
+                <strong>{rapportImport.crees}</strong> créé(s) ·{' '}
+                <strong>{rapportImport.brouillons_mis_a_jour}</strong> brouillon(s) mis à jour
+              </div>
+              {rapportImport.details.length > 0 ? (
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Modèle</th>
+                        <th>Domaine</th>
+                        <th>Résultat</th>
+                        <th>Version</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rapportImport.details.map((d) => {
+                        const st = libelleStatutImportPack(d.action);
+                        return (
+                          <tr key={`${d.code}-${d.objet_type}`}>
+                            <td>
+                              <strong>{d.libelle || d.code}</strong>
+                              <div className="small muted">{d.code}</div>
+                            </td>
+                            <td>{libellesDomaines.get(d.objet_type) ?? d.objet_type}</td>
+                            <td>
+                              <span className={`status status--${st.ton}`}>{st.texte}</span>
+                            </td>
+                            <td>v{d.numero_version}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {domainesRegles.length === 0 ? (
+            <EmptyState title="Aucun domaine de règles métier disponible">
+              Vérifiez la configuration du service de workflow ou importez un pack JSON.
+            </EmptyState>
+          ) : null}
 
           <div
             style={{

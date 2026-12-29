@@ -114,4 +114,22 @@ public final class WorkflowInterneDtos {
 			@JsonProperty("type_conge") String typeConge
 	) {
 	}
+
+	/** Ligne de population Dry-Run pour simulation BRMS (sans matricule ni code collaborateur — D-P45). */
+	public record CollaborateurSimulationDto(
+			@JsonProperty("collaborateur_id") UUID collaborateurId,
+			@JsonProperty("nom_complet") String nomComplet,
+			@JsonProperty("direction") String direction,
+			@JsonProperty("departement") String departement,
+			@JsonProperty("service") String service,
+			@JsonProperty("qualification") String qualification,
+			@JsonProperty("affectation") String affectation,
+			@JsonProperty("famille_metier") String familleMetier,
+			@JsonProperty("niveau_seniorite") String niveauSeniorite,
+			@JsonProperty("demandeur_profil_acces") String demandeurProfilAcces,
+			@JsonProperty("demandeur_type_noeud") String demandeurTypeNoeud,
+			@JsonProperty("demandeur_anciennete_mois") Long demandeurAncienneteMois,
+			@JsonProperty("demandeur_est_manager") boolean demandeurEstManager
+	) {
+	}
 }

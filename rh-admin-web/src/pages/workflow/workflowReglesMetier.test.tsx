@@ -4,11 +4,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RegimeTravailResponse } from '../../api/regimesApi';
 import {
   estTypeReglesMetier,
+  exporterPackReglesWorkflow,
+  exporterPackReglesWorkflowBrut,
+  importerPackReglesWorkflow,
+  messageErreurWorkflow,
+  simulerEffectifReglesWorkflow,
   simulerReglesWorkflow,
+  WorkflowApiError,
   type ActivationWorkflow,
   type CatalogueWorkflow,
+  type ImportPackResponse,
   type ModeleDetail,
+  type PackReglesDto,
   type ReglesMetierDefinition,
+  type SimulationEffectifResponse,
   type SimulationReglesResponse,
   type VersionDetail,
   type VersionResume,
@@ -35,15 +44,21 @@ import PanneauReglesMetier, {
   supprimerRegleDansListe,
 } from './PanneauReglesMetier';
 import PanneauSimulationRegles, {
+  construireVariablesContexteDryRun,
   construireVariablesSimulation,
   resumeActionExportExcel,
   resumeActionHeuresSup,
   resumeActionJfCalcul,
   resumeActionJfExcel,
   resumeSeuilJourTravaille,
+  synthetiserActionsRegle,
 } from './PanneauSimulationRegles';
 import WorkflowEditeurPage from './WorkflowEditeurPage';
-import WorkflowsListePage, { messageConfirmationBasculeMode } from './WorkflowsListePage';
+import WorkflowsListePage, {
+  estPackReglesValide,
+  messageConfirmationBasculeMode,
+  nomFichierExportPack,
+} from './WorkflowsListePage';
 
 function fauxJwt(roles: string[]): string {
   const entete = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
@@ -870,5 +885,385 @@ describe('WorkflowEditeurPage & WorkflowsListePage — TEMPS_TRAVAIL', () => {
     expect(htmlStudio).toContain('Circuits d’approbation (1)');
     expect(htmlStudio).toContain('Configurer les règles');
     expect(htmlStudio).toContain('Créer la politique de règles');
+  });
+});
+
+describe('Lot R3 — Dry-Run effectif réel, Packs JSON signés et libellés D-P45', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('reconnaît REGLES_DOCUMENTS, REGLES_CONGES, REGLES_FORMATIONS et REGLES_EVALUATIONS en repli', () => {
+    expect(estTypeReglesMetier('REGLES_DOCUMENTS')).toBe(true);
+    expect(estTypeReglesMetier('REGLES_CONGES')).toBe(true);
+    expect(estTypeReglesMetier('REGLES_FORMATIONS')).toBe(true);
+    expect(estTypeReglesMetier('REGLES_EVALUATIONS')).toBe(true);
+    expect(estTypeReglesMetier('CONGE')).toBe(false);
+  });
+
+  it('traduit tous les nouveaux libellés CHAMP_MODIFIE et valeurs de listes catalogue', () => {
+    const nouvellesActions = [
+      // REGLES_FORMATIONS
+      'anciennete_min_mois',
+      'plafond_cout_formation',
+      'max_formations_par_an',
+      'delai_carence_jours',
+      'justification_obligatoire',
+      // REGLES_EVALUATIONS
+      'eligible_campagne',
+      'seuil_alerte_orange',
+      'seuil_alerte_rouge',
+      'alerte_urgente_activee',
+      // REGLES_DOCUMENTS / REGLES_CONGES
+      'mode_file_traitement',
+      'portee_file_fifo',
+      'notifier_drh_si_derogation',
+      'bloquer_doublon_en_cours',
+      'sla_heures',
+      'delai_prevenance_jours',
+      'autoriser_demande_retroactive',
+      'delai_max_retroactif_jours',
+      'piece_jointe_obligatoire',
+      'duree_max_consecutifs_jours',
+      'autoriser_solde_negatif',
+      'plafond_solde_negatif_jours',
+    ];
+    for (const code of nouvellesActions) {
+      const lib = libelleChampModifie(code);
+      expect(lib, `Libellé manquant pour ${code}`).not.toBe('Valeur non reconnue');
+      expect(lib, `Libellé vide pour ${code}`).not.toBe('—');
+    }
+
+    expect(libelleValeurListeCatalogue('COLLABORATEUR')).toBe('Collaborateur');
+    expect(libelleValeurListeCatalogue('MANAGER')).toBe('Manager');
+    expect(libelleValeurListeCatalogue('RH')).toBe('Ressources humaines');
+    expect(libelleValeurListeCatalogue('RO')).toBe('Responsable opérationnel');
+    expect(libelleValeurListeCatalogue('RESPONSABLE_OPERATIONNEL')).toBe('Responsable opérationnel');
+    expect(libelleValeurListeCatalogue('CHEF_DEPARTEMENT')).toBe('Chef de département');
+    expect(libelleValeurListeCatalogue('RESPONSABLE')).toBe('Responsable');
+    expect(libelleValeurListeCatalogue('DIRECTION')).toBe('Direction');
+    expect(libelleValeurListeCatalogue('ADMIN')).toBe('Administrateur');
+    expect(libelleValeurListeCatalogue('DIRECTION_GENERALE')).toBe('Direction générale');
+    expect(libelleValeurListeCatalogue('DEPARTEMENT')).toBe('Département');
+    expect(libelleValeurListeCatalogue('SERVICE')).toBe('Service');
+    expect(libelleValeurListeCatalogue('SEMESTRIELLE')).toBe('Semestrielle');
+    expect(libelleValeurListeCatalogue('ANNUELLE')).toBe('Annuelle');
+    expect(libelleValeurListeCatalogue('TRIMESTRIELLE')).toBe('Trimestrielle');
+  });
+
+  it('appelle POST .../simuler-effectif, GET .../packs/exporter (DTO et brut) et POST .../packs/importer', async () => {
+    const simResp: SimulationEffectifResponse = {
+      objet_type: 'TEMPS_TRAVAIL',
+      mode_evaluation: 'PREMIERE_CORRESPONDANCE',
+      total_evalues: 120,
+      limite_appliquee: 500,
+      repartition: [
+        {
+          cle_regle: 'JF_FORFAIT_26J',
+          libelle_regle: 'Forfait 26 jours',
+          utilise_defaut: false,
+          nb_collaborateurs: 30,
+          pourcentage: 25,
+          exemples_noms: ['Amel Trabelsi', 'Sami Ben Ali'],
+          actions_finales: { comptabiliser_jour_ferie: true, exporter_jour_ferie_excel: true },
+        },
+        {
+          cle_regle: 'DEFAUT',
+          libelle_regle: 'Règle par défaut',
+          utilise_defaut: true,
+          nb_collaborateurs: 90,
+          pourcentage: 75,
+          exemples_noms: ['Nadia Mansouri'],
+          actions_finales: { comptabiliser_jour_ferie: false },
+        },
+      ],
+    };
+    const packDto: PackReglesDto = {
+      format_pack: 1,
+      exporte_le: '2026-12-29T09:00:00Z',
+      nb_modeles: 1,
+      sha256: 'abcdef1234567890abcdef1234567890',
+      modeles: [
+        {
+          code: 'REGLES_FORMATIONS',
+          libelle: 'Politique Formations',
+          description: 'Plafonds et ancienneté',
+          objet_type: 'REGLES_FORMATIONS',
+          numero_version_source: 2,
+          statut_version_source: 'PUBLIEE',
+          definition: VERSION_TT_BROUILLON.definition,
+        },
+      ],
+    };
+    const packBrutServeur = '{"format_pack":1,"seuil":1.00,"sha256":"exact"}';
+    const importResp: ImportPackResponse = {
+      importes: 1,
+      crees: 1,
+      brouillons_mis_a_jour: 0,
+      details: [
+        {
+          code: 'REGLES_FORMATIONS',
+          objet_type: 'REGLES_FORMATIONS',
+          action: 'CREE',
+          modele_id: 'mod-f-1',
+          version_id: 'ver-f-1',
+          numero_version: 1,
+        },
+      ],
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(simResp), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(packDto), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      )
+      .mockResolvedValueOnce(
+        new Response(packBrutServeur, { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(importResp), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      );
+
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('sessionStorage', storeAvecToken(fauxJwt(['RH'])));
+
+    const resSim = await simulerEffectifReglesWorkflow('ver-tt-2', {
+      definition: VERSION_TT_BROUILLON.definition,
+      variables_contexte: { type_conge: 'ANNUEL', regime_code: 'CADRE_26J' },
+      limite: 500,
+    });
+    expect(resSim).toEqual(simResp);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/versions/ver-tt-2/simuler-effectif');
+    expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe('POST');
+    expect(JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body))).toEqual({
+      definition: VERSION_TT_BROUILLON.definition,
+      variables_contexte: { type_conge: 'ANNUEL', regime_code: 'CADRE_26J' },
+      limite: 500,
+    });
+
+    const resExp = await exporterPackReglesWorkflow(['REGLES_FORMATIONS', 'REGLES_EVALUATIONS']);
+    expect(resExp).toEqual(packDto);
+    expect(String(fetchMock.mock.calls[1][0])).toContain(
+      '/packs/exporter?objet_types=REGLES_FORMATIONS%2CREGLES_EVALUATIONS',
+    );
+
+    const resBrut = await exporterPackReglesWorkflowBrut();
+    expect(resBrut).toBe(packBrutServeur);
+    expect(resBrut).toContain('1.00');
+
+    const resImp = await importerPackReglesWorkflow(packDto);
+    expect(resImp).toEqual(importResp);
+    expect(String(fetchMock.mock.calls[3][0])).toContain('/packs/importer');
+    expect((fetchMock.mock.calls[3][1] as RequestInit).method).toBe('POST');
+
+    expect(messageErreurWorkflow(new WorkflowApiError('', 400, 'PACK_CORROMPU'))).toContain('SHA-256');
+    expect(messageErreurWorkflow(new WorkflowApiError('', 400, 'PACK_INVALIDE'))).toContain('invalide');
+  });
+
+  it('rend le Dry-Run dans PanneauSimulationRegles avec barres de répartition, SINON, champs formation et sans sélecteur de régime hors TEMPS_TRAVAIL', () => {
+    const vars = construireVariablesContexteDryRun({
+      objetType: 'REGLES_FORMATIONS',
+      regime: REGIMES_EXEMPLE[0],
+      site: null,
+      typePointage: '',
+      unite: { direction: 'Tech', departement: '', service: '', qualification: '', affectation: '' },
+      contexte: {
+        type_conge: '',
+        type_document: '',
+        type_campagne: 'SEMESTRIELLE',
+        cout_estime: '1500,5',
+        origine: 'CHEF_DEPARTEMENT',
+        nb_formations_annee: '2',
+        duree_jours: '3,5',
+      },
+    });
+    expect(vars).toEqual({
+      direction: 'Tech',
+      type_campagne: 'SEMESTRIELLE',
+      cout_estime: 1500.5,
+      origine: 'CHEF_DEPARTEMENT',
+      nb_formations_annee: 2,
+      duree_jours: 3.5,
+    });
+
+    const synthese = synthetiserActionsRegle({
+      plafond_cout_formation: 2000,
+      justification_obligatoire: true,
+      eligible_campagne: false,
+    });
+    expect(synthese).toContain('Plafond de coût de formation : 2\u202f000');
+    expect(synthese).toContain('Justification obligatoire : Oui');
+    expect(synthese).toContain('Éligible à la campagne : Non');
+
+    const simEffectif: SimulationEffectifResponse = {
+      objet_type: 'REGLES_FORMATIONS',
+      mode_evaluation: 'PREMIERE_CORRESPONDANCE',
+      total_evalues: 40,
+      limite_appliquee: 500,
+      repartition: [
+        {
+          cle_regle: 'CADRES_FORMATION',
+          libelle_regle: 'Cadres — Plafond majoré',
+          utilise_defaut: false,
+          nb_collaborateurs: 10,
+          pourcentage: 25,
+          exemples_noms: ['Amel Trabelsi', 'Sami Ben Ali'],
+          actions_finales: { plafond_cout_formation: 3000, justification_obligatoire: true },
+        },
+        {
+          cle_regle: 'DEFAUT',
+          libelle_regle: 'Politique générale',
+          utilise_defaut: true,
+          nb_collaborateurs: 30,
+          pourcentage: 75,
+          exemples_noms: ['Nadia Mansouri'],
+          actions_finales: { plafond_cout_formation: 1500 },
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <PanneauSimulationRegles
+        versionId="ver-form-1"
+        definition={{ format: 1, objet_type: 'REGLES_FORMATIONS', etapes: [] }}
+        objetType="REGLES_FORMATIONS"
+        regimes={REGIMES_EXEMPLE}
+        initialSimulationEffectif={simEffectif}
+      />,
+    );
+
+    expect(html).not.toContain('id="sim-regle-regime"');
+    expect(html).not.toContain('id="btn-comparer-regimes"');
+    expect(html).toContain('Prévisualisation sur l’effectif réel (Dry-Run)');
+    expect(html).toContain('Simuler sur l’effectif réel');
+    expect(html).toContain('id="dryrun-cout-estime"');
+    expect(html).toContain('id="dryrun-origine"');
+    expect(html).toContain('Chef de département');
+    expect(html).toContain('id="dryrun-nb-formations-annee"');
+    expect(html).toContain('id="dryrun-duree-jours"');
+    expect(html).toContain('Analyse sur <strong>40</strong> collaborateur(s) actif(s)');
+    expect(html).toContain('role="progressbar"');
+    expect(html).toContain('Cadres — Plafond majoré');
+    expect(html).toContain('SINON');
+    expect(html).toContain('25 %');
+    expect(html).toContain('75 %');
+    expect(html).toContain('Amel Trabelsi, Sami Ben Ali');
+    expect(html).toContain('Nadia Mansouri');
+    expect(html).toContain('Justification obligatoire : Oui');
+    expect(html).not.toMatch(/MAT-\d+|COL-\d+/);
+  });
+
+  it('gère export/import de pack dans WorkflowsListePage et masque l’import pour DIRECTION', () => {
+    expect(nomFichierExportPack(new Date(2026, 11, 29))).toBe('pack-regles-sirh-2026-12-29.json');
+
+    const pack: PackReglesDto = {
+      format_pack: 1,
+      exporte_le: '2026-12-29T09:00:00Z',
+      nb_modeles: 2,
+      sha256: '1234567890abcdef1234567890abcdef',
+      modeles: [
+        {
+          code: 'REGLES_FORMATIONS',
+          libelle: 'Politique Formations',
+          objet_type: 'REGLES_FORMATIONS',
+          definition: VERSION_TT_BROUILLON.definition,
+        },
+        {
+          code: 'REGLES_EVALUATIONS',
+          libelle: 'Politique Évaluations',
+          objet_type: 'REGLES_EVALUATIONS',
+          definition: VERSION_TT_BROUILLON.definition,
+        },
+      ],
+    };
+    expect(estPackReglesValide(pack)).toBe(true);
+    expect(estPackReglesValide({ foo: 'bar' })).toBe(false);
+
+    const rapport: ImportPackResponse = {
+      importes: 3,
+      crees: 1,
+      brouillons_mis_a_jour: 2,
+      details: [
+        {
+          code: 'REGLES_FORMATIONS',
+          objet_type: 'REGLES_FORMATIONS',
+          libelle: 'Politique Formations',
+          action: 'CREE',
+          numero_version: 1,
+        },
+        {
+          code: 'REGLES_EVALUATIONS',
+          objet_type: 'REGLES_EVALUATIONS',
+          action: 'BROUILLON_MIS_A_JOUR',
+          numero_version: 3,
+        },
+        {
+          code: 'REGLES_CONGES',
+          objet_type: 'REGLES_CONGES',
+          action: 'NOUVEAU_BROUILLON',
+          numero_version: 2,
+        },
+      ],
+    };
+
+    const activationsR3: ActivationWorkflow[] = [
+      { objet_type: 'TEMPS_TRAVAIL', libelle: 'Temps de travail & Export', mode: 'MOTEUR', modifie_le: null, version: 1 },
+      { objet_type: 'REGLES_FORMATIONS', libelle: 'Règles formations', mode: 'HERITE', modifie_le: null, version: 0 },
+      { objet_type: 'REGLES_EVALUATIONS', libelle: 'Règles évaluations', mode: 'HERITE', modifie_le: null, version: 0 },
+    ];
+
+    // RH : voit Export + Import + carte confirmation + rapport
+    vi.stubGlobal('sessionStorage', storeAvecToken(fauxJwt(['RH'])));
+    const htmlRh = renderToStaticMarkup(
+      <MemoryRouter>
+        <ConfirmProvider>
+          <WorkflowsListePage
+            initialCatalogue={CATALOGUE_TEMPS_TRAVAIL}
+            initialActivations={activationsR3}
+            initialModeles={[MODELE_TT]}
+            initialOnglet="regles"
+            initialPackAImporter={pack}
+            initialRapportImport={rapport}
+          />
+        </ConfirmProvider>
+      </MemoryRouter>,
+    );
+    expect(htmlRh).toContain('Exporter le pack (.json)');
+    expect(htmlRh).toContain('Importer un pack (.json)');
+    expect(htmlRh).toContain('Confirmer l’import du pack de règles');
+    expect(htmlRh).toContain('Les règles seront importées en brouillon sans publication automatique.');
+    expect(htmlRh).toContain('Règles formations');
+    expect(htmlRh).toContain('Règles évaluations');
+    expect(htmlRh).toContain('Rapport d’import du pack');
+    expect(htmlRh).toContain('Créé');
+    expect(htmlRh).toContain('Brouillon mis à jour');
+    expect(htmlRh).toContain('Nouveau brouillon');
+    expect(htmlRh).toContain('REGLES_EVALUATIONS');
+    expect(htmlRh).toContain('v1');
+    expect(htmlRh).toContain('v3');
+    expect(htmlRh).toContain('v2');
+    expect(htmlRh).not.toContain('vundefined');
+
+    // DIRECTION (lecture seule) : voit Export, NE voit PAS Import ni carte confirmation
+    vi.stubGlobal('sessionStorage', storeAvecToken(fauxJwt(['DIRECTION'])));
+    const htmlDir = renderToStaticMarkup(
+      <MemoryRouter>
+        <ConfirmProvider>
+          <WorkflowsListePage
+            initialCatalogue={CATALOGUE_TEMPS_TRAVAIL}
+            initialActivations={activationsR3}
+            initialModeles={[MODELE_TT]}
+            initialOnglet="regles"
+            initialPackAImporter={pack}
+          />
+        </ConfirmProvider>
+      </MemoryRouter>,
+    );
+    expect(htmlDir).toContain('Exporter le pack (.json)');
+    expect(htmlDir).not.toContain('Importer un pack (.json)');
+    expect(htmlDir).not.toContain('Confirmer l’import du pack de règles');
   });
 });

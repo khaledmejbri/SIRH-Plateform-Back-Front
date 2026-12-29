@@ -8,15 +8,20 @@ import com.hr.workflow.dto.AdminWorkflowDtos.ActionVersionRequest;
 import com.hr.workflow.dto.AdminWorkflowDtos.ActivationResponse;
 import com.hr.workflow.dto.AdminWorkflowDtos.ComparaisonVersionsResponse;
 import com.hr.workflow.dto.AdminWorkflowDtos.CreerModeleRequest;
+import com.hr.workflow.dto.AdminWorkflowDtos.ImportPackResponse;
+import com.hr.workflow.dto.AdminWorkflowDtos.ImporterPackRequest;
 import com.hr.workflow.dto.AdminWorkflowDtos.JournalModeleResponse;
 import com.hr.workflow.dto.AdminWorkflowDtos.ModeleDetailResponse;
 import com.hr.workflow.dto.AdminWorkflowDtos.ModeleResumeResponse;
 import com.hr.workflow.dto.AdminWorkflowDtos.ModifierActivationRequest;
 import com.hr.workflow.dto.AdminWorkflowDtos.ModifierModeleRequest;
 import com.hr.workflow.dto.AdminWorkflowDtos.ModifierVersionRequest;
+import com.hr.workflow.dto.AdminWorkflowDtos.PackReglesDto;
 import com.hr.workflow.dto.AdminWorkflowDtos.PageResponse;
+import com.hr.workflow.dto.AdminWorkflowDtos.SimulationEffectifResponse;
 import com.hr.workflow.dto.AdminWorkflowDtos.SimulationReglesResponse;
 import com.hr.workflow.dto.AdminWorkflowDtos.SimulationResponse;
+import com.hr.workflow.dto.AdminWorkflowDtos.SimulerEffectifRequest;
 import com.hr.workflow.dto.AdminWorkflowDtos.SimulerReglesRequest;
 import com.hr.workflow.dto.AdminWorkflowDtos.SimulerVersionRequest;
 import com.hr.workflow.dto.AdminWorkflowDtos.ValidationResponse;
@@ -32,8 +37,10 @@ import com.hr.workflow.dto.SupervisionDtos.ReaffecterTacheResponse;
 import com.hr.workflow.service.ActivationService;
 import com.hr.workflow.service.DelegationService;
 import com.hr.workflow.service.ModeleVersionService;
+import com.hr.workflow.service.PackReglesService;
 import com.hr.workflow.service.ReaffectationService;
 import com.hr.workflow.service.RegleMetierInterneService;
+import com.hr.workflow.service.SimulationEffectifService;
 import com.hr.workflow.service.SimulationService;
 import com.hr.workflow.service.SupervisionService;
 import jakarta.validation.Valid;
@@ -68,6 +75,8 @@ public class WorkflowAdminController {
 	private final ActivationService activationService;
 	private final ModeleVersionService modeleVersionService;
 	private final SimulationService simulationService;
+	private final SimulationEffectifService simulationEffectifService;
+	private final PackReglesService packReglesService;
 	private final RegleMetierInterneService regleMetierInterneService;
 	private final SupervisionService supervisionService;
 	private final ReaffectationService reaffectationService;
@@ -79,6 +88,8 @@ public class WorkflowAdminController {
 			ActivationService activationService,
 			ModeleVersionService modeleVersionService,
 			SimulationService simulationService,
+			SimulationEffectifService simulationEffectifService,
+			PackReglesService packReglesService,
 			RegleMetierInterneService regleMetierInterneService,
 			SupervisionService supervisionService,
 			ReaffectationService reaffectationService,
@@ -88,6 +99,8 @@ public class WorkflowAdminController {
 		this.activationService = activationService;
 		this.modeleVersionService = modeleVersionService;
 		this.simulationService = simulationService;
+		this.simulationEffectifService = simulationEffectifService;
+		this.packReglesService = packReglesService;
 		this.regleMetierInterneService = regleMetierInterneService;
 		this.supervisionService = supervisionService;
 		this.reaffectationService = reaffectationService;
@@ -225,6 +238,30 @@ public class WorkflowAdminController {
 			@PathVariable("vid") UUID vid,
 			@RequestBody(required = false) SimulerReglesRequest req) {
 		return regleMetierInterneService.simuler(vid, req);
+	}
+
+	@PostMapping("/versions/{vid}/simuler-effectif")
+	@PreAuthorize(WorkflowSecurityExpressions.BACKOFFICE_LECTURE)
+	public SimulationEffectifResponse simulerEffectif(
+			@PathVariable("vid") UUID vid,
+			@RequestBody(required = false) SimulerEffectifRequest req) {
+		return simulationEffectifService.simulerEffectif(vid, req);
+	}
+
+	@GetMapping("/packs/exporter")
+	@PreAuthorize(WorkflowSecurityExpressions.BACKOFFICE_LECTURE)
+	public PackReglesDto exporterPack(
+			@RequestParam(name = "objet_types", required = false) List<String> objetTypes) {
+		return packReglesService.exporter(objetTypes);
+	}
+
+	@PostMapping("/packs/importer")
+	@PreAuthorize(WorkflowSecurityExpressions.BACKOFFICE_ECRITURE)
+	public ImportPackResponse importerPack(
+			@RequestBody String rawJson,
+			Authentication auth) {
+		ImporterPackRequest req = packReglesService.deserialiserPack(rawJson);
+		return packReglesService.importer(req, IdentiteJwt.compteId(auth), auteurNom(auth));
 	}
 
 	@PostMapping("/versions/{vid}/publier")

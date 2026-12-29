@@ -33,7 +33,11 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -57,6 +61,8 @@ public class DemandeFormationRhService {
 	private final WorkflowDemarrageService workflowDemarrageService;
 	private final WorkflowMoteurClient moteurClient;
 	private final WorkflowVariablesBuilder variablesBuilder;
+	private final ReglesFormationsService reglesFormationsService;
+	private final Clock clock;
 	private final TransactionTemplate txLecture;
 	private final TransactionTemplate txEcriture;
 
@@ -72,7 +78,28 @@ public class DemandeFormationRhService {
 			ParametreService parametreService) {
 		this(demandeFormationRepository, collaborateurRepository, uniteRepository, collaborateurConnecteService,
 				notificationPublisher, workflowHistoryRepository, numeroLisibleService, parametreService,
-				null, null, null, null, null);
+				null, null, null, null, null, null, Clock.systemUTC());
+	}
+
+	/** Constructeur intermédiaire conservé pour les tests existants (lot W6). */
+	public DemandeFormationRhService(
+			DemandeFormationRhRepository demandeFormationRepository,
+			CollaborateurRepository collaborateurRepository,
+			UniteOrganisationRepository uniteRepository,
+			CollaborateurConnecteService collaborateurConnecteService,
+			RhNotificationPublisher notificationPublisher,
+			FormationWorkflowHistoryRepository workflowHistoryRepository,
+			NumeroLisibleService numeroLisibleService,
+			ParametreService parametreService,
+			WorkflowActivationService workflowActivationService,
+			WorkflowDemarrageService workflowDemarrageService,
+			WorkflowMoteurClient moteurClient,
+			WorkflowVariablesBuilder variablesBuilder,
+			PlatformTransactionManager txManager) {
+		this(demandeFormationRepository, collaborateurRepository, uniteRepository, collaborateurConnecteService,
+				notificationPublisher, workflowHistoryRepository, numeroLisibleService, parametreService,
+				workflowActivationService, workflowDemarrageService, moteurClient, variablesBuilder,
+				txManager, null, Clock.systemUTC());
 	}
 
 	@Autowired
@@ -89,7 +116,9 @@ public class DemandeFormationRhService {
 			WorkflowDemarrageService workflowDemarrageService,
 			WorkflowMoteurClient moteurClient,
 			WorkflowVariablesBuilder variablesBuilder,
-			PlatformTransactionManager txManager) {
+			PlatformTransactionManager txManager,
+			ReglesFormationsService reglesFormationsService,
+			Clock clock) {
 		this.demandeFormationRepository = demandeFormationRepository;
 		this.collaborateurRepository = collaborateurRepository;
 		this.uniteRepository = uniteRepository;
@@ -102,6 +131,8 @@ public class DemandeFormationRhService {
 		this.workflowDemarrageService = workflowDemarrageService;
 		this.moteurClient = moteurClient;
 		this.variablesBuilder = variablesBuilder;
+		this.reglesFormationsService = reglesFormationsService;
+		this.clock = clock != null ? clock : Clock.systemUTC();
 		if (txManager != null) {
 			this.txLecture = new TransactionTemplate(txManager);
 			this.txLecture.setReadOnly(true);
@@ -117,6 +148,75 @@ public class DemandeFormationRhService {
 		boolean modeMoteur = workflowActivationService != null
 				&& WorkflowActivationService.MODE_MOTEUR.equals(workflowActivationService.mode("FORMATION"));
 
+		// Phase 1 (lecture seule) : charger demandeur, statistiques annuelles et matérialiser les variables BRMS (D-P45)
+		if (reglesFormationsService != null) {
+			LocalDate aujourdhui = LocalDate.now(clock.withZone(FormatJours.TUNIS));
+			record ContexteReglesFormation(
+					UUID demandeurId,
+					String origine,
+					Long ancienneteMois,
+					int nbFormationsAnnee,
+					LocalDate derniereFormationApprouvee,
+					Map<String, Object> variables) {
+			}
+			ContexteReglesFormation ctx = executerLecture(() -> {
+				Collaborateur demandeur = exigerCollaborateurDetail(jwt);
+				validerDates(req);
+				String origine = determinerOrigine(demandeur);
+				if (origine == null) {
+					return null;
+				}
+				int dureeJours = calculerDureeJours(req);
+				int anneeCourante = aujourdhui.getYear();
+				Long ancienneteMois = VariablesReglesCollaborateur.calculerAncienneteMois(
+						demandeur.getDateRecrutement(), aujourdhui);
+
+				List<DemandeFormationRh> existantes = demandeFormationRepository
+						.findByDemandeurIdOrderByCreeLeDesc(demandeur.getId());
+				int nbFormationsAnnee = 0;
+				BigDecimal budgetCumuleAnnee = BigDecimal.ZERO;
+				LocalDate derniereDemandeCarence = null;
+				if (existantes != null) {
+					for (DemandeFormationRh d : existantes) {
+						if (d == null) {
+							continue;
+						}
+						if (d.getStatut() != StatutDemandeFormationRh.REFUSEE
+								&& d.getStatut() != StatutDemandeFormationRh.ANNULEE) {
+							LocalDate dateRefAnnee = dateReferenceAnnee(d);
+							if (dateRefAnnee != null && dateRefAnnee.getYear() == anneeCourante) {
+								nbFormationsAnnee++;
+								if (d.getCoutEstime() != null) {
+									budgetCumuleAnnee = budgetCumuleAnnee.add(d.getCoutEstime());
+								}
+							}
+							if (d.getCreeLe() != null) {
+								LocalDate dateCarence = d.getCreeLe().atZone(FormatJours.TUNIS).toLocalDate();
+								if (derniereDemandeCarence == null || dateCarence.isAfter(derniereDemandeCarence)) {
+									derniereDemandeCarence = dateCarence;
+								}
+							}
+						}
+					}
+				}
+
+				Map<String, Object> vars = reglesFormationsService.materialiserVariables(
+						demandeur, origine, req.getCoutEstime(), dureeJours, nbFormationsAnnee, budgetCumuleAnnee);
+				return new ContexteReglesFormation(
+						demandeur.getId(), origine, ancienneteMois, nbFormationsAnnee, derniereDemandeCarence, vars);
+			});
+
+			if (ctx != null) {
+				// Phase 2 (hors transaction) : résolution BRMS REGLES_FORMATIONS
+				PolitiqueFormations politique = reglesFormationsService.resoudreAvecVariables(
+						ctx.demandeurId(), ctx.variables());
+				// Phase 3 : contrôles métier sur données scalaires matérialisées
+				verifierPolitiqueFormation(politique, req, ctx.ancienneteMois(),
+						ctx.nbFormationsAnnee(), ctx.derniereFormationApprouvee(), aujourdhui);
+			}
+		}
+
+		// Phase 4 (écriture) : persistance inchangée
 		record ResultatCreation(UUID id, DemandeFormationRhResponse reponse) {
 		}
 		ResultatCreation creee = executerEcriture(() -> {
@@ -624,6 +724,81 @@ public class DemandeFormationRhService {
 	private static boolean estResponsableOperationnel(Collaborateur c) {
 		String profil = c.getProfilAcces();
 		return "RO".equalsIgnoreCase(profil) || "RESPONSABLE_OPERATIONNEL".equalsIgnoreCase(profil);
+	}
+
+	private static String determinerOrigine(Collaborateur demandeur) {
+		if (estChefDepartement(demandeur)) {
+			return OrigineDemandeFormationRh.CHEF_DEPARTEMENT.name();
+		}
+		if (estResponsableOperationnel(demandeur)) {
+			return OrigineDemandeFormationRh.RESPONSABLE_OPERATIONNEL.name();
+		}
+		return null;
+	}
+
+	static int calculerDureeJours(DemandeFormationCreationRequest req) {
+		if (req.getDateSouhaiteeDebut() != null && req.getDateSouhaiteeFin() != null) {
+			return (int) Math.max(1L,
+					ChronoUnit.DAYS.between(req.getDateSouhaiteeDebut(), req.getDateSouhaiteeFin()) + 1);
+		}
+		int heures = req.getDureeHeures() != null ? req.getDureeHeures() : 0;
+		return Math.max(1, (int) Math.ceil(heures / 8.0));
+	}
+
+	private static LocalDate dateReferenceAnnee(DemandeFormationRh d) {
+		if (d.getDateSouhaiteeDebut() != null) {
+			return d.getDateSouhaiteeDebut();
+		}
+		if (d.getCreeLe() != null) {
+			return d.getCreeLe().atZone(FormatJours.TUNIS).toLocalDate();
+		}
+		return null;
+	}
+
+	private static void verifierPolitiqueFormation(
+			PolitiqueFormations politique,
+			DemandeFormationCreationRequest req,
+			Long ancienneteMois,
+			int nbFormationsAnnee,
+			LocalDate derniereDemandeCarence,
+			LocalDate aujourdhui) {
+		if (politique == null) {
+			return;
+		}
+		if (politique.ancienneteMinMois() > 0
+				&& (ancienneteMois == null || ancienneteMois < politique.ancienneteMinMois())) {
+			throw ReferentielMetierException.unprocessable(
+					"ANCIENNETE_INSUFFISANTE_FORMATION",
+					"Ancienneté insuffisante pour soumettre une demande de formation (minimum requis : "
+							+ politique.ancienneteMinMois() + " mois).");
+		}
+		if (politique.plafondCoutFormation() != null
+				&& req.getCoutEstime() != null
+				&& req.getCoutEstime().compareTo(politique.plafondCoutFormation()) > 0) {
+			throw ReferentielMetierException.unprocessable(
+					"COUT_FORMATION_DEPASSE",
+					"Le coût estimé dépasse le plafond autorisé ("
+							+ politique.plafondCoutFormation().stripTrailingZeros().toPlainString() + " DT).");
+		}
+		if (politique.maxFormationsParAn() != null && nbFormationsAnnee >= politique.maxFormationsParAn()) {
+			throw ReferentielMetierException.unprocessable(
+					"QUOTA_FORMATIONS_ATTEINT",
+					"Le quota annuel de formations est atteint (" + politique.maxFormationsParAn() + " formation(s)/an).");
+		}
+		if (politique.delaiCarencesJours() > 0
+				&& derniereDemandeCarence != null
+				&& ChronoUnit.DAYS.between(derniereDemandeCarence, aujourdhui) < politique.delaiCarencesJours()) {
+			throw ReferentielMetierException.unprocessable(
+					"DELAI_CARENCE_FORMATION",
+					"Un délai de carence de " + politique.delaiCarencesJours()
+							+ " jour(s) s'applique depuis la dernière demande de formation.");
+		}
+		String justification = trim(req.getJustification());
+		if (politique.justificationObligatoire() && (justification == null || justification.length() < 10)) {
+			throw ReferentielMetierException.unprocessable(
+					"JUSTIFICATION_FORMATION_OBLIGATOIRE",
+					"Une justification détaillée (au moins 10 caractères) est obligatoire pour cette demande.");
+		}
 	}
 
 	private DemandeFormationRhResponse toResponse(DemandeFormationRh demande) {

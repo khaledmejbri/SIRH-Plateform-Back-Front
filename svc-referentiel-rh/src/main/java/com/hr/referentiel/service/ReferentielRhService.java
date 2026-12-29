@@ -12,6 +12,7 @@ import com.hr.referentiel.repository.UniteOrganisationRepository;
 import com.hr.referentiel.kafka.CollaborateurCompteDemandePublisher;
 import com.hr.referentiel.web.ReferentielMetierException;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
@@ -19,9 +20,15 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Clock;
+import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -33,17 +40,31 @@ public class ReferentielRhService {
 	private final CollaborateurConnecteService collaborateurConnecteService;
 	private final FamilleMetierService familleMetierService;
 	private final ObjectProvider<CollaborateurCompteDemandePublisher> collaborateurCompteDemandePublisher;
+	private final Clock clock;
 
+	/** Constructeur historique conservé pour les tests existants. */
 	public ReferentielRhService(UniteOrganisationRepository uniteRepository,
 			CollaborateurRepository collaborateurRepository,
 			CollaborateurConnecteService collaborateurConnecteService,
 			FamilleMetierService familleMetierService,
 			ObjectProvider<CollaborateurCompteDemandePublisher> collaborateurCompteDemandePublisher) {
+		this(uniteRepository, collaborateurRepository, collaborateurConnecteService,
+				familleMetierService, collaborateurCompteDemandePublisher, Clock.systemUTC());
+	}
+
+	@Autowired
+	public ReferentielRhService(UniteOrganisationRepository uniteRepository,
+			CollaborateurRepository collaborateurRepository,
+			CollaborateurConnecteService collaborateurConnecteService,
+			FamilleMetierService familleMetierService,
+			ObjectProvider<CollaborateurCompteDemandePublisher> collaborateurCompteDemandePublisher,
+			Clock clock) {
 		this.uniteRepository = uniteRepository;
 		this.collaborateurRepository = collaborateurRepository;
 		this.collaborateurConnecteService = collaborateurConnecteService;
 		this.familleMetierService = familleMetierService;
 		this.collaborateurCompteDemandePublisher = collaborateurCompteDemandePublisher;
+		this.clock = clock != null ? clock : Clock.systemUTC();
 		this.hierarchieTypeRules = new HierarchieTypeRules(uniteRepository);
 	}
 
@@ -338,12 +359,26 @@ public class ReferentielRhService {
 
 	/**
 	 * Population ACTIF pour activation campagne M07 (E4) — snapshot matching serveur.
+	 * Précharge toutes les unités en une seule requête afin d'éviter tout N+1 (B4 / D-P45).
 	 */
 	@Transactional(readOnly = true)
 	public List<CollaborateurEvaluationSnapshotResponse> listerActifsPourEvaluation() {
+		List<UniteOrganisation> toutesUnites = uniteRepository.findAll();
+		Map<UUID, UniteOrganisation> unitesParId = indexerUnites(toutesUnites);
+		Set<UUID> managersActifs = extraireManagersActifs(toutesUnites);
+		LocalDate aujourdhui = LocalDate.now(clock.withZone(FormatJours.TUNIS));
 		return collaborateurRepository.findAllActifsWithUnite().stream()
 				.map(c -> {
 					Collaborateur sup = c.getSuperieur();
+					UniteOrganisation u = resoudreUnite(c.getUnite(), unitesParId);
+					String direction = VariablesReglesCollaborateur.libelleDuType(
+							u, TypeNoeudOrganisation.DIRECTION, unitesParId);
+					String departement = departementDe(c, u, unitesParId);
+					String service = VariablesReglesCollaborateur.libelleDuType(
+							u, TypeNoeudOrganisation.SERVICE, unitesParId);
+					Long anciennete = VariablesReglesCollaborateur.calculerAncienneteMois(
+							c.getDateRecrutement(), aujourdhui);
+					boolean estManager = c.getId() != null && managersActifs.contains(c.getId());
 					return new CollaborateurEvaluationSnapshotResponse(
 							c.getId(),
 							c.getStatut(),
@@ -357,22 +392,102 @@ public class ReferentielRhService {
 							sup != null ? sup.getCompteUtilisateurId() : null,
 							sup != null ? nomComplet(sup) : null,
 							familleMetierService.libelleOuNull(c.getFamilleMetierCode()),
-							familleMetierService.libelleNiveauOuNull(c.getNiveauSeniorite()));
+							familleMetierService.libelleNiveauOuNull(c.getNiveauSeniorite()),
+							direction,
+							departement,
+							service,
+							VariablesReglesCollaborateur.canoniserTypeNoeud(u),
+							anciennete != null ? anciennete.intValue() : null,
+							estManager);
 				})
 				.toList();
 	}
 
-	/** Fiche minimale d'un collaborateur pour le snapshot d'une alerte d'écart M07 (appel interne, sans cache). */
+	/**
+	 * Fiche d'un collaborateur pour le snapshot d'une alerte d'écart M07 (appel interne, sans cache).
+	 * Enrichie des 9 attributs collaborateur attendus par {@code svc-evaluation} (B5 / D-P45).
+	 */
 	@Transactional(readOnly = true)
 	public Optional<FicheEvaluationResponse> obtenirFicheEvaluation(UUID ficheId) {
-		return collaborateurRepository.findDetailById(ficheId).map(c -> new FicheEvaluationResponse(
-				c.getId(),
-				c.getCompteUtilisateurId(),
-				c.getMatricule(),
-				nomComplet(c),
-				c.getUnite() != null ? c.getUnite().getId() : null,
-				c.getUnite() != null ? c.getUnite().getLibelle() : null,
-				c.getStatut()));
+		return collaborateurRepository.findDetailById(ficheId).map(c -> {
+			List<UniteOrganisation> toutesUnites = uniteRepository.findAll();
+			Map<UUID, UniteOrganisation> unitesParId = indexerUnites(toutesUnites);
+			Set<UUID> managersActifs = extraireManagersActifs(toutesUnites);
+			LocalDate aujourdhui = LocalDate.now(clock.withZone(FormatJours.TUNIS));
+			UniteOrganisation u = resoudreUnite(c.getUnite(), unitesParId);
+			String direction = VariablesReglesCollaborateur.libelleDuType(
+					u, TypeNoeudOrganisation.DIRECTION, unitesParId);
+			String departement = departementDe(c, u, unitesParId);
+			String service = VariablesReglesCollaborateur.libelleDuType(
+					u, TypeNoeudOrganisation.SERVICE, unitesParId);
+			Long anciennete = VariablesReglesCollaborateur.calculerAncienneteMois(
+					c.getDateRecrutement(), aujourdhui);
+			boolean estManager = c.getId() != null && managersActifs.contains(c.getId());
+			return new FicheEvaluationResponse(
+					c.getId(),
+					c.getCompteUtilisateurId(),
+					c.getMatricule(),
+					nomComplet(c),
+					c.getUnite() != null ? c.getUnite().getId() : null,
+					c.getUnite() != null ? c.getUnite().getLibelle() : null,
+					c.getStatut(),
+					c.getFamilleMetierCode(),
+					c.getNiveauSeniorite(),
+					direction,
+					departement,
+					service,
+					c.getProfilAcces(),
+					VariablesReglesCollaborateur.canoniserTypeNoeud(u),
+					anciennete != null ? anciennete.intValue() : null,
+					estManager);
+		});
+	}
+
+	private static Map<UUID, UniteOrganisation> indexerUnites(List<UniteOrganisation> toutesUnites) {
+		if (toutesUnites == null || toutesUnites.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, UniteOrganisation> parId = new HashMap<>(toutesUnites.size() * 2);
+		for (UniteOrganisation u : toutesUnites) {
+			if (u != null && u.getId() != null) {
+				parId.put(u.getId(), u);
+			}
+		}
+		return parId;
+	}
+
+	private static Set<UUID> extraireManagersActifs(List<UniteOrganisation> toutesUnites) {
+		if (toutesUnites == null || toutesUnites.isEmpty()) {
+			return Set.of();
+		}
+		Set<UUID> ids = new HashSet<>();
+		for (UniteOrganisation u : toutesUnites) {
+			if (u != null && u.isActif() && u.getManager() != null && u.getManager().getId() != null) {
+				ids.add(u.getManager().getId());
+			}
+		}
+		return ids;
+	}
+
+	private static UniteOrganisation resoudreUnite(
+			UniteOrganisation brute,
+			Map<UUID, UniteOrganisation> unitesParId) {
+		if (brute == null || brute.getId() == null) {
+			return brute;
+		}
+		return unitesParId.getOrDefault(brute.getId(), brute);
+	}
+
+	private static String departementDe(
+			Collaborateur c,
+			UniteOrganisation u,
+			Map<UUID, UniteOrganisation> unitesParId) {
+		String departement = VariablesReglesCollaborateur.libelleDuType(
+				u, TypeNoeudOrganisation.DEPARTEMENT, unitesParId);
+		if (departement == null && c.getDepartementLibelle() != null && !c.getDepartementLibelle().isBlank()) {
+			return c.getDepartementLibelle();
+		}
+		return departement;
 	}
 
 	private static String nomComplet(Collaborateur c) {

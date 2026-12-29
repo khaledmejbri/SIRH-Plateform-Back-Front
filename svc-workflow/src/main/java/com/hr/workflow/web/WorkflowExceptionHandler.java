@@ -28,9 +28,9 @@ public class WorkflowExceptionHandler {
 	@ExceptionHandler(WorkflowMetierException.class)
 	public ResponseEntity<ErrorResponse> metier(WorkflowMetierException ex, HttpServletRequest req) {
 		String path = req != null ? req.getRequestURI() : null;
-		if ("DEFINITION_INVALIDE".equals(ex.getCode()) && ex.getErreurs() != null) {
+		if (ex.getErreurs() != null && !ex.getErreurs().isEmpty()) {
 			return ResponseEntity.status(ex.getHttpStatus())
-					.body(ErrorResponse.definitionInvalide(ex.getMessage(), path, ex.getErreurs()));
+					.body(ErrorResponse.avecErreurs(ex.getCode(), ex.getMessage(), path, ex.getHttpStatus(), ex.getErreurs()));
 		}
 		return ResponseEntity.status(ex.getHttpStatus())
 				.body(ErrorResponse.of(ex.getCode(), ex.getMessage(), ex.getMessage(), path, ex.getHttpStatus()));

@@ -14,9 +14,11 @@ import com.hr.workflow.service.ActivationService;
 import com.hr.workflow.service.DelegationService;
 import com.hr.workflow.service.InstanceInterneService;
 import com.hr.workflow.service.ModeleVersionService;
+import com.hr.workflow.service.PackReglesService;
 import com.hr.workflow.service.PointageRegleInterneService;
 import com.hr.workflow.service.ReaffectationService;
 import com.hr.workflow.service.RegleMetierInterneService;
+import com.hr.workflow.service.SimulationEffectifService;
 import com.hr.workflow.service.SimulationService;
 import com.hr.workflow.service.SupervisionService;
 import com.hr.workflow.service.WorkflowUtilisateurService;
@@ -74,6 +76,8 @@ class ControleurSecuriteTest {
 	@MockitoBean private ActivationService activationService;
 	@MockitoBean private ModeleVersionService modeleVersionService;
 	@MockitoBean private SimulationService simulationService;
+	@MockitoBean private SimulationEffectifService simulationEffectifService;
+	@MockitoBean private PackReglesService packReglesService;
 	@MockitoBean private RegleMetierInterneService regleMetierInterneService;
 	@MockitoBean private SupervisionService supervisionService;
 	@MockitoBean private ReaffectationService reaffectationService;
@@ -112,6 +116,9 @@ class ControleurSecuriteTest {
 						"{\"demandeur_id\":\"" + ID_TEST + "\",\"variables\":{}}", true, true, true, true},
 				new Object[]{HttpMethod.POST, "/api/rh/v1/admin/workflow/versions/" + ID_TEST + "/simuler-regles",
 						"{\"variables\":{}}", true, true, true, true},
+				new Object[]{HttpMethod.POST, "/api/rh/v1/admin/workflow/versions/" + ID_TEST + "/simuler-effectif",
+						"{\"variables_contexte\":{},\"limite\":100}", true, true, true, true},
+				new Object[]{HttpMethod.GET, "/api/rh/v1/admin/workflow/packs/exporter", null, true, true, true, true},
 				new Object[]{HttpMethod.GET, "/api/rh/v1/admin/workflow/versions/" + ID_TEST + "/comparer/" + ID_TEST_2, null, true, true, true, true},
 				new Object[]{HttpMethod.GET, "/api/rh/v1/admin/workflow/modeles/" + ID_TEST + "/journal", null, true, true, true, true},
 				new Object[]{HttpMethod.GET, "/api/rh/v1/admin/workflow/instances", null, true, true, true, true},
@@ -135,6 +142,8 @@ class ControleurSecuriteTest {
 				new Object[]{HttpMethod.POST, "/api/rh/v1/admin/workflow/delegations",
 						"{\"delegant_id\":\"" + ID_TEST + "\",\"delegue_id\":\"" + ID_TEST_2 + "\",\"du\":\"2026-11-25\",\"au\":\"2026-11-30\"}", true, false, false, true},
 				new Object[]{HttpMethod.DELETE, "/api/rh/v1/admin/workflow/delegations/" + ID_TEST, null, true, false, false, true},
+				new Object[]{HttpMethod.POST, "/api/rh/v1/admin/workflow/packs/importer",
+						"{\"format_pack\":1,\"sha256\":\"abc\",\"modeles\":[]}", true, false, false, true},
 
 				// Routes utilisateur (USER, RH, ADMIN, DIRECTION -> OK ; PLATEFORME -> 403 ; SANS_JETON -> 401)
 				new Object[]{HttpMethod.GET, "/api/rh/v1/workflow/types-ouverts", null, true, true, true, false},

@@ -18,7 +18,7 @@ import java.util.UUID;
 
 /**
  * Construit les variables collaborateur/organisation communes aux moteurs de règles
- * {@code REGLES_DOCUMENTS} et {@code REGLES_CONGES} (D-P44).
+ * {@code REGLES_DOCUMENTS}, {@code REGLES_CONGES} et {@code REGLES_FORMATIONS} (D-P44 / D-P45).
  */
 final class VariablesReglesCollaborateur {
 
@@ -51,11 +51,7 @@ final class VariablesReglesCollaborateur {
 		}
 		String service = libelleDuType(unite, TypeNoeudOrganisation.SERVICE);
 		LocalDate aujourdhui = LocalDate.now((clock != null ? clock : Clock.systemUTC()).withZone(FormatJours.TUNIS));
-		Long ancienneteMois = null;
-		if (demandeur.getDateRecrutement() != null) {
-			long mois = ChronoUnit.MONTHS.between(demandeur.getDateRecrutement(), aujourdhui);
-			ancienneteMois = Math.max(0L, mois);
-		}
+		Long ancienneteMois = calculerAncienneteMois(demandeur.getDateRecrutement(), aujourdhui);
 		boolean estManager = false;
 		if (uniteRepository != null && demandeur.getId() != null) {
 			try {
@@ -67,30 +63,54 @@ final class VariablesReglesCollaborateur {
 			}
 		}
 
-		String typeNoeudCanonique = unite != null && unite.getTypeNoeud() != null
-				? TypeNoeudOrganisation.depuisLibelle(unite.getTypeNoeud())
-						.map(Enum::name)
-						.orElse(unite.getTypeNoeud())
-				: null;
-
 		vars.put("direction", direction);
 		vars.put("departement", departement);
 		vars.put("service", service);
 		vars.put("demandeur_profil_acces", demandeur.getProfilAcces());
-		vars.put("demandeur_type_noeud", typeNoeudCanonique);
+		vars.put("demandeur_type_noeud", canoniserTypeNoeud(unite));
 		vars.put("demandeur_anciennete_mois", ancienneteMois);
 		vars.put("demandeur_est_manager", estManager);
 		return vars;
 	}
 
-	/** Premier nœud du type voulu en remontant depuis l'unité du collaborateur (lui compris, anti-cycle). */
-	private static String libelleDuType(UniteOrganisation unite, TypeNoeudOrganisation type) {
+	static Long calculerAncienneteMois(LocalDate dateRecrutement, LocalDate aujourdhui) {
+		if (dateRecrutement == null || aujourdhui == null) {
+			return null;
+		}
+		long mois = ChronoUnit.MONTHS.between(dateRecrutement, aujourdhui);
+		return Math.max(0L, mois);
+	}
+
+	static String canoniserTypeNoeud(UniteOrganisation unite) {
+		if (unite == null || unite.getTypeNoeud() == null) {
+			return null;
+		}
+		return TypeNoeudOrganisation.depuisLibelle(unite.getTypeNoeud())
+				.map(Enum::name)
+				.orElse(unite.getTypeNoeud());
+	}
+
+	/** Premier nœud du type voulu en remontant depuis l'unité du collaborateur (anti-cycle), avec index préchargé optionnel. */
+	static String libelleDuType(
+			UniteOrganisation unite,
+			TypeNoeudOrganisation type,
+			Map<UUID, UniteOrganisation> unitesParId) {
 		Set<UUID> vus = new HashSet<>();
-		for (UniteOrganisation u = unite; u != null && (u.getId() == null || vus.add(u.getId())); u = u.getParent()) {
-			if (TypeNoeudOrganisation.depuisLibelle(u.getTypeNoeud()).orElse(null) == type) {
-				return u.getLibelle();
+		UniteOrganisation u = unite;
+		while (u != null && (u.getId() == null || vus.add(u.getId()))) {
+			UniteOrganisation resolue = (unitesParId != null && u.getId() != null)
+					? unitesParId.getOrDefault(u.getId(), u)
+					: u;
+			if (TypeNoeudOrganisation.depuisLibelle(resolue.getTypeNoeud()).orElse(null) == type) {
+				return resolue.getLibelle();
 			}
+			u = resolue.getParent();
 		}
 		return null;
+	}
+
+	/** Premier nœud du type voulu en remontant depuis l'unité du collaborateur (lui compris, anti-cycle). */
+	private static String libelleDuType(UniteOrganisation unite, TypeNoeudOrganisation type) {
+		return libelleDuType(unite, type, null);
 	}
 }

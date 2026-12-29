@@ -1,5 +1,7 @@
 package com.hr.evaluation.service;
 
+import com.hr.evaluation.client.FicheEvaluation;
+import com.hr.evaluation.client.ReferentielFicheClient;
 import com.hr.evaluation.domain.EvaluationCampaignStatus;
 import com.hr.evaluation.domain.EvaluationStep;
 import com.hr.evaluation.domain.NiveauSenioriteCodes;
@@ -11,16 +13,25 @@ import com.hr.evaluation.entity.*;
 import com.hr.evaluation.kafka.EvaluationEventPublisher;
 import com.hr.evaluation.repository.*;
 import com.hr.evaluation.web.EvaluationMetierException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Service
 public class EvaluationWorkflowService {
+
+    private static final Logger log = LoggerFactory.getLogger(EvaluationWorkflowService.class);
 
     private final EvaluationRepository evaluationRepository;
     private final EvaluationCampaignRepository campaignRepository;
@@ -32,6 +43,10 @@ public class EvaluationWorkflowService {
     private final EvaluationScoringService scoringService;
     private final EvaluationEventPublisher eventPublisher;
     private final AlerteEcartService alerteEcartService;
+    private ReferentielFicheClient ficheClient;
+    private ReglesEvaluationsService reglesEvaluationsService;
+    private TransactionTemplate txLecture;
+    private TransactionTemplate txEcriture;
 
     public EvaluationWorkflowService(
             EvaluationRepository evaluationRepository,
@@ -54,6 +69,36 @@ public class EvaluationWorkflowService {
         this.scoringService = scoringService;
         this.eventPublisher = eventPublisher;
         this.alerteEcartService = alerteEcartService;
+    }
+
+    @Autowired(required = false)
+    public void setFicheClient(ReferentielFicheClient ficheClient) {
+        this.ficheClient = ficheClient;
+    }
+
+    @Autowired(required = false)
+    public void setReglesEvaluationsService(ReglesEvaluationsService reglesEvaluationsService) {
+        this.reglesEvaluationsService = reglesEvaluationsService;
+    }
+
+    @Autowired(required = false)
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        if (transactionManager != null) {
+            TransactionTemplate lecture = new TransactionTemplate(transactionManager);
+            lecture.setReadOnly(true);
+            this.txLecture = lecture;
+            this.txEcriture = new TransactionTemplate(transactionManager);
+        } else {
+            this.txLecture = null;
+            this.txEcriture = null;
+        }
+    }
+
+    private record MetaPrechargement(
+            UUID collabFicheId,
+            UUID superieurFicheId,
+            boolean besoinFicheSuperieur,
+            String typeCampagne) {
     }
 
     @Transactional
@@ -192,39 +237,49 @@ public class EvaluationWorkflowService {
         return resoudreTemplateCompetence(roleMetier, niveauSeniorite, campaign);
     }
 
-    @Transactional
     public void repondreQuestionCollaborateur(
             UUID evaluationId,
             UUID questionId,
             String reponse,
             Integer note) {
 
-        Evaluation evaluation = chargerEvaluationPourEcriture(evaluationId);
-        verifyCollaboratorCanAnswer(evaluation);
+        boolean prechargementActive = ficheClient != null || reglesEvaluationsService != null;
+        AlerteEcartService.ContextePrecharge contexte = prechargementActive
+                ? prechargerContexteSiValidee(evaluationId)
+                : null;
+        executerEnEcriture(() -> {
+            Evaluation evaluation = chargerEvaluationPourEcriture(evaluationId);
+            verifyCollaboratorCanAnswer(evaluation);
 
-        EvaluationQuestion question = questionRepository.findById(questionId)
-                .orElseThrow(() -> new IllegalArgumentException("Question introuvable"));
+            EvaluationQuestion question = questionRepository.findById(questionId)
+                    .orElseThrow(() -> new IllegalArgumentException("Question introuvable"));
 
-        EvaluationAnswer answer = answerRepository
-                .findByEvaluationIdAndQuestionId(evaluationId, questionId)
-                .orElseGet(() -> {
-                    EvaluationAnswer newAnswer = new EvaluationAnswer();
-                    newAnswer.setEvaluation(evaluation);
-                    newAnswer.setQuestion(question);
-                    return newAnswer;
-                });
+            EvaluationAnswer answer = answerRepository
+                    .findByEvaluationIdAndQuestionId(evaluationId, questionId)
+                    .orElseGet(() -> {
+                        EvaluationAnswer newAnswer = new EvaluationAnswer();
+                        newAnswer.setEvaluation(evaluation);
+                        newAnswer.setQuestion(question);
+                        return newAnswer;
+                    });
 
-        answer.setReponseCollaborateur(reponse);
-        answer.setNoteAttribuee(note);
-        answer.setNoteCollaborateur(note);
-        answer.setReponduParCollaborateurLe(Instant.now());
+            answer.setReponseCollaborateur(reponse);
+            answer.setNoteAttribuee(note);
+            answer.setNoteCollaborateur(note);
+            answer.setReponduParCollaborateurLe(Instant.now());
 
-        answerRepository.save(answer);
-        recalculerScore(evaluation);
-        alerteEcartService.recalculerSiNecessaire(evaluation, question);
+            answerRepository.save(answer);
+            recalculerScore(evaluation);
+            if (prechargementActive) {
+                alerteEcartService.recalculerSiNecessaire(evaluation, question,
+                        contexte != null ? contexte : AlerteEcartService.ContextePrecharge.standard());
+            } else {
+                alerteEcartService.recalculerSiNecessaire(evaluation, question);
+            }
+            return null;
+        });
     }
 
-    @Transactional
     public void repondreQuestionManager(
             UUID evaluationId,
             UUID questionId,
@@ -232,24 +287,95 @@ public class EvaluationWorkflowService {
             String commentaireManager,
             Integer note) {
 
-        Evaluation evaluation = chargerEvaluationPourEcriture(evaluationId);
-        verifyManagerCanAnswer(evaluation);
+        boolean prechargementActive = ficheClient != null || reglesEvaluationsService != null;
+        AlerteEcartService.ContextePrecharge contexte = prechargementActive
+                ? prechargerContexteSiValidee(evaluationId)
+                : null;
+        executerEnEcriture(() -> {
+            Evaluation evaluation = chargerEvaluationPourEcriture(evaluationId);
+            verifyManagerCanAnswer(evaluation);
 
-        EvaluationQuestion question = questionRepository.findById(questionId)
-                .orElseThrow(() -> new IllegalArgumentException("Question introuvable"));
+            EvaluationQuestion question = questionRepository.findById(questionId)
+                    .orElseThrow(() -> new IllegalArgumentException("Question introuvable"));
 
-        EvaluationAnswer answer = answerRepository
-                .findByEvaluationIdAndQuestionId(evaluationId, questionId)
-                .orElseThrow(() -> new IllegalStateException("Le collaborateur doit d'abord répondre à cette question"));
+            EvaluationAnswer answer = answerRepository
+                    .findByEvaluationIdAndQuestionId(evaluationId, questionId)
+                    .orElseThrow(() -> new IllegalStateException("Le collaborateur doit d'abord répondre à cette question"));
 
-        answer.setReponseManager(reponseManager);
-        answer.setCommentaireManager(commentaireManager);
-        answer.setNoteManager(note);
-        answer.setReponduParManagerLe(Instant.now());
+            answer.setReponseManager(reponseManager);
+            answer.setCommentaireManager(commentaireManager);
+            answer.setNoteManager(note);
+            answer.setReponduParManagerLe(Instant.now());
 
-        answerRepository.save(answer);
-        recalculerScore(evaluation);
-        alerteEcartService.recalculerSiNecessaire(evaluation, question);
+            answerRepository.save(answer);
+            recalculerScore(evaluation);
+            if (prechargementActive) {
+                alerteEcartService.recalculerSiNecessaire(evaluation, question,
+                        contexte != null ? contexte : AlerteEcartService.ContextePrecharge.standard());
+            } else {
+                alerteEcartService.recalculerSiNecessaire(evaluation, question);
+            }
+            return null;
+        });
+    }
+
+    private AlerteEcartService.ContextePrecharge prechargerContexteSiValidee(UUID evaluationId) {
+        if (ficheClient == null && reglesEvaluationsService == null) {
+            return null;
+        }
+        MetaPrechargement meta = executerEnLecture(() ->
+                evaluationRepository.findByIdWithCampaign(evaluationId)
+                        .filter(ev -> ev.getValidationSuperieurPar() != null)
+                        .map(ev -> new MetaPrechargement(
+                                ev.getCollaborateurIdentifiant(),
+                                ev.getSuperieurIdentifiant(),
+                                ev.getSuperieurCompteId() == null || ev.getSuperieurNom() == null,
+                                (ev.getCampaign() != null && ev.getCampaign().getType() != null)
+                                        ? ev.getCampaign().getType().name()
+                                        : null))
+                        .orElse(null));
+        if (meta == null) {
+            return null;
+        }
+        Optional<FicheEvaluation> ficheCollab = lireFiche(meta.collabFicheId());
+        Optional<FicheEvaluation> ficheSuperieur = meta.besoinFicheSuperieur()
+                ? lireFiche(meta.superieurFicheId())
+                : Optional.empty();
+        PolitiqueEvaluations politique = PolitiqueEvaluations.STANDARD;
+        if (reglesEvaluationsService != null) {
+            try {
+                PolitiqueEvaluations resolue = reglesEvaluationsService.resoudrePourEvaluation(
+                        meta.typeCampagne(), ficheCollab.orElse(null));
+                if (resolue != null) {
+                    politique = resolue;
+                }
+            } catch (RuntimeException ex) {
+                log.warn("Préchargement REGLES_EVALUATIONS impossible pour fiche {} : {}",
+                        meta.collabFicheId(), ex.getClass().getSimpleName());
+            }
+        }
+        return new AlerteEcartService.ContextePrecharge(ficheCollab, ficheSuperieur, politique);
+    }
+
+    private Optional<FicheEvaluation> lireFiche(UUID ficheId) {
+        if (ficheClient == null || ficheId == null) {
+            return Optional.empty();
+        }
+        try {
+            return ficheClient.ficheEvaluation(ficheId);
+        } catch (RuntimeException ex) {
+            log.warn("Fiche {} illisible au référentiel (préchargement hors transaction) : {}",
+                    ficheId, ex.getClass().getSimpleName());
+            return Optional.empty();
+        }
+    }
+
+    private <T> T executerEnLecture(Supplier<T> action) {
+        return txLecture != null ? txLecture.execute(s -> action.get()) : action.get();
+    }
+
+    private <T> T executerEnEcriture(Supplier<T> action) {
+        return txEcriture != null ? txEcriture.execute(s -> action.get()) : action.get();
     }
 
     @Transactional
