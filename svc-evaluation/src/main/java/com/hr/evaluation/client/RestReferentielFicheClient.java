@@ -3,6 +3,7 @@ package com.hr.evaluation.client;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.hr.commun.societe.SocieteContexte;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -22,6 +23,7 @@ public class RestReferentielFicheClient implements ReferentielFicheClient {
 	private final RestClient restClient;
 	private final String jetonInterne;
 
+	@Autowired
 	public RestReferentielFicheClient(
 			@Value("${evaluation.referentiel.base-url:http://localhost:8083}") String baseUrl,
 			@Value("${app.internal-api.token:change-me-internal-token}") String jetonInterne,
