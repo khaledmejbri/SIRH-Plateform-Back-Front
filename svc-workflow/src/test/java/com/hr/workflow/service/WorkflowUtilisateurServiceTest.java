@@ -164,12 +164,13 @@ class WorkflowUtilisateurServiceTest {
 	}
 
 	@Test
-	void typesOuverts_exclutTypesSansInstancePointageEtTempsTravail() {
+	void typesOuverts_exclutTypesSansInstance() {
 		when(activationRepository.findAll()).thenReturn(List.of());
 		when(versionRepository.findAllPublieesActives()).thenReturn(List.of());
 
 		var ouverts = service.typesOuverts();
 		assertThat(ouverts).hasSize(7);
-		assertThat(ouverts).extracting(t -> t.objetType()).doesNotContain("POINTAGE", "TEMPS_TRAVAIL");
+		assertThat(ouverts).extracting(t -> t.objetType())
+				.doesNotContain("POINTAGE", "TEMPS_TRAVAIL", "REGLES_DOCUMENTS", "REGLES_CONGES");
 	}
 }

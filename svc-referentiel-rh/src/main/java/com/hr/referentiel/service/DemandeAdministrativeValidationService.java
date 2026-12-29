@@ -52,6 +52,21 @@ public class DemandeAdministrativeValidationService {
 	 *         « utilisé »), {@code null} pour les autres types
 	 */
 	public String validerContenu(TypeDemandeAdministrativeRh type, Map<String, Object> contenu) {
+		return validerContenu(type, contenu, null);
+	}
+
+	/**
+	 * Valide le contenu d'une demande en appliquant éventuellement une surcharge explicite
+	 * de l'exigence de pièce jointe issue de {@code REGLES_CONGES} (D-P44, Q4).
+	 *
+	 * @param overridePieceJointeObligatoire {@code null} = hérite du paramètre {@code TYPE_CONGE} ;
+	 *                                       {@code Boolean.FALSE} = dispense explicite ;
+	 *                                       {@code Boolean.TRUE} = PJ obligatoire
+	 */
+	public String validerContenu(
+			TypeDemandeAdministrativeRh type,
+			Map<String, Object> contenu,
+			Boolean overridePieceJointeObligatoire) {
 		String codeConge = null;
 		if (contenu == null || contenu.isEmpty()) {
 			throw new IllegalArgumentException("Le contenu de la demande est obligatoire.");
@@ -75,7 +90,14 @@ public class DemandeAdministrativeValidationService {
 					throw ReferentielMetierException.unprocessable("TYPE_CONGE_INACTIF",
 							"Le type de congé « " + typeConge.libelle() + " » n'est plus proposé.");
 				}
-				if (Boolean.TRUE.equals(typeConge.pieceJointeObligatoire()) && !aPieceJointe(contenu)) {
+				boolean exigerPj = overridePieceJointeObligatoire != null
+						? overridePieceJointeObligatoire
+						: Boolean.TRUE.equals(typeConge.pieceJointeObligatoire());
+				if (exigerPj && !aPieceJointe(contenu)) {
+					if (Boolean.TRUE.equals(overridePieceJointeObligatoire)) {
+						throw ReferentielMetierException.unprocessable(
+								"PIECE_JOINTE_OBLIGATOIRE", "Une pièce jointe est obligatoire pour ce congé.");
+					}
 					throw ReferentielMetierException.unprocessable(
 							"CERTIFICAT_OBLIGATOIRE", MESSAGE_CERTIFICAT_OBLIGATOIRE);
 				}

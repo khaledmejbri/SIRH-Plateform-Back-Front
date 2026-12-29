@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:rh_mobile_app/features/facial/providers/facial_controller.dart';
+import 'package:rh_mobile_app/features/pointage/data/politique_pointage_mobile.dart';
 import 'package:rh_mobile_app/features/pointage/data/presence_models.dart';
 import 'package:rh_mobile_app/features/pointage/data/presence_repository.dart';
 import 'package:rh_mobile_app/features/pointage/presentation/pointage_screen.dart';
@@ -18,6 +19,10 @@ class _FauxPresenceRepo extends PresenceRepository {
     int size = 20,
   }) async =>
       const [];
+
+  @override
+  Future<PolitiquePointageMobile> fetchPolitiqueEffective({String? siteId}) async =>
+      PolitiquePointageMobile.standard;
 }
 
 class _FauxFacialController extends FacialController {

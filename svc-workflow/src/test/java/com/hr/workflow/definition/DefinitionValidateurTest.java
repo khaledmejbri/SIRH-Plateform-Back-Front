@@ -544,4 +544,104 @@ class DefinitionValidateurTest {
 		assertThat(errs).anyMatch(e -> e.chemin().endsWith("regles[0].actions.notifier_types_pointage") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
 		assertThat(errs).anyMatch(e -> e.chemin().endsWith("actions_par_defaut.notifier_types_pointage") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
 	}
+
+	@Test
+	void catalogueBrms_exposeReglesDocumentsEtReglesConges_avecVariablesCommunesEtPresetsValides() {
+		assertThat(catalogue.findByObjetType("REGLES_DOCUMENTS")).isPresent()
+				.get()
+				.satisfies(t -> {
+					assertThat(t.libelle()).isEqualTo("Documents administratifs");
+					assertThat(t.serviceProprietaire()).isEqualTo("svc-referentiel-rh");
+					assertThat(t.nature()).isEqualTo(NatureTypeObjet.REGLES_METIER);
+					assertThat(t.inclureVariablesCommunes()).isTrue();
+					assertThat(t.effets()).isEmpty();
+					assertThat(t.variables()).hasSize(4);
+				});
+		assertThat(catalogue.findByObjetType("REGLES_CONGES")).isPresent()
+				.get()
+				.satisfies(t -> {
+					assertThat(t.libelle()).isEqualTo("Congés & Absences");
+					assertThat(t.serviceProprietaire()).isEqualTo("svc-referentiel-rh");
+					assertThat(t.nature()).isEqualTo(NatureTypeObjet.REGLES_METIER);
+					assertThat(t.inclureVariablesCommunes()).isTrue();
+					assertThat(t.effets()).isEmpty();
+					assertThat(t.variables()).hasSize(10);
+				});
+
+		assertThat(catalogue.variablesPour("REGLES_DOCUMENTS")).containsKey("demandeur_est_manager");
+		assertThat(catalogue.variablesPour("REGLES_CONGES")).containsKey("demandeur_est_manager");
+		assertThat(catalogue.variablesPour("REGLES_DOCUMENTS").get("demandeur_profil_acces").valeurs())
+				.containsExactly("COLLABORATEUR", "RO", "RESPONSABLE", "RH", "DIRECTION", "ADMIN");
+		assertThat(catalogue.variablesPour("REGLES_CONGES").get("demandeur_type_noeud").valeurs())
+				.containsExactly("DIRECTION_GENERALE", "DIRECTION", "DEPARTEMENT", "SERVICE");
+		assertThat(catalogue.actionsReglesMetierPour("REGLES_DOCUMENTS")).hasSize(6);
+		assertThat(catalogue.actionsReglesMetierPour("REGLES_CONGES")).hasSize(7);
+		assertThat(catalogue.presetsReglesMetierPour("REGLES_DOCUMENTS")).hasSize(3);
+		assertThat(catalogue.presetsReglesMetierPour("REGLES_CONGES")).hasSize(3);
+
+		for (String domaine : List.of("REGLES_DOCUMENTS", "REGLES_CONGES")) {
+			DefinitionWorkflow defParDefaut = new DefinitionWorkflow(
+					1, domaine, new OptionsWorkflow(false), List.of(),
+					null, CatalogueReglesMetier.definitionParDefaut(domaine));
+			List<ErreurDefinition> errDef = validateur.valider(defParDefaut, domaine);
+			assertThat(validateur.estValide(errDef)).as("défaut %s : %s", domaine, errDef).isTrue();
+
+			for (PresetRegleMetierCatalogue preset : catalogue.presetsReglesMetierPour(domaine)) {
+				DefinitionWorkflow defPreset = new DefinitionWorkflow(
+						1, domaine, new OptionsWorkflow(false), List.of(),
+						null, preset.definition());
+				List<ErreurDefinition> errs = validateur.valider(defPreset, domaine);
+				assertThat(validateur.estValide(errs))
+						.as("preset %s.%s : %s", domaine, preset.code(), errs)
+						.isTrue();
+			}
+		}
+
+		// Variable commune acceptée sur REGLES_DOCUMENTS et REGLES_CONGES
+		DefinitionWorkflow docVarCommune = new DefinitionWorkflow(
+				1, "REGLES_DOCUMENTS", new OptionsWorkflow(false), List.of(), null,
+				new ReglesMetierDefinition(
+						"PREMIERE_CORRESPONDANCE",
+						List.of(new ReglesMetierDefinition.RegleMetierItem(
+								"DOC_MANAGER_LIBRE", "Managers en mode libre", null, true,
+								new ConditionFeuille("demandeur_est_manager", "egal", true),
+								Map.of("mode_file_traitement", "LIBRE", "sla_heures", 24)
+						)),
+						CatalogueReglesMetier.actionsParDefautMap("REGLES_DOCUMENTS")
+				));
+		assertThat(validateur.estValide(validateur.valider(docVarCommune, "REGLES_DOCUMENTS"))).isTrue();
+
+		// Bornes et valeurs invalides sur REGLES_DOCUMENTS et REGLES_CONGES
+		DefinitionWorkflow docInvalide = new DefinitionWorkflow(
+				1, "REGLES_DOCUMENTS", new OptionsWorkflow(false), List.of(), null,
+				new ReglesMetierDefinition(
+						"PREMIERE_CORRESPONDANCE",
+						List.of(new ReglesMetierDefinition.RegleMetierItem(
+								"DOC_BAD", "Doc invalide", null, true, null,
+								Map.of("mode_file_traitement", "INCONNU", "delai_carence_jours", 400, "sla_heures", 0)
+						)),
+						Map.of()
+				));
+		List<ErreurDefinition> errsDoc = validateur.valider(docInvalide, "REGLES_DOCUMENTS");
+		assertThat(errsDoc).anyMatch(e -> e.chemin().endsWith("mode_file_traitement") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+		assertThat(errsDoc).anyMatch(e -> e.chemin().endsWith("delai_carence_jours") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+		assertThat(errsDoc).anyMatch(e -> e.chemin().endsWith("sla_heures") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+
+		DefinitionWorkflow congeInvalide = new DefinitionWorkflow(
+				1, "REGLES_CONGES", new OptionsWorkflow(false), List.of(), null,
+				new ReglesMetierDefinition(
+						"PREMIERE_CORRESPONDANCE",
+						List.of(new ReglesMetierDefinition.RegleMetierItem(
+								"CONGE_BAD", "Congé invalide", null, true, null,
+								Map.of("delai_prevenance_jours", 181, "delai_max_retroactif_jours", 91,
+										"duree_max_consecutifs_jours", 0.2, "plafond_solde_negatif_jours", 35.0)
+						)),
+						Map.of()
+				));
+		List<ErreurDefinition> errsConge = validateur.valider(congeInvalide, "REGLES_CONGES");
+		assertThat(errsConge).anyMatch(e -> e.chemin().endsWith("delai_prevenance_jours") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+		assertThat(errsConge).anyMatch(e -> e.chemin().endsWith("delai_max_retroactif_jours") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+		assertThat(errsConge).anyMatch(e -> e.chemin().endsWith("duree_max_consecutifs_jours") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+		assertThat(errsConge).anyMatch(e -> e.chemin().endsWith("plafond_solde_negatif_jours") && "ACTION_VALEUR_INVALIDE".equals(e.code()));
+	}
 }

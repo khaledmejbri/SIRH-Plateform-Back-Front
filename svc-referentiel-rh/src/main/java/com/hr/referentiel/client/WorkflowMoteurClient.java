@@ -217,10 +217,44 @@ public class WorkflowMoteurClient {
 		return spec;
 	}
 
+	/**
+	 * Évalue un lot de contextes métier pour un {@code objetType} donné dans {@code svc-workflow} (D-P44).
+	 * Non-blocage absolu : toute erreur réseau ou HTTP retourne {@link Optional#empty()}.
+	 */
+	public Optional<EvaluerLotReglesResponse> evaluerLotRegles(
+			String objetType, List<ContexteEvaluationRegle> contextes) {
+		if (objetType == null || objetType.isBlank() || contextes == null || contextes.isEmpty()) {
+			return Optional.empty();
+		}
+		String typeNormalise = objetType.trim().toUpperCase(java.util.Locale.ROOT);
+		try {
+			RestClient.RequestBodySpec spec = restClient.post()
+					.uri("/internal/workflow/v1/regles-metier/{objetType}/evaluer-lot", typeNormalise)
+					.contentType(MediaType.APPLICATION_JSON)
+					.header(EN_TETE_JETON, jetonInterne);
+			ajouterEnTeteSocieteSiDefinie(spec);
+			EvaluerLotReglesResponse rep = spec
+					.body(new EvaluerLotReglesRequest(contextes))
+					.retrieve()
+					.body(EvaluerLotReglesResponse.class);
+			return Optional.ofNullable(rep);
+		} catch (RestClientException ex) {
+			log.warn("Évaluation lot règles {} impossible : {}", typeNormalise, ex.getClass().getSimpleName());
+			return Optional.empty();
+		}
+	}
+
 	private void ajouterEnTeteSociete(RestClient.RequestBodySpec spec) {
 		UUID societeId = SocieteContexte.courante();
 		if (societeId != null) {
 			spec.header(EN_TETE_SOCIETE, societeId.toString());
+		}
+	}
+
+	private void ajouterEnTeteSocieteSiDefinie(RestClient.RequestBodySpec spec) {
+		Optional<UUID> societeId = SocieteContexte.couranteOuVide();
+		if (societeId.isPresent() && !SocieteContexte.AUCUNE.equals(societeId.get())) {
+			spec.header(EN_TETE_SOCIETE, societeId.get().toString());
 		}
 	}
 
@@ -338,6 +372,41 @@ public class WorkflowMoteurClient {
 	public record ComplementFourniRequest(
 			@JsonProperty("acteur") ActeurInterne acteur,
 			@JsonProperty("commentaire") String commentaire
+	) {
+	}
+
+	// --- DTOs moteur de règles métier BRMS (D-P44) ---
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record ContexteEvaluationRegle(
+			@JsonProperty("cle") String cle,
+			@JsonProperty("variables") Map<String, Object> variables
+	) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record EvaluerLotReglesRequest(
+			@JsonProperty("contextes") List<ContexteEvaluationRegle> contextes
+	) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record ResultatContexteRegle(
+			@JsonProperty("regles_appliquees") List<String> reglesAppliquees,
+			@JsonProperty("regles_libelles") List<String> reglesLibelles,
+			@JsonProperty("utilise_defaut") boolean utiliseDefaut,
+			@JsonProperty("actions") Map<String, Object> actions
+	) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record EvaluerLotReglesResponse(
+			@JsonProperty("actif_effectif") boolean actifEffectif,
+			@JsonProperty("mode") String mode,
+			@JsonProperty("modele_code") String modeleCode,
+			@JsonProperty("version_numero") Integer versionNumero,
+			@JsonProperty("mode_evaluation") String modeEvaluation,
+			@JsonProperty("resultats") Map<String, ResultatContexteRegle> resultats
 	) {
 	}
 }

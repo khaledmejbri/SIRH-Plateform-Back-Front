@@ -1,6 +1,7 @@
 import 'dart:math';
 
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -17,6 +18,7 @@ import '../../facial/presentation/face_verification_screen.dart';
 import '../../facial/presentation/facial_pointage_banner.dart';
 import '../../facial/providers/facial_controller.dart';
 import '../data/fenetre_du_jour.dart';
+import '../data/politique_pointage_mobile.dart';
 import '../data/presence_errors.dart';
 import '../data/presence_gps.dart';
 import '../data/presence_models.dart';
@@ -26,7 +28,18 @@ import 'justification_dialog.dart';
 
 /// Pointage : scan QR → ENTREE/SORTIE → GPS → (visage si exigé, ADR-M09-FACE) → API.
 class PointageScreen extends ConsumerStatefulWidget {
-  const PointageScreen({super.key});
+  const PointageScreen({
+    super.key,
+    @visibleForTesting this.scanQrOverride,
+    @visibleForTesting this.capturerGpsOverride,
+  });
+
+  /// Remplace l'ouverture de la caméra QR (tests widgets uniquement).
+  final Future<String?> Function(BuildContext context)? scanQrOverride;
+
+  /// Remplace la capture GPS stabilisée (tests widgets uniquement).
+  final Future<({GpsFix? position, String? error, bool locationDisabled})>
+      Function()? capturerGpsOverride;
 
   @override
   ConsumerState<PointageScreen> createState() => _PointageScreenState();
@@ -61,11 +74,15 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
   bool _fenetreEnChargement = false;
   String? _fenetreErreur;
 
+  /// Politique effective de pointage (D-P44), repli sur [PolitiquePointageMobile.standard].
+  PolitiquePointageMobile _politique = PolitiquePointageMobile.standard;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _verifierLocalisation();
+    _chargerPolitiqueEffective();
     _loadSuggestion();
     _chargerEtatFacial();
   }
@@ -164,6 +181,28 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
     }
   }
 
+  void _appliquerPolitique(PolitiquePointageMobile politique) {
+    _politique = politique;
+    if (_dernierTypeValide != null) {
+      _suggestion = _politique.suggestionSelonPolitique(_dernierTypeValide);
+    } else if (_politique.estPointageUnique) {
+      _suggestion = TypePointage.entree;
+    }
+    if (_politique.estPointageUnique) {
+      _type = TypePointage.entree;
+    } else if (_type != null && !_politique.typeAutorise(_type!)) {
+      _type = _suggestion;
+    }
+  }
+
+  Future<void> _chargerPolitiqueEffective({String? siteId}) async {
+    final politique = await ref
+        .read(presenceRepositoryProvider)
+        .fetchPolitiqueEffective(siteId: siteId);
+    if (!mounted) return;
+    setState(() => _appliquerPolitique(politique));
+  }
+
   Future<void> _loadSuggestion() async {
     try {
       final list =
@@ -179,7 +218,7 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
       final last = TypePointage.tryParse(lastValide.type);
       setState(() {
         _dernierTypeValide = last;
-        _suggestion = TypePointage.suggestionApres(last);
+        _suggestion = _politique.suggestionSelonPolitique(last);
       });
     } catch (_) {
       // Suggestion UX only — ignore réseau / service absent.
@@ -354,10 +393,42 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
                   style: Theme.of(context).textTheme.bodySmall,
                   textAlign: TextAlign.center,
                 ),
-                if (_suggestion != null) ...[
+                if (_politique.estPointageUnique) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    key: const Key('banner_presence_journaliere'),
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primarySurface,
+                      borderRadius: BorderRadius.circular(AppTheme.radius),
+                    ),
+                    child: const Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.info_outline_rounded,
+                          color: AppTheme.primaryDark,
+                          size: 20,
+                        ),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Mode présence journalière : un seul pointage d’entrée suffit aujourd’hui.',
+                            style: TextStyle(
+                              color: AppTheme.primaryDark,
+                              fontWeight: FontWeight.w500,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ] else if (_suggestion != null) ...[
                   const SizedBox(height: 12),
                   Text(
-                    _dernierTypeValide == TypePointage.entree
+                    _politique.pausesActivees && _dernierTypeValide == TypePointage.entree
                         ? 'Suggestion : Sortie ou Début pause (dernier pointage : Entrée)'
                         : _dernierTypeValide != null
                             ? 'Suggestion : ${_suggestion!.libelle} (dernier pointage : ${_dernierTypeValide!.libelle})'
@@ -368,58 +439,20 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
                     textAlign: TextAlign.center,
                   ),
                 ],
+                if (_politique.afficherNotePauseAuto) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Une pause automatique de ${_politique.pauseAutoDeduiteMinutes} min est déduite sur votre journée.',
+                    key: const Key('note_pause_auto'),
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(color: AppTheme.textSecondary),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
                 const SizedBox(height: 24),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _TypeButton(
-                        key: const Key('btn_type_entree'),
-                        label: TypePointage.entree.libelle,
-                        icon: Icons.login_rounded,
-                        selected: _type == TypePointage.entree,
-                        suggested: _suggestion == TypePointage.entree,
-                        onTap: () => setState(() => _type = TypePointage.entree),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _TypeButton(
-                        key: const Key('btn_type_debut_pause'),
-                        label: TypePointage.debutPause.libelle,
-                        icon: Icons.pause_circle_outline_rounded,
-                        selected: _type == TypePointage.debutPause,
-                        suggested: _suggestion == TypePointage.debutPause,
-                        onTap: () => setState(() => _type = TypePointage.debutPause),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _TypeButton(
-                        key: const Key('btn_type_fin_pause'),
-                        label: TypePointage.finPause.libelle,
-                        icon: Icons.play_circle_outline_rounded,
-                        selected: _type == TypePointage.finPause,
-                        suggested: _suggestion == TypePointage.finPause,
-                        onTap: () => setState(() => _type = TypePointage.finPause),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _TypeButton(
-                        key: const Key('btn_type_sortie'),
-                        label: TypePointage.sortie.libelle,
-                        icon: Icons.logout_rounded,
-                        selected: _type == TypePointage.sortie,
-                        suggested: _suggestion == TypePointage.sortie,
-                        onTap: () => setState(() => _type = TypePointage.sortie),
-                      ),
-                    ),
-                  ],
-                ),
+                ..._buildGrilleTypes(),
                 if (_error != null) ...[
                   const SizedBox(height: 16),
                   Text(
@@ -462,6 +495,67 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
         ),
       ),
     );
+  }
+
+  Widget _buildBoutonType(
+    TypePointage type, {
+    String? labelOverride,
+    bool pleinLargeur = false,
+  }) {
+    final (key, icon) = switch (type) {
+      TypePointage.entree => (const Key('btn_type_entree'), Icons.login_rounded),
+      TypePointage.debutPause => (
+          const Key('btn_type_debut_pause'),
+          Icons.pause_circle_outline_rounded,
+        ),
+      TypePointage.finPause => (
+          const Key('btn_type_fin_pause'),
+          Icons.play_circle_outline_rounded,
+        ),
+      TypePointage.sortie => (const Key('btn_type_sortie'), Icons.logout_rounded),
+    };
+    final bouton = _TypeButton(
+      key: key,
+      label: labelOverride ?? type.libelle,
+      icon: icon,
+      selected: _type == type,
+      suggested: _suggestion == type,
+      onTap: () => setState(() => _type = type),
+    );
+    return pleinLargeur ? bouton : Expanded(child: bouton);
+  }
+
+  List<Widget> _buildGrilleTypes() {
+    if (_politique.estPointageUnique) {
+      return [
+        _buildBoutonType(
+          TypePointage.entree,
+          labelOverride: 'Entrée (Présence journalière)',
+          pleinLargeur: true,
+        ),
+      ];
+    }
+    final types = _politique.typesAffiches;
+    final lignes = <Widget>[];
+    for (var i = 0; i < types.length; i += 2) {
+      if (i > 0) lignes.add(const SizedBox(height: 12));
+      final premier = types[i];
+      if (i + 1 < types.length) {
+        final second = types[i + 1];
+        lignes.add(
+          Row(
+            children: [
+              _buildBoutonType(premier),
+              const SizedBox(width: 12),
+              _buildBoutonType(second),
+            ],
+          ),
+        );
+      } else {
+        lignes.add(Row(children: [_buildBoutonType(premier)]));
+      }
+    }
+    return lignes;
   }
 
   Widget _buildFenetre() {
@@ -601,6 +695,7 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
       _busy = false;
       _demandeEnvoyee = false;
     });
+    _chargerPolitiqueEffective();
     _loadSuggestion();
     _chargerEtatFacial();
   }
@@ -618,52 +713,55 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
       setState(() => _localisationDesactivee = false);
     }
     if (!context.mounted) return;
-    final result = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.black,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (sheetContext) {
-        var closed = false;
-        return SizedBox(
-          height: MediaQuery.of(sheetContext).size.height * 0.7,
-          child: Stack(
-            children: [
-              MobileScanner(
-                onDetect: (capture) {
-                  if (closed) return;
-                  final barcodes = capture.barcodes;
-                  final raw = barcodes.isNotEmpty
-                      ? barcodes.first.rawValue
-                      : null;
-                  if (raw == null || raw.trim().isEmpty) return;
-                  closed = true;
-                  Navigator.pop(sheetContext, raw.trim());
-                },
-              ),
-              Positioned(
-                top: 12,
-                right: 12,
-                child: IconButton(
-                  tooltip: 'Fermer',
-                  style: IconButton.styleFrom(backgroundColor: Colors.black54),
-                  onPressed: () => Navigator.pop(sheetContext),
-                  icon: const Icon(Icons.close, color: Colors.white),
+    final scanOverride = widget.scanQrOverride;
+    final result = scanOverride != null
+        ? await scanOverride(context)
+        : await showModalBottomSheet<String>(
+            context: context,
+            isScrollControlled: true,
+            backgroundColor: Colors.black,
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            builder: (sheetContext) {
+              var closed = false;
+              return SizedBox(
+                height: MediaQuery.of(sheetContext).size.height * 0.7,
+                child: Stack(
+                  children: [
+                    MobileScanner(
+                      onDetect: (capture) {
+                        if (closed) return;
+                        final barcodes = capture.barcodes;
+                        final raw = barcodes.isNotEmpty
+                            ? barcodes.first.rawValue
+                            : null;
+                        if (raw == null || raw.trim().isEmpty) return;
+                        closed = true;
+                        Navigator.pop(sheetContext, raw.trim());
+                      },
+                    ),
+                    Positioned(
+                      top: 12,
+                      right: 12,
+                      child: IconButton(
+                        tooltip: 'Fermer',
+                        style: IconButton.styleFrom(backgroundColor: Colors.black54),
+                        onPressed: () => Navigator.pop(sheetContext),
+                        icon: const Icon(Icons.close, color: Colors.white),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
+              );
+            },
+          );
 
     if (!mounted || result == null) return;
     setState(() {
       _qrToken = result;
       _step = _PointageStep.type;
-      _type = _suggestion;
+      _type = _politique.estPointageUnique ? TypePointage.entree : _suggestion;
     });
     _prechauffageGps.demarrer();
     _chargerFenetre(result);
@@ -682,6 +780,11 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
       setState(() {
         _fenetre = f;
         _fenetreEnChargement = false;
+        _appliquerPolitique(f.politiquePointage);
+        if (_step == _PointageStep.type &&
+            (_type == null || !_politique.typeAutorise(_type!))) {
+          _type = _politique.estPointageUnique ? TypePointage.entree : _suggestion;
+        }
       });
     } catch (e) {
       if (!mounted || _qrToken != token) return;
@@ -706,10 +809,13 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
       _step = _PointageStep.submitting;
     });
 
-    final gps = await PresenceGps.capturerPositionStabilisee(
-      prechauffage: _prechauffageGps,
-      forcerFrais: _forcerGpsFrais,
-    );
+    final gpsOverride = widget.capturerGpsOverride;
+    final gps = gpsOverride != null
+        ? await gpsOverride()
+        : await PresenceGps.capturerPositionStabilisee(
+            prechauffage: _prechauffageGps,
+            forcerFrais: _forcerGpsFrais,
+          );
     if (!mounted) return;
     setState(() => _statutSoumission = 'Enregistrement du pointage…');
     // D-P38 : pour une borne écran dynamique (QR 30 s) en intérieur, si la localisation est activée
@@ -814,6 +920,7 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
     } catch (e) {
       if (!mounted) return;
       final blocage = blocageVisageJusqua(e);
+      final pauseDesactivee = codeErreurPresence(e) == 'PAUSE_DESACTIVEE';
       setState(() {
         _busy = false;
         _step = _PointageStep.type;
@@ -821,9 +928,15 @@ class _PointageScreenState extends ConsumerState<PointageScreen>
           _bloqueJusqua = blocage;
         } else {
           _error = messageErreurPresence(e);
+          if (pauseDesactivee) {
+            _type = null;
+          }
         }
       });
       if (blocage != null) _retrouverDernierRejet();
+      if (pauseDesactivee) {
+        _chargerPolitiqueEffective(siteId: _fenetre?.siteId);
+      }
     }
   }
 

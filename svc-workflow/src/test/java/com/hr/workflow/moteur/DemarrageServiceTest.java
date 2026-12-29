@@ -355,4 +355,17 @@ class DemarrageServiceTest {
 				.hasFieldOrPropertyWithValue("httpStatus", 422)
 				.hasFieldOrPropertyWithValue("code", "TYPE_OBJET_SANS_INSTANCE");
 	}
+
+	@Test
+	void reglesDocumentsEtConges_422_TYPE_OBJET_SANS_INSTANCE() {
+		assertThatThrownBy(() -> service.demarrer("cle-regles-doc", req("REGLES_DOCUMENTS", Map.of())))
+				.isInstanceOf(WorkflowMetierException.class)
+				.hasFieldOrPropertyWithValue("httpStatus", 422)
+				.hasFieldOrPropertyWithValue("code", "TYPE_OBJET_SANS_INSTANCE");
+
+		assertThatThrownBy(() -> service.demarrer("cle-regles-conges", req("REGLES_CONGES", Map.of())))
+				.isInstanceOf(WorkflowMetierException.class)
+				.hasFieldOrPropertyWithValue("httpStatus", 422)
+				.hasFieldOrPropertyWithValue("code", "TYPE_OBJET_SANS_INSTANCE");
+	}
 }

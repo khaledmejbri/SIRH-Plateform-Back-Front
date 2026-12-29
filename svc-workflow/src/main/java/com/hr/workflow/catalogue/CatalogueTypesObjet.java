@@ -132,6 +132,8 @@ public class CatalogueTypesObjet {
 
 	public static final String OBJET_TYPE_TEMPS_TRAVAIL = CatalogueReglesMetier.OBJET_TYPE_TEMPS_TRAVAIL;
 	public static final String OBJET_TYPE_POINTAGE = CatalogueReglesMetier.OBJET_TYPE_POINTAGE;
+	public static final String OBJET_TYPE_REGLES_DOCUMENTS = CatalogueReglesMetier.OBJET_TYPE_REGLES_DOCUMENTS;
+	public static final String OBJET_TYPE_REGLES_CONGES = CatalogueReglesMetier.OBJET_TYPE_REGLES_CONGES;
 	public static final Set<String> VALEURS_CELLULE_JF_EXCLU = CatalogueReglesMetier.VALEURS_CELLULE_JF_EXCLU;
 	public static final List<ActionRegleMetierCatalogue> ACTIONS_REGLES_METIER_TEMPS_TRAVAIL =
 			CatalogueReglesMetier.ACTIONS_TEMPS_TRAVAIL;
@@ -140,8 +142,10 @@ public class CatalogueTypesObjet {
 	private static final String EFFET_PRESENCE = "/internal/presence/v1/workflow/effets";
 
 	public static final List<VariableCatalogue> VARIABLES_COMMUNES = List.of(
-			VariableCatalogue.liste("demandeur_profil_acces", "Profil d'accès du demandeur", null),
-			VariableCatalogue.liste("demandeur_type_noeud", "Type d'unité du demandeur", null),
+			new VariableCatalogue("demandeur_profil_acces", TypeVariable.LISTE, "Profil d'accès du demandeur",
+					List.of("COLLABORATEUR", "RO", "RESPONSABLE", "RH", "DIRECTION", "ADMIN"), null),
+			new VariableCatalogue("demandeur_type_noeud", TypeVariable.LISTE, "Type d'unité du demandeur",
+					List.of("DIRECTION_GENERALE", "DIRECTION", "DEPARTEMENT", "SERVICE"), null),
 			VariableCatalogue.simple("demandeur_anciennete_mois", TypeVariable.ENTIER, "Ancienneté du demandeur (mois)"),
 			VariableCatalogue.simple("demandeur_est_manager", TypeVariable.BOOLEEN, "Le demandeur est manager")
 	);
@@ -252,6 +256,22 @@ public class CatalogueTypesObjet {
 				Set.of(),
 				false, false,
 				NatureTypeObjet.REGLES_METIER, false
+		));
+
+		enregistrer(map, new TypeObjetCatalogue(
+				OBJET_TYPE_REGLES_DOCUMENTS, "Documents administratifs", "svc-referentiel-rh", "",
+				CatalogueReglesMetier.VARIABLES_REGLES_DOCUMENTS,
+				Set.of(),
+				false, false,
+				NatureTypeObjet.REGLES_METIER, true
+		));
+
+		enregistrer(map, new TypeObjetCatalogue(
+				OBJET_TYPE_REGLES_CONGES, "Congés & Absences", "svc-referentiel-rh", "",
+				CatalogueReglesMetier.VARIABLES_REGLES_CONGES,
+				Set.of(),
+				false, false,
+				NatureTypeObjet.REGLES_METIER, true
 		));
 
 		this.types = Collections.unmodifiableMap(map);

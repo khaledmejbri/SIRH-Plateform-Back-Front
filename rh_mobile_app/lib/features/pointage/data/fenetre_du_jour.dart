@@ -1,4 +1,6 @@
-// Fenêtre de pointage du jour d'un site (ADR-M09-HORAIRES, D-P12 / D-P16.c).
+// Fenêtre de pointage du jour d'un site (ADR-M09-HORAIRES, D-P12 / D-P16.c / D-P44).
+
+import 'politique_pointage_mobile.dart';
 
 /// Heures sup validées de l'appelant pour le jour (ouvertures en minutes, 0 = côté non demandé).
 class HeuresSupDuJour {
@@ -42,6 +44,7 @@ class FenetreDuJour {
   final String? ouvertureDebut;
   final String? ouvertureFin;
   final List<HeuresSupDuJour> heuresSup;
+  final PolitiquePointageMobile politiquePointage;
 
   const FenetreDuJour({
     this.siteId,
@@ -54,10 +57,12 @@ class FenetreDuJour {
     this.ouvertureDebut,
     this.ouvertureFin,
     this.heuresSup = const [],
+    this.politiquePointage = PolitiquePointageMobile.standard,
   });
 
   factory FenetreDuJour.fromJson(Map<String, dynamic> json) {
     final brut = json['heures_sup'];
+    final brutPolitique = json['politique_pointage'];
     return FenetreDuJour(
       siteId: json['site_id']?.toString(),
       siteLibelle: json['site_libelle']?.toString(),
@@ -74,6 +79,9 @@ class FenetreDuJour {
               .map((e) => HeuresSupDuJour.fromJson(Map<String, dynamic>.from(e)))
               .toList()
           : const [],
+      politiquePointage: brutPolitique is Map
+          ? PolitiquePointageMobile.fromJson(Map<String, dynamic>.from(brutPolitique))
+          : PolitiquePointageMobile.standard,
     );
   }
 

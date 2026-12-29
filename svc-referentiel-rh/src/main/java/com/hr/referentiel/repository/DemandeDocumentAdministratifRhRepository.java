@@ -25,12 +25,32 @@ public interface DemandeDocumentAdministratifRhRepository extends JpaRepository<
 
 	long countByStatutAndCreeLeBefore(StatutDocumentAdministratifDemandeRh statut, java.time.Instant avant);
 
+	long countByTypeDocumentAndStatutAndCreeLeBefore(
+			String typeDocument, StatutDocumentAdministratifDemandeRh statut, java.time.Instant avant);
+
 	long countByStatut(StatutDocumentAdministratifDemandeRh statut);
 
 	boolean existsByStatut(StatutDocumentAdministratifDemandeRh statut);
 
+	boolean existsByTypeDocumentAndStatut(String typeDocument, StatutDocumentAdministratifDemandeRh statut);
+
 	/** Trouve la plus ancienne demande en attente (FIFO). */
 	Optional<DemandeDocumentAdministratifRh> findFirstByStatutOrderByCreeLeAsc(StatutDocumentAdministratifDemandeRh statut);
+
+	/** Trouve la plus ancienne demande en attente pour un type de document donné (FIFO par type). */
+	Optional<DemandeDocumentAdministratifRh> findFirstByTypeDocumentAndStatutOrderByCreeLeAsc(
+			String typeDocument, StatutDocumentAdministratifDemandeRh statut);
+
+	/** Demandes clôturées récentes du collaborateur pour contrôle du délai de carence (REGLES_DOCUMENTS). */
+	@Query("select d from DemandeDocumentAdministratifRh d "
+			+ "where d.demandeur.id = :demandeurId and d.typeDocument = :typeDocument "
+			+ "and d.statut = :statut and coalesce(d.modifieLe, d.creeLe) > :apres "
+			+ "order by coalesce(d.modifieLe, d.creeLe) desc")
+	List<DemandeDocumentAdministratifRh> findRecentesParStatut(
+			@Param("demandeurId") UUID demandeurId,
+			@Param("typeDocument") String typeDocument,
+			@Param("statut") StatutDocumentAdministratifDemandeRh statut,
+			@Param("apres") java.time.Instant apres);
 
 	/** D-F06.a : plus ancienne demande ouverte du collaborateur pour ce type. */
 	Optional<DemandeDocumentAdministratifRh> findFirstByDemandeurIdAndTypeDocumentAndStatutInOrderByCreeLeAsc(

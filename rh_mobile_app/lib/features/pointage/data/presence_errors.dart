@@ -140,6 +140,8 @@ String? messageParCodeErreur(String? code) {
       return 'Cette demande a expiré : elle ne peut plus être validée ni refusée.';
     case 'REFERENTIEL_INDISPONIBLE':
       return 'Service temporairement indisponible. Réessayez dans un instant.';
+    case 'PAUSE_DESACTIVEE':
+      return 'Le pointage des pauses n’est pas activé pour votre profil ou ce site.';
     default:
       return null;
   }

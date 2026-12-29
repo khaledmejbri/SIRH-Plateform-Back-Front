@@ -41,7 +41,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -187,6 +190,73 @@ class M02M05LazyInitJpaTest {
 				formationRepository, collaborateurRepository, uniteRepository, connecteService,
 				notificationPublisher, formationHistoryRepository, numeroLisibleService, parametreService,
 				activationService, demarrageService, moteurClient, variablesBuilder, txManager);
+	}
+
+	@Test
+	void soumettreDocumentAvecReglesDocuments_hierarchie3Niveaux_sansOpenInView() {
+		TransactionTemplate tx = new TransactionTemplate(txManager);
+		Collaborateur[] ref = new Collaborateur[1];
+		tx.executeWithoutResult(status -> {
+			UniteOrganisation dir = new UniteOrganisation();
+			dir.setCode("DIR-TECH-" + UUID.randomUUID().toString().substring(0, 6));
+			dir.setLibelle("Direction Technique");
+			dir.setTypeNoeud("Direction");
+			dir.setActif(true);
+			dir = uniteRepository.save(dir);
+
+			UniteOrganisation dep = new UniteOrganisation();
+			dep.setCode("DEP-DEV-" + UUID.randomUUID().toString().substring(0, 6));
+			dep.setLibelle("Département Dev");
+			dep.setTypeNoeud("Département");
+			dep.setParent(dir);
+			dep.setActif(true);
+			dep = uniteRepository.save(dep);
+
+			UniteOrganisation srv = new UniteOrganisation();
+			srv.setCode("SRV-API-" + UUID.randomUUID().toString().substring(0, 6));
+			srv.setLibelle("Service API");
+			srv.setTypeNoeud("Service");
+			srv.setParent(dep);
+			srv.setActif(true);
+			srv = uniteRepository.save(srv);
+
+			ref[0] = creerCollaborateur("MAT-3N", "Nadia", "Mansouri", "COLLABORATEUR", srv);
+		});
+
+		ReglesDocumentsService reglesDocs = new ReglesDocumentsService(
+				moteurClient, new ReglesMetierCacheReferentiel(), uniteRepository, Clock.systemUTC());
+		CollaborateurConnecteService connecteService = new CollaborateurConnecteService(collaborateurRepository);
+		DemandeDocumentAdministratifRhService docServiceAvecRegles = new DemandeDocumentAdministratifRhService(
+				documentRepository, connecteService, parametreService, notificationPublisher, numeroLisibleService,
+				activationService, demarrageService, moteurClient, variablesBuilder, txManager, reglesDocs);
+
+		when(activationService.mode("DOCUMENT")).thenReturn(WorkflowActivationService.MODE_HERITE);
+		String cle = PolitiqueDocuments.cle(ref[0].getId(), "ATTESTATION_TRAVAIL");
+		when(moteurClient.evaluerLotRegles(eq("REGLES_DOCUMENTS"), org.mockito.ArgumentMatchers.anyList()))
+				.thenReturn(Optional.of(new WorkflowMoteurClient.EvaluerLotReglesResponse(
+						true, "MOTEUR", "DOC", 1, "PREMIERE_CORRESPONDANCE",
+						Map.of(cle, new WorkflowMoteurClient.ResultatContexteRegle(
+								List.of("R1"), List.of("R1"), false,
+								Map.of("sla_heures", 12, "mode_file_traitement", "LIBRE"))))));
+
+		DemandeDocumentAdministratifCreationRequest req = new DemandeDocumentAdministratifCreationRequest();
+		req.setTypeDocument("ATTESTATION_TRAVAIL");
+		DemandeDocumentAdministratifRhResponse rep = docServiceAvecRegles.soumettre(req, jwtPour(ref[0].getCompteUtilisateurId()));
+
+		assertThat(rep.getDelaiSlaHeures()).isEqualTo(12);
+		assertThat(rep.isEstProchaineFifo()).isTrue();
+		assertThat(rep.getDemandeurUnite()).isEqualTo("Service API");
+
+		@SuppressWarnings("unchecked")
+		org.mockito.ArgumentCaptor<List<WorkflowMoteurClient.ContexteEvaluationRegle>> captor =
+				org.mockito.ArgumentCaptor.forClass(List.class);
+		verify(moteurClient).evaluerLotRegles(eq("REGLES_DOCUMENTS"), captor.capture());
+		assertThat(captor.getValue().get(0).variables())
+				.containsEntry("direction", "Direction Technique")
+				.containsEntry("departement", "Département Dev")
+				.containsEntry("service", "Service API")
+				.containsEntry("demandeur_type_noeud", "SERVICE")
+				.containsEntry("demandeur_est_manager", false);
 	}
 
 	@Test

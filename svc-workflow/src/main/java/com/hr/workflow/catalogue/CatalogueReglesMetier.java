@@ -5,6 +5,7 @@ import com.hr.workflow.catalogue.CatalogueTypesObjet.PresetRegleMetierCatalogue;
 import com.hr.workflow.catalogue.CatalogueTypesObjet.TypeActionRegle;
 import com.hr.workflow.catalogue.CatalogueTypesObjet.TypeVariable;
 import com.hr.workflow.catalogue.CatalogueTypesObjet.VariableCatalogue;
+import com.hr.workflow.definition.Condition.ConditionEt;
 import com.hr.workflow.definition.Condition.ConditionFeuille;
 import com.hr.workflow.definition.ReglesMetierDefinition;
 import com.hr.workflow.definition.ReglesMetierDefinition.RegleMetierItem;
@@ -18,13 +19,15 @@ import java.util.Set;
 
 /**
  * Registre data-driven des domaines de règles métier applicatives (BRMS unifié — D-P44).
- * Déclare pour chaque domaine ({@code TEMPS_TRAVAIL}, {@code POINTAGE}) ses variables,
- * ses actions typées, ses presets et ses valeurs par défaut.
+ * Déclare pour chaque domaine ({@code TEMPS_TRAVAIL}, {@code POINTAGE}, {@code REGLES_DOCUMENTS},
+ * {@code REGLES_CONGES}) ses variables, ses actions typées, ses presets et ses valeurs par défaut.
  */
 public final class CatalogueReglesMetier {
 
 	public static final String OBJET_TYPE_TEMPS_TRAVAIL = "TEMPS_TRAVAIL";
 	public static final String OBJET_TYPE_POINTAGE = "POINTAGE";
+	public static final String OBJET_TYPE_REGLES_DOCUMENTS = "REGLES_DOCUMENTS";
+	public static final String OBJET_TYPE_REGLES_CONGES = "REGLES_CONGES";
 
 	public static final Set<String> VALEURS_CELLULE_JF_EXCLU = Set.of("VIDE", "ZERO", "RH", "A");
 
@@ -410,6 +413,236 @@ public final class CatalogueReglesMetier {
 			)
 	);
 
+	// ─── Domaine 3 : REGLES_DOCUMENTS ────────────────────────────────────────
+
+	public static final List<VariableCatalogue> VARIABLES_REGLES_DOCUMENTS = List.of(
+			VariableCatalogue.liste("type_document", "Type de document",
+					"/internal/referentiel/v1/workflow/catalogue/DOCUMENT/valeurs/type_document"),
+			VariableCatalogue.simple("direction", TypeVariable.TEXTE, "Direction"),
+			VariableCatalogue.simple("departement", TypeVariable.TEXTE, "Département"),
+			VariableCatalogue.simple("service", TypeVariable.TEXTE, "Service")
+	);
+
+	public static final List<ActionRegleMetierCatalogue> ACTIONS_REGLES_DOCUMENTS = List.of(
+			actionListe(
+					"mode_file_traitement",
+					"Mode de file de traitement",
+					"Politique d'ordonnancement de traitement des demandes de documents.",
+					"File d'attente",
+					List.of("FIFO_AVEC_DEROGATION", "FIFO_STRICT", "LIBRE"),
+					libelles(
+							"FIFO_AVEC_DEROGATION", "FIFO avec dérogation motivée",
+							"FIFO_STRICT", "FIFO strict (aucune dérogation)",
+							"LIBRE", "Mode libre (sans file FIFO)"),
+					"FIFO_AVEC_DEROGATION"),
+			actionListe(
+					"portee_file_fifo",
+					"Portée de la file FIFO",
+					"Détermine si l'ordre FIFO s'applique globalement ou par type de document.",
+					"File d'attente",
+					List.of("GLOBALE", "PAR_TYPE_DOCUMENT"),
+					libelles(
+							"GLOBALE", "Globale (tous documents)",
+							"PAR_TYPE_DOCUMENT", "Par type de document"),
+					"GLOBALE"),
+			actionBooleen(
+					"notifier_drh_si_derogation",
+					"Alerter la DRH en cas de dérogation FIFO",
+					"Envoie une alerte à la DRH lorsqu'un gestionnaire déroge à l'ordre FIFO.",
+					"File d'attente",
+					Boolean.TRUE),
+			actionBooleen(
+					"bloquer_doublon_en_cours",
+					"Bloquer les demandes en double en cours",
+					"Empêche de soumettre une nouvelle demande identique tant qu'une est en cours.",
+					"Soumission & Carence",
+					Boolean.TRUE),
+			actionEntier(
+					"delai_carence_jours",
+					"Délai de carence entre 2 demandes (jours)",
+					"Nombre minimal de jours à respecter entre deux demandes du même type.",
+					"Soumission & Carence",
+					BigDecimal.ZERO,
+					BigDecimal.valueOf(365),
+					BigDecimal.ONE,
+					0),
+			actionEntier(
+					"sla_heures",
+					"Délai de traitement SLA (heures)",
+					"Durée cible de traitement d'une demande de document (optionnel).",
+					"Délais (SLA)",
+					BigDecimal.ONE,
+					BigDecimal.valueOf(720),
+					BigDecimal.ONE,
+					null)
+	);
+
+	public static final List<PresetRegleMetierCatalogue> PRESETS_REGLES_DOCUMENTS = List.of(
+			new PresetRegleMetierCatalogue(
+					"PRESET_DOC_FIFO_STRICT",
+					"File FIFO stricte (aucune dérogation)",
+					"Impose le traitement strict dans l'ordre d'arrivée sur une file globale sans dérogation.",
+					new ReglesMetierDefinition(
+							"PREMIERE_CORRESPONDANCE",
+							List.of(),
+							actionsMap(
+									"mode_file_traitement", "FIFO_STRICT",
+									"portee_file_fifo", "GLOBALE")
+					)
+			),
+			new PresetRegleMetierCatalogue(
+					"PRESET_DOC_LIBRE",
+					"Mode libre (sans contrainte FIFO)",
+					"Désactive la file FIFO et autorise les demandes simultanées de même type.",
+					new ReglesMetierDefinition(
+							"PREMIERE_CORRESPONDANCE",
+							List.of(),
+							actionsMap(
+									"mode_file_traitement", "LIBRE",
+									"bloquer_doublon_en_cours", false)
+					)
+			),
+			new PresetRegleMetierCatalogue(
+					"PRESET_DOC_CARENCE_30",
+					"Délai de carence 30 jours entre deux demandes",
+					"Impose un intervalle minimal de 30 jours entre deux demandes de document.",
+					new ReglesMetierDefinition(
+							"PREMIERE_CORRESPONDANCE",
+							List.of(),
+							actionsMap("delai_carence_jours", 30)
+					)
+			)
+	);
+
+	// ─── Domaine 4 : REGLES_CONGES ───────────────────────────────────────────
+
+	public static final List<VariableCatalogue> VARIABLES_REGLES_CONGES = List.of(
+			VariableCatalogue.liste("type_conge", "Type de congé",
+					"/internal/referentiel/v1/workflow/catalogue/CONGE/valeurs/type_conge"),
+			VariableCatalogue.simple("jours_decomptes", TypeVariable.DECIMAL, "Jours ouvrés décomptés"),
+			VariableCatalogue.simple("jours_calendaires", TypeVariable.ENTIER, "Jours calendaires"),
+			VariableCatalogue.simple("delai_prevenance_jours", TypeVariable.ENTIER, "Délai de prévenance (jours)"),
+			VariableCatalogue.simple("est_demande_retroactive", TypeVariable.BOOLEEN, "Demande rétroactive (date passée)"),
+			VariableCatalogue.simple("solde_disponible_avant", TypeVariable.DECIMAL, "Solde disponible avant demande"),
+			VariableCatalogue.simple("piece_jointe_fournie", TypeVariable.BOOLEEN, "Pièce jointe fournie"),
+			VariableCatalogue.simple("direction", TypeVariable.TEXTE, "Direction"),
+			VariableCatalogue.simple("departement", TypeVariable.TEXTE, "Département"),
+			VariableCatalogue.simple("service", TypeVariable.TEXTE, "Service")
+	);
+
+	public static final List<ActionRegleMetierCatalogue> ACTIONS_REGLES_CONGES = List.of(
+			actionEntier(
+					"delai_prevenance_jours",
+					"Préavis minimum (jours)",
+					"Nombre minimal de jours d'avance exigé avant le début du congé.",
+					"Préavis & Dates",
+					BigDecimal.ZERO,
+					BigDecimal.valueOf(180),
+					BigDecimal.ONE,
+					0),
+			actionBooleen(
+					"autoriser_demande_retroactive",
+					"Autoriser les demandes rétroactives",
+					"Autorise le dépôt d'une demande portant sur une date déjà passée.",
+					"Préavis & Dates",
+					Boolean.TRUE),
+			actionEntier(
+					"delai_max_retroactif_jours",
+					"Limite rétroactive (jours)",
+					"Ancienneté maximale autorisée pour une demande rétroactive.",
+					"Préavis & Dates",
+					BigDecimal.ZERO,
+					BigDecimal.valueOf(90),
+					BigDecimal.ONE,
+					90),
+			actionBooleen(
+					"piece_jointe_obligatoire",
+					"Pièce jointe obligatoire",
+					"Exige un justificatif joint lors de la soumission (défaut : selon type de congé).",
+					"Justificatifs",
+					null),
+			actionDecimal(
+					"duree_max_consecutifs_jours",
+					"Durée maximale par demande (jours)",
+					"Plafond de jours décomptés autorisé sur une même demande (optionnel).",
+					"Plafonds & Soldes",
+					new BigDecimal("0.5"),
+					new BigDecimal("365.0"),
+					new BigDecimal("0.5"),
+					null),
+			actionBooleen(
+					"autoriser_solde_negatif",
+					"Autoriser le solde négatif (découvert)",
+					"Autorise un solde négatif après décompte (défaut : selon type de congé).",
+					"Plafonds & Soldes",
+					null),
+			actionDecimal(
+					"plafond_solde_negatif_jours",
+					"Plafond de découvert autorisé (jours)",
+					"Nombre maximal de jours de solde négatif autorisé en cas de découvert.",
+					"Plafonds & Soldes",
+					new BigDecimal("0.0"),
+					new BigDecimal("30.0"),
+					new BigDecimal("0.5"),
+					new BigDecimal("0.0"))
+	);
+
+	public static final List<PresetRegleMetierCatalogue> PRESETS_REGLES_CONGES = List.of(
+			new PresetRegleMetierCatalogue(
+					"PRESET_CONGE_PREAVIS_7J",
+					"Préavis 7 jours pour les congés annuels",
+					"Exige 7 jours de préavis et interdit la rétroactivité pour les congés annuels.",
+					new ReglesMetierDefinition(
+							"PREMIERE_CORRESPONDANCE",
+							List.of(new RegleMetierItem(
+									"PREAVIS_7J_ANNUEL",
+									"Préavis 7 jours — Congé annuel",
+									"Impose 7 jours de préavis et désactive les demandes rétroactives.",
+									true,
+									new ConditionFeuille("type_conge", "egal", "ANNUEL"),
+									actionsMap(
+											"delai_prevenance_jours", 7,
+											"autoriser_demande_retroactive", false)
+							)),
+							actionsMap(
+									"delai_prevenance_jours", 0,
+									"autoriser_demande_retroactive", true)
+					)
+			),
+			new PresetRegleMetierCatalogue(
+					"PRESET_CONGE_PJ_MALADIE",
+					"Pièce jointe obligatoire si maladie > 2 jours",
+					"Rend le justificatif obligatoire pour tout congé maladie dépassant 2 jours ouvrés.",
+					new ReglesMetierDefinition(
+							"PREMIERE_CORRESPONDANCE",
+							List.of(new RegleMetierItem(
+									"PJ_MALADIE_SUP_2J",
+									"Justificatif maladie > 2 jours",
+									"Exige une pièce jointe lorsque le congé maladie dépasse 2 jours.",
+									true,
+									new ConditionEt(List.of(
+											new ConditionFeuille("type_conge", "egal", "MALADIE"),
+											new ConditionFeuille("jours_decomptes", "sup", 2)
+									)),
+									actionsMap("piece_jointe_obligatoire", true)
+							)),
+							Map.of()
+					)
+			),
+			new PresetRegleMetierCatalogue(
+					"PRESET_CONGE_DECOUVERT_3J",
+					"Autoriser un découvert jusqu'à -3 jours",
+					"Autorise un solde négatif plafonné à 3 jours sur les demandes de congé.",
+					new ReglesMetierDefinition(
+							"PREMIERE_CORRESPONDANCE",
+							List.of(),
+							actionsMap(
+									"autoriser_solde_negatif", true,
+									"plafond_solde_negatif_jours", new BigDecimal("3.0"))
+					)
+			)
+	);
+
 	// ─── Index internes ──────────────────────────────────────────────────────
 
 	private static final Map<String, List<ActionRegleMetierCatalogue>> ACTIONS_PAR_OBJET;
@@ -421,6 +654,8 @@ public final class CatalogueReglesMetier {
 		Map<String, List<ActionRegleMetierCatalogue>> actions = new LinkedHashMap<>();
 		actions.put(OBJET_TYPE_TEMPS_TRAVAIL, ACTIONS_TEMPS_TRAVAIL);
 		actions.put(OBJET_TYPE_POINTAGE, ACTIONS_POINTAGE);
+		actions.put(OBJET_TYPE_REGLES_DOCUMENTS, ACTIONS_REGLES_DOCUMENTS);
+		actions.put(OBJET_TYPE_REGLES_CONGES, ACTIONS_REGLES_CONGES);
 		ACTIONS_PAR_OBJET = Collections.unmodifiableMap(actions);
 
 		Map<String, Map<String, ActionRegleMetierCatalogue>> specsParObjet = new LinkedHashMap<>();
@@ -439,6 +674,8 @@ public final class CatalogueReglesMetier {
 		Map<String, List<PresetRegleMetierCatalogue>> presets = new LinkedHashMap<>();
 		presets.put(OBJET_TYPE_TEMPS_TRAVAIL, PRESETS_TEMPS_TRAVAIL);
 		presets.put(OBJET_TYPE_POINTAGE, PRESETS_POINTAGE);
+		presets.put(OBJET_TYPE_REGLES_DOCUMENTS, PRESETS_REGLES_DOCUMENTS);
+		presets.put(OBJET_TYPE_REGLES_CONGES, PRESETS_REGLES_CONGES);
 		PRESETS_PAR_OBJET = Collections.unmodifiableMap(presets);
 	}
 

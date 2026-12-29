@@ -18,6 +18,7 @@ import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 @Configuration
 @EnableKafka
@@ -131,6 +132,29 @@ public class KafkaReferentielConfig {
 			}
 		};
 		factory.setCommonErrorHandler(new org.springframework.kafka.listener.DefaultErrorHandler(recoverer, backOff));
+		return factory;
+	}
+
+	@Bean
+	public ConsumerFactory<String, String> reglesCacheConsumerFactory() {
+		Map<String, Object> config = new HashMap<>();
+		config.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+		// groupId unique par instance afin que chaque pod évince son propre cache Caffeine local.
+		config.put(ConsumerConfig.GROUP_ID_CONFIG, "svc-referentiel-rh-regles-cache-" + UUID.randomUUID());
+		config.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
+		return new DefaultKafkaConsumerFactory<>(config, new StringDeserializer(), new StringDeserializer());
+	}
+
+	/**
+	 * Fabrique légère dédiée à l'invalidation du cache Caffeine des règles métier
+	 * ({@code rh.workflow.regles.modifiees}, D-P44) — démarrée par {@code DemarrageOrchestrateur}.
+	 */
+	@Bean
+	public ConcurrentKafkaListenerContainerFactory<String, String> reglesCacheKafkaListenerContainerFactory() {
+		ConcurrentKafkaListenerContainerFactory<String, String> factory =
+				new ConcurrentKafkaListenerContainerFactory<>();
+		factory.setConsumerFactory(reglesCacheConsumerFactory());
+		factory.setAutoStartup(false);
 		return factory;
 	}
 }

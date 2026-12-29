@@ -36,6 +36,8 @@ import java.util.UUID;
 public class CongeDecompteService {
 
 	public static final String CODE_ANNUEL = "ANNUEL";
+	/** Clé interne figée à la soumission (Q3, D-P44) : plancher de solde effectif pour la demande. */
+	public static final String CLE_SOLDE_MIN_AUTORISE = "_solde_min_autorise";
 	static final String CLE_PREMIER = "periode_premier_jour";
 	static final String CLE_DERNIER = "periode_dernier_jour";
 	static final Set<StatutDemandeAdministrativeRh> STATUTS_CHEVAUCHANTS = EnumSet.of(
@@ -82,6 +84,63 @@ public class CongeDecompteService {
 				: BigDecimal.ZERO;
 	}
 
+	/**
+	 * Lit le plancher de solde figé sur la demande à la soumission (Q3, D-P44),
+	 * avec repli sur {@link #soldeAcquisMinimum()} pour les demandes antérieures ou héritées.
+	 */
+	BigDecimal soldeAcquisMinimumPour(DemandeAdministrativeRh d) {
+		if (d != null && d.getContenu() != null && d.getContenu().containsKey(CLE_SOLDE_MIN_AUTORISE)) {
+			BigDecimal fige = lireBigDecimal(d.getContenu().get(CLE_SOLDE_MIN_AUTORISE));
+			if (fige != null) {
+				return fige;
+			}
+		}
+		return soldeAcquisMinimum();
+	}
+
+	private static BigDecimal lireBigDecimal(Object valeur) {
+		if (valeur == null) {
+			return null;
+		}
+		try {
+			if (valeur instanceof BigDecimal b) {
+				return b;
+			}
+			if (valeur instanceof Number n) {
+				return new BigDecimal(n.toString());
+			}
+			String s = String.valueOf(valeur).trim();
+			return s.isEmpty() ? null : new BigDecimal(s);
+		} catch (NumberFormatException ex) {
+			return null;
+		}
+	}
+
+	/**
+	 * Calcule les jours ouvrés décomptés sans verrou ni écriture pour l'évaluation
+	 * de {@code REGLES_CONGES} (B1, D-P44).
+	 */
+	public BigDecimal calculerJoursOuvresPourRegles(Map<String, Object> contenu, LocalDate debut, LocalDate fin) {
+		if (debut == null || fin == null || fin.isBefore(debut)) {
+			return null;
+		}
+		PeriodeJour premier = contenu != null ? lireSouple(contenu.get(CLE_PREMIER)) : null;
+		PeriodeJour dernier = contenu != null ? lireSouple(contenu.get(CLE_DERNIER)) : null;
+		Periodes p = DecompteJoursOuvres.normaliser(debut, fin, premier, dernier);
+		return DecompteJoursOuvres.jours(p, jourFerieService.datesActives(), baseDecompte(), joursTravailles());
+	}
+
+	/**
+	 * Retourne le solde disponible avant demande ({@code acquis - reserve}) pour un congé {@code ANNUEL},
+	 * ou {@code null} pour les autres types (B1, D-P44).
+	 */
+	public BigDecimal soldeDisponibleAvant(UUID collaborateurId, String codeConge) {
+		if (collaborateurId == null || !CODE_ANNUEL.equals(codeConge)) {
+			return null;
+		}
+		return soldeService.acquis(collaborateurId).subtract(soldeService.reserve(collaborateurId));
+	}
+
 	public static boolean estAnnuel(DemandeAdministrativeRh d) {
 		return d.getTypeDemande() == TypeDemandeAdministrativeRh.CONGE && d.getContenu() != null
 				&& CODE_ANNUEL.equals(String.valueOf(d.getContenu().get("type_conge")));
@@ -120,7 +179,7 @@ public class CongeDecompteService {
 		}
 		SoldeConge solde = soldeService.verrouiller(demandeur.getId());
 		BigDecimal disponible = solde.getAcquis().subtract(soldeService.reserve(demandeur.getId()));
-		BigDecimal min = soldeAcquisMinimum();
+		BigDecimal min = soldeAcquisMinimumPour(d);
 		if (min != null && disponible.subtract(jours).compareTo(min) < 0) {
 			throw soldeInsuffisant(jours, disponible);
 		}
@@ -156,7 +215,7 @@ public class CongeDecompteService {
 			throw aucunJourOuvre();
 		}
 		BigDecimal acquis = soldeService.acquis(d.getDemandeur().getId());
-		BigDecimal min = soldeAcquisMinimum();
+		BigDecimal min = soldeAcquisMinimumPour(d);
 		if (min != null && acquis.subtract(jours).compareTo(min) < 0) {
 			throw soldeInsuffisant(jours, acquis);
 		}
@@ -183,7 +242,7 @@ public class CongeDecompteService {
 			throw aucunJourOuvre();
 		}
 		SoldeConge solde = soldeService.verrouiller(d.getDemandeur().getId());
-		BigDecimal min = soldeAcquisMinimum();
+		BigDecimal min = soldeAcquisMinimumPour(d);
 		if (min != null && solde.getAcquis().subtract(jours).compareTo(min) < 0) {
 			throw soldeInsuffisant(jours, solde.getAcquis());
 		}

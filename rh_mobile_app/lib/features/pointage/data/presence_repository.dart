@@ -6,6 +6,7 @@ import '../../../core/format/formats.dart';
 import '../../../core/network/api_client.dart';
 import 'fenetre_du_jour.dart';
 import 'journee_models.dart';
+import 'politique_pointage_mobile.dart';
 import 'presence_models.dart';
 
 final presenceRepositoryProvider = Provider<PresenceRepository>((ref) {
@@ -37,6 +38,27 @@ class PresenceRepository {
       data: {'qr_token': qrToken},
     );
     return FenetreDuJour.fromJson(res.data ?? const {});
+  }
+
+  /// Politique effective de pointage (D-P44).
+  /// Non bloquant : renvoie [PolitiquePointageMobile.standard] en cas d'erreur réseau ou HTTP.
+  Future<PolitiquePointageMobile> fetchPolitiqueEffective({String? siteId}) async {
+    try {
+      final siteTrim = siteId?.trim();
+      final res = await _dio.get<dynamic>(
+        '$_mobileBase/politique-effective',
+        queryParameters: {
+          if (siteTrim != null && siteTrim.isNotEmpty) 'siteId': siteTrim,
+        },
+      );
+      final data = res.data;
+      if (data is Map) {
+        return PolitiquePointageMobile.fromJson(Map<String, dynamic>.from(data));
+      }
+      return PolitiquePointageMobile.standard;
+    } catch (_) {
+      return PolitiquePointageMobile.standard;
+    }
   }
 
   /// Historique personnel (soi).

@@ -17,8 +17,11 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -58,6 +61,8 @@ public class DemandeAdministrativeRhService {
 	private final WorkflowDemarrageService workflowDemarrageService;
 	private final com.hr.referentiel.client.WorkflowMoteurClient moteurClient;
 	private final WorkflowVariablesBuilder variablesBuilder;
+	private final ReglesCongesService reglesCongesService;
+	private final Clock clock;
 	private final org.springframework.transaction.support.TransactionTemplate txEcriture;
 	private final org.springframework.transaction.support.TransactionTemplate txLecture;
 
@@ -77,7 +82,32 @@ public class DemandeAdministrativeRhService {
 		this(demandeRepo, collaborateurRepository, collaborateurConnecteService, validationService,
 				notificationPublisher, workflowHistoryRepository, numeroLisibleService, parametreService,
 				congeDecompteService, annulationCongeService, champsDecideurSolde, auteurResolver,
-				null, null, null, null, null);
+				null, null, null, null, null, null, null);
+	}
+
+	public DemandeAdministrativeRhService(
+			DemandeAdministrativeRhRepository demandeRepo,
+			CollaborateurRepository collaborateurRepository,
+			CollaborateurConnecteService collaborateurConnecteService,
+			DemandeAdministrativeValidationService validationService,
+			RhNotificationPublisher notificationPublisher,
+			DemandeAdminWorkflowHistoryRepository workflowHistoryRepository,
+			NumeroLisibleService numeroLisibleService,
+			ParametreService parametreService,
+			CongeDecompteService congeDecompteService,
+			AnnulationCongeService annulationCongeService,
+			ChampsDecideurSolde champsDecideurSolde,
+			AuteurParametreResolver auteurResolver,
+			WorkflowActivationService workflowActivationService,
+			WorkflowDemarrageService workflowDemarrageService,
+			com.hr.referentiel.client.WorkflowMoteurClient moteurClient,
+			WorkflowVariablesBuilder variablesBuilder,
+			org.springframework.transaction.PlatformTransactionManager txManager) {
+		this(demandeRepo, collaborateurRepository, collaborateurConnecteService, validationService,
+				notificationPublisher, workflowHistoryRepository, numeroLisibleService, parametreService,
+				congeDecompteService, annulationCongeService, champsDecideurSolde, auteurResolver,
+				workflowActivationService, workflowDemarrageService, moteurClient, variablesBuilder,
+				txManager, null, null);
 	}
 
 	@org.springframework.beans.factory.annotation.Autowired
@@ -98,7 +128,9 @@ public class DemandeAdministrativeRhService {
 			WorkflowDemarrageService workflowDemarrageService,
 			com.hr.referentiel.client.WorkflowMoteurClient moteurClient,
 			WorkflowVariablesBuilder variablesBuilder,
-			org.springframework.transaction.PlatformTransactionManager txManager) {
+			org.springframework.transaction.PlatformTransactionManager txManager,
+			ReglesCongesService reglesCongesService,
+			Clock clock) {
 		this.parametreService = parametreService;
 		this.congeDecompteService = congeDecompteService;
 		this.annulationCongeService = annulationCongeService;
@@ -115,6 +147,8 @@ public class DemandeAdministrativeRhService {
 		this.workflowDemarrageService = workflowDemarrageService;
 		this.moteurClient = moteurClient;
 		this.variablesBuilder = variablesBuilder;
+		this.reglesCongesService = reglesCongesService;
+		this.clock = clock != null ? clock : Clock.systemUTC();
 		if (txManager != null) {
 			this.txEcriture = new org.springframework.transaction.support.TransactionTemplate(txManager);
 			this.txLecture = new org.springframework.transaction.support.TransactionTemplate(txManager);
@@ -132,9 +166,22 @@ public class DemandeAdministrativeRhService {
 		boolean modeMoteur = workflowActivationService != null
 				&& workflowActivationService.estMoteur(req.getTypeDemande());
 
+		// D-P44 : matérialisation des variables scalaires en session ouverte puis résolution REGLES_CONGES hors transaction (B1/B2/B3).
+		PolitiqueConges politiqueConges = PolitiqueConges.STANDARD;
+		if (req.getTypeDemande() == TypeDemandeAdministrativeRh.CONGE && reglesCongesService != null) {
+			Map<String, Object> contenu = req.getContenu() != null ? req.getContenu() : Map.of();
+			ContexteReglesConge ctx = txLecture != null
+					? txLecture.execute(status -> preparerContexteReglesConge(contenu, jwt))
+					: preparerContexteReglesConge(contenu, jwt);
+			politiqueConges = reglesCongesService.resoudreAvecVariables(
+					ctx.demandeurId(), ctx.codeCongeCanonique(), ctx.variables());
+			appliquerControlesPolitiqueCongesAvantTx(politiqueConges, contenu, ctx.dateDebut());
+		}
+
+		final PolitiqueConges politiqueFinale = politiqueConges;
 		DemandeAdministrativeRhResponse creee = txEcriture != null
-				? txEcriture.execute(status -> creerEnTransaction(req, jwt, modeMoteur))
-				: creerEnTransaction(req, jwt, modeMoteur);
+				? txEcriture.execute(status -> creerEnTransaction(req, jwt, modeMoteur, politiqueFinale))
+				: creerEnTransaction(req, jwt, modeMoteur, politiqueFinale);
 
 		// D-W5-04 : après validation de la transaction (hors transaction), démarrage moteur.
 		// La réponse HTTP 201 ne dépend pas du démarrage.
@@ -155,11 +202,48 @@ public class DemandeAdministrativeRhService {
 		return creee;
 	}
 
+	private void appliquerControlesPolitiqueCongesAvantTx(
+			PolitiqueConges politique, Map<String, Object> contenu, LocalDate dateDebut) {
+		if (politique == null || politique == PolitiqueConges.STANDARD) {
+			return;
+		}
+		LocalDate aujourdhui = LocalDate.now(clock.withZone(FormatJours.TUNIS));
+		if (dateDebut != null) {
+			if (dateDebut.isBefore(aujourdhui)) {
+				long joursPasses = ChronoUnit.DAYS.between(dateDebut, aujourdhui);
+				if (!politique.autoriserDemandeRetroactive()) {
+					throw ReferentielMetierException.unprocessable("DEMANDE_RETROACTIVE_INTERDITE",
+							"Les demandes de congé rétroactives ne sont pas autorisées.");
+				}
+				if (joursPasses > politique.delaiMaxRetroactifJours()) {
+					throw ReferentielMetierException.unprocessable("DEMANDE_RETROACTIVE_INTERDITE",
+							"Cette demande rétroactive dépasse le délai maximal autorisé de "
+									+ politique.delaiMaxRetroactifJours() + " jour(s).");
+				}
+			} else if (politique.delaiPrevenanceJours() > 0) {
+				long delai = ChronoUnit.DAYS.between(aujourdhui, dateDebut);
+				if (delai < politique.delaiPrevenanceJours()) {
+					throw ReferentielMetierException.unprocessable("DELAI_PREVENANCE_INSUFFISANT",
+							"Un délai de prévenance minimum de " + politique.delaiPrevenanceJours()
+									+ " jour(s) est requis avant le début du congé.");
+				}
+			}
+		}
+		if (Boolean.TRUE.equals(politique.pieceJointeObligatoire())
+				&& !DemandeAdministrativeValidationService.aPieceJointe(contenu)) {
+			throw ReferentielMetierException.unprocessable("PIECE_JOINTE_OBLIGATOIRE",
+					"Une pièce jointe est obligatoire pour ce congé.");
+		}
+	}
+
 	private DemandeAdministrativeRhResponse creerEnTransaction(
-			DemandeAdministrativeRhCreationRequest req, Jwt jwt, boolean modeMoteur) {
+			DemandeAdministrativeRhCreationRequest req, Jwt jwt, boolean modeMoteur, PolitiqueConges politiqueConges) {
 		Collaborateur demandeur = exigerCollaborateurDetail(jwt);
-		String codeConge = validationService.validerContenu(req.getTypeDemande(),
-				req.getContenu() != null ? req.getContenu() : new HashMap<>());
+		Map<String, Object> contenuReq = req.getContenu() != null ? req.getContenu() : new HashMap<>();
+		String codeConge = (req.getTypeDemande() == TypeDemandeAdministrativeRh.CONGE
+				&& politiqueConges != null && politiqueConges.pieceJointeObligatoire() != null)
+				? validationService.validerContenu(req.getTypeDemande(), contenuReq, politiqueConges.pieceJointeObligatoire())
+				: validationService.validerContenu(req.getTypeDemande(), contenuReq);
 
 		DemandeAdministrativeRh d = new DemandeAdministrativeRh();
 		// D-L02 : numéro attribué dans la transaction de création, rang du mois de l'instant de création
@@ -169,6 +253,8 @@ public class DemandeAdministrativeRhService {
 		d.setTypeDemande(req.getTypeDemande());
 		d.setDemandeur(demandeur);
 		d.setContenu(new HashMap<>(req.getContenu()));
+		// Anti-usurpation : la clé interne de découvert figé ne provient jamais du client (Q3, D-P44).
+		d.getContenu().remove(CongeDecompteService.CLE_SOLDE_MIN_AUTORISE);
 		if (codeConge != null) {
 			// graphie canonique du code, et marque « déjà utilisé » du type de congé (ADR-UAT-lot3 § 6)
 			d.getContenu().put("type_conge", codeConge);
@@ -176,8 +262,26 @@ public class DemandeAdministrativeRhService {
 		}
 		DemandeAdministrativePeriodeHelper.appliquerPeriodeIndexee(d);
 		if (req.getTypeDemande() == TypeDemandeAdministrativeRh.CONGE) {
+			// Q3 (D-P44) : fige le plancher de découvert effectif sur la demande avant le contrôle de solde.
+			if (politiqueConges != null && politiqueConges.autoriserSoldeNegatif() != null) {
+				d.getContenu().put(CongeDecompteService.CLE_SOLDE_MIN_AUTORISE, politiqueConges.soldeMinFige());
+			}
 			// D-S01 / D-S06 : périodes, jours décomptés, solde disponible et chevauchement (verrou du solde)
 			congeDecompteService.preparerCreation(demandeur, codeConge, d);
+			if (politiqueConges != null && politiqueConges.dureeMaxConsecutifsJours() != null) {
+				BigDecimal joursEffectifs = d.getJoursDecomptes();
+				if (joursEffectifs == null && d.getPeriodeDebut() != null && d.getPeriodeFin() != null) {
+					joursEffectifs = BigDecimal.valueOf(
+							ChronoUnit.DAYS.between(d.getPeriodeDebut(), d.getPeriodeFin()) + 1);
+				}
+				if (joursEffectifs != null
+						&& joursEffectifs.compareTo(politiqueConges.dureeMaxConsecutifsJours()) > 0) {
+					throw ReferentielMetierException.unprocessable("DUREE_MAX_CONGE_DEPASSEE",
+							"La durée du congé (" + FormatJours.jours(joursEffectifs)
+									+ ") dépasse la durée maximale autorisée ("
+									+ FormatJours.jours(politiqueConges.dureeMaxConsecutifsJours()) + ").");
+				}
+			}
 		}
 
 		if (modeMoteur) {
@@ -969,7 +1073,7 @@ public class DemandeAdministrativeRhService {
 	private DemandeAdministrativeRhResponse toResponse(DemandeAdministrativeRh d) {
 		DemandeAdministrativeRhResponse r = new DemandeAdministrativeRhResponse(
 				d.getId(), d.getTypeDemande(), d.getDemandeur().getId(), d.getStatut(),
-				d.getContenu(), d.getPeriodeDebut(), d.getPeriodeFin(),
+				filtrerClesTechniques(d.getContenu()), d.getPeriodeDebut(), d.getPeriodeFin(),
 				d.getMotifRefus(), d.getCreeLe(), d.getModifieLe());
 		r.setNumero(d.getNumero());
 		r.setStatutLibelle(parametreService.libelleOuInconnu("STATUT_DEMANDE", d.getStatut().name()));
@@ -1097,6 +1201,81 @@ public class DemandeAdministrativeRhService {
 		LocalDate jourCreation = d.getCreeLe().atZone(FormatJours.TUNIS).toLocalDate();
 		return (du == null || !jourCreation.isBefore(du))
 				&& (au == null || !jourCreation.isAfter(au));
+	}
+
+	/** m1 : masque les clés internes préfixées par {@code _} (ex. {@code _solde_min_autorise}) sans muter l'entité. */
+	private static Map<String, Object> filtrerClesTechniques(Map<String, Object> contenu) {
+		if (contenu == null || contenu.isEmpty()) {
+			return contenu;
+		}
+		boolean aCleTechnique = false;
+		for (String k : contenu.keySet()) {
+			if (k != null && k.startsWith("_")) {
+				aCleTechnique = true;
+				break;
+			}
+		}
+		if (!aCleTechnique) {
+			return contenu;
+		}
+		Map<String, Object> copie = new HashMap<>(contenu.size());
+		for (Map.Entry<String, Object> e : contenu.entrySet()) {
+			if (e.getKey() == null || !e.getKey().startsWith("_")) {
+				copie.put(e.getKey(), e.getValue());
+			}
+		}
+		return copie;
+	}
+
+	private record ContexteReglesConge(
+			UUID demandeurId,
+			String codeCongeCanonique,
+			LocalDate dateDebut,
+			Map<String, Object> variables) {
+	}
+
+	private ContexteReglesConge preparerContexteReglesConge(Map<String, Object> contenu, Jwt jwt) {
+		Collaborateur demandeur = exigerCollaborateurDetail(jwt);
+		// B3 : valider les erreurs 400 de base avant tout rejet 422 de PolitiqueConges (PJ différée).
+		String codeValide = validationService.validerContenu(
+				TypeDemandeAdministrativeRh.CONGE, contenu, Boolean.FALSE);
+		String codeCongeCanonique = ReglesCongesService.normaliserTypeConge(
+				codeValide != null ? codeValide : lireTexteSilencieux(contenu, "type_conge"));
+		LocalDate dateDebut = lireDateSilencieux(contenu, "date_debut");
+		LocalDate dateFin = lireDateSilencieux(contenu, "date_fin");
+		BigDecimal joursOuvres = congeDecompteService != null
+				? congeDecompteService.calculerJoursOuvresPourRegles(contenu, dateDebut, dateFin)
+				: null;
+		BigDecimal soldeAvant = congeDecompteService != null
+				? congeDecompteService.soldeDisponibleAvant(demandeur.getId(), codeCongeCanonique)
+				: null;
+		boolean pjFournie = DemandeAdministrativeValidationService.aPieceJointe(contenu);
+		Map<String, Object> vars = reglesCongesService.materialiserVariables(
+				demandeur, codeCongeCanonique, dateDebut, dateFin, joursOuvres, soldeAvant, pjFournie);
+		return new ContexteReglesConge(demandeur.getId(), codeCongeCanonique, dateDebut, vars);
+	}
+
+	private static LocalDate lireDateSilencieux(Map<String, Object> contenu, String cle) {
+		if (contenu == null) {
+			return null;
+		}
+		try {
+			return DemandeAdministrativePeriodeHelper.extraireDate(contenu, cle);
+		} catch (Exception ignored) {
+			return null;
+		}
+	}
+
+	private static String lireTexteSilencieux(Map<String, Object> contenu, String cle) {
+		if (contenu == null) {
+			return null;
+		}
+		Object v = contenu.get(cle);
+		if (v == null) {
+			return null;
+		}
+		String s = String.valueOf(v).trim();
+		return s.isEmpty() ? null : s;
 	}
 
 	private void enregistrerWorkflow(DemandeAdministrativeRh demande, ActionWorkflowAdministratif action,

@@ -288,4 +288,85 @@ class EvaluateurReglesMetierTest {
 				CatalogueReglesMetier.actionsParCodePour("POINTAGE")).actionsFinales())
 				.containsEntry("notifier_ro", false);
 	}
+
+	@Test
+	void reglesDocuments_presetsEvaluation() {
+		CatalogueTypesObjet catalogue = new CatalogueTypesObjet();
+		Map<String, TypeVariable> varsDoc = new HashMap<>();
+		for (VariableCatalogue vc : catalogue.variablesPour("REGLES_DOCUMENTS").values()) {
+			varsDoc.put(vc.nom(), vc.type());
+		}
+		var specsDoc = CatalogueReglesMetier.actionsParCodePour("REGLES_DOCUMENTS");
+
+		var fifoStrict = CatalogueReglesMetier.PRESETS_REGLES_DOCUMENTS.get(0);
+		assertThat(fifoStrict.code()).isEqualTo("PRESET_DOC_FIFO_STRICT");
+		assertThat(evaluateur.evaluer(fifoStrict.definition(), Map.of("type_document", "ATTESTATION"), varsDoc, specsDoc)
+				.actionsFinales())
+				.containsEntry("mode_file_traitement", "FIFO_STRICT")
+				.containsEntry("portee_file_fifo", "GLOBALE");
+
+		var libre = CatalogueReglesMetier.PRESETS_REGLES_DOCUMENTS.get(1);
+		assertThat(libre.code()).isEqualTo("PRESET_DOC_LIBRE");
+		assertThat(evaluateur.evaluer(libre.definition(), Map.of(), varsDoc, specsDoc)
+				.actionsFinales())
+				.containsEntry("mode_file_traitement", "LIBRE")
+				.containsEntry("bloquer_doublon_en_cours", false);
+
+		var carence30 = CatalogueReglesMetier.PRESETS_REGLES_DOCUMENTS.get(2);
+		assertThat(carence30.code()).isEqualTo("PRESET_DOC_CARENCE_30");
+		assertThat(evaluateur.evaluer(carence30.definition(), Map.of(), varsDoc, specsDoc)
+				.actionsFinales())
+				.containsEntry("delai_carence_jours", 30);
+	}
+
+	@Test
+	void reglesConges_presetsEvaluation() {
+		CatalogueTypesObjet catalogue = new CatalogueTypesObjet();
+		Map<String, TypeVariable> varsConge = new HashMap<>();
+		for (VariableCatalogue vc : catalogue.variablesPour("REGLES_CONGES").values()) {
+			varsConge.put(vc.nom(), vc.type());
+		}
+		var specsConge = CatalogueReglesMetier.actionsParCodePour("REGLES_CONGES");
+
+		// Preset 1 : préavis 7 jours pour congé annuel
+		var preavis = CatalogueReglesMetier.PRESETS_REGLES_CONGES.get(0);
+		assertThat(preavis.code()).isEqualTo("PRESET_CONGE_PREAVIS_7J");
+		ResultatEvaluationRegles resAnnuel = evaluateur.evaluer(
+				preavis.definition(), Map.of("type_conge", "ANNUEL"), varsConge, specsConge);
+		assertThat(resAnnuel.utiliseDefaut()).isFalse();
+		assertThat(resAnnuel.actionsFinales())
+				.containsEntry("delai_prevenance_jours", 7)
+				.containsEntry("autoriser_demande_retroactive", false);
+
+		ResultatEvaluationRegles resAutre = evaluateur.evaluer(
+				preavis.definition(), Map.of("type_conge", "EXCEPTIONNEL"), varsConge, specsConge);
+		assertThat(resAutre.utiliseDefaut()).isTrue();
+		assertThat(resAutre.actionsFinales())
+				.containsEntry("delai_prevenance_jours", 0)
+				.containsEntry("autoriser_demande_retroactive", true);
+
+		// Preset 2 : pièce jointe obligatoire si maladie > 2 jours
+		var pjMaladie = CatalogueReglesMetier.PRESETS_REGLES_CONGES.get(1);
+		assertThat(pjMaladie.code()).isEqualTo("PRESET_CONGE_PJ_MALADIE");
+		assertThat(evaluateur.evaluer(pjMaladie.definition(),
+				Map.of("type_conge", "MALADIE", "jours_decomptes", new BigDecimal("2.5")), varsConge, specsConge)
+				.actionsFinales())
+				.containsEntry("piece_jointe_obligatoire", true);
+		assertThat(evaluateur.evaluer(pjMaladie.definition(),
+				Map.of("type_conge", "MALADIE", "jours_decomptes", new BigDecimal("2.0")), varsConge, specsConge)
+				.actionsFinales())
+				.doesNotContainKey("piece_jointe_obligatoire");
+		assertThat(evaluateur.evaluer(pjMaladie.definition(),
+				Map.of("type_conge", "ANNUEL", "jours_decomptes", new BigDecimal("5.0")), varsConge, specsConge)
+				.actionsFinales())
+				.doesNotContainKey("piece_jointe_obligatoire");
+
+		// Preset 3 : découvert jusqu'à -3 jours
+		var decouvert = CatalogueReglesMetier.PRESETS_REGLES_CONGES.get(2);
+		assertThat(decouvert.code()).isEqualTo("PRESET_CONGE_DECOUVERT_3J");
+		assertThat(evaluateur.evaluer(decouvert.definition(), Map.of(), varsConge, specsConge)
+				.actionsFinales())
+				.containsEntry("autoriser_solde_negatif", true)
+				.containsEntry("plafond_solde_negatif_jours", new BigDecimal("3.0"));
+	}
 }
